@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 
-const uint16_t *SoftGpu_Vram(void) { return NULL; }
+const uint16_t *SoftGpu_VramRaw(void) { return NULL; }
 
 #define SECTOR_WORDS 1024
 
