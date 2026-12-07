@@ -13,6 +13,7 @@
 #include "pc/debug/log.h"
 #include "pc/debug/monitor.h"
 #include "pc/debug/hud.h"
+#include "pc/debug/replay_remote.h"
 #include "pc/guest/state.h"
 #include "menu.h"
 #include "pc/platform/ui_text.h"
@@ -21,6 +22,7 @@
 #include "controls_window.h"
 #include "quit_prompt.h"
 #include "host_actions.h"
+#include "pc/render/soft_gpu.h"
 #include <X11/XKBlib.h>
 #include "settings.h"
 #include <X11/Xlib.h>
@@ -57,6 +59,17 @@ static Atom close_atom;
 static int scale = 4, pending_scale, image_w, image_h, quit;
 static MenuCanvas canvas;
 static struct { const uint16_t *vram; int stride, x, y, w, h, rgb24; } last;
+
+/* The words last presented, read again after that frame (a screenshot, a
+ * redraw of the window): VRAM, or a widened target rastered with it, so
+ * settled again (soft_gpu.h); libgpu.c's sides buffer (twice VRAM's
+ * stride) is the present's own copy. */
+static const uint16_t *last_words(void)
+{
+    if (last.vram && last.stride == SOFT_GPU_WIDTH)
+        SoftGpu_Settle(last.x, last.y, last.rgb24 ? (last.w * 3 + 1) / 2 : last.w, last.h);
+    return last.vram;
+}
 static struct { int x, y, w, h; } shown_menu; /* the menu's bounds as last painted */
 static volatile uint16_t scripted_bits2, scripted_bits;
 static int state_slot = 1;
@@ -145,6 +158,14 @@ static volatile uint16_t wheel_now;
 int Platform_Scale(void) { return scale; }
 void Platform_ApplyDisplaySettings(void) {}
 int Platform_HasWindowModes(void) { return 0; }
+/* No file dialog here: File > Play replay... has nothing to offer. */
+void Platform_ChooseReplay(void) {}
+int Platform_ChosenReplay(char *path, size_t size, char *why, size_t why_size)
+{
+    (void)path, (void)size, (void)why, (void)why_size;
+    return 0;
+}
+
 void Platform_AudioStats(int *queued_frames, unsigned *underruns)
 {
     if (queued_frames) *queued_frames = 0;
@@ -200,8 +221,9 @@ void Platform_Screenshot(int window_image)
         return;
     }
     fprintf(file, "P6\n%d %d\n255\n", last.w, last.h);
+    const uint16_t *words = last_words();
     for (j = 0; j < last.h; j++) {
-        const uint16_t *row = last.vram + ((last.y + j) & 511) * last.stride;
+        const uint16_t *row = words + ((last.y + j) & 511) * last.stride;
         for (i = 0; i < last.w; i++) {
             if (last.rgb24) {
                 fwrite((const uint8_t *)(row + last.x) + i * 3, 1, 3, file);
@@ -307,8 +329,9 @@ static void scale_game(int top, int bottom)
     if (bottom > menu + last.h * scale) {
         bottom = menu + last.h * scale;
     }
+    const uint16_t *words = last_words();
     for (j = (top - menu) / scale; j * scale + menu < bottom; j++) {
-        const uint16_t *row = last.vram + ((last.y + j) & 511) * last.stride;
+        const uint16_t *row = words + ((last.y + j) & 511) * last.stride;
         int first = menu + j * scale, k, i;
         uint32_t *line = canvas.pixels + (size_t)first * (size_t)canvas.stride, *at = line;
         for (i = 0; i < last.w; i++) {
@@ -756,7 +779,7 @@ static void pump(void)
             /* The shortcuts are the Game list's bindings (host_actions.c,
              * after this loop), as in sdl.c. */
             if (key == XK_Escape && event.type == KeyPress && DeckMenu_Active()) {
-                DeckMenu_Close(); /* the deck slot screen, not the game */
+                DeckMenu_HostClose(); /* the deck slot screen, not the game */
                 continue;
             }
             ControlsRuntime_Key(physical_keys[event.xkey.keycode&255],event.type==KeyPress);
@@ -768,6 +791,7 @@ static void pump(void)
     Gamepad_Poll(current_frame);
     /* The Game list's actions, as in sdl.c. */
     if (HostActions_Run(&quit)) repaint_menu();
+    if (ReplayRemote_Poll(Menu_IsOpen() || Menu_NoticeShown())) repaint_menu(); /* the replay remote, as in sdl.c */
     /* As in sdl.c: a notice answers a controller and holds the game's input. */
     ControlsRuntime_Hold(Menu_NoticeShown());
     if (Menu_NoticePad(ControlsRuntime_TakePadPresses(), &quit)) repaint_menu();
@@ -879,6 +903,11 @@ uint16_t Platform_Pad(int port)
 uint16_t Platform_PadFixedBits(int port)
 {
     return port == 0 ? (uint16_t)((ControlsRuntime_Blocked()?0:(mouse_bits | wheel_now)) | scripted_bits) : scripted_bits2;
+}
+
+uint16_t Platform_DevicePad(void)
+{
+    return (uint16_t)(ControlsRuntime_Keyboard() | Gamepad_Bits(0)); /* as sdl.c's: no mouse; no touch pad here */
 }
 
 int Platform_PadConnected(int port) { return port == 0 || Gamepad_Connected(port) || Platform_ScriptedPad2(); }

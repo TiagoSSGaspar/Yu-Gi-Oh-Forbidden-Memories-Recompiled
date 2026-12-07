@@ -19,7 +19,7 @@ from pathlib import Path
 from .gamedata import FRAME_COLOR_NAMES, TYPE_MAGIC
 from .model import type_named
 
-HOST_API = 27
+HOST_API = 31
 
 # The release each mod API first shipped in, for the hints. An API past the
 # last listed is newer than every release.
@@ -256,6 +256,32 @@ def features(manifest: dict, project=None) -> list:
     for entry in _entries(manifest.get("cards")):
         if "variant_permille" in entry or "variant_label" in entry:
             add(26, "a card that is a variant of another (\"variant_permille\")")
+    # --- API 27 ---------------------------------------------------------------
+    for entry in _entries(manifest.get("cards")):
+        if "art_transparent" in entry:
+            add(27, "a card's see-through picture (\"art_transparent\")")
+    layout = manifest.get("card_layout")
+    styles = layout.get("frame_styles") if isinstance(layout, dict) else None
+    for node, where in [(layout, "")] + [(style, "a frame style's ") for style in
+                                          (styles.values() if isinstance(styles, dict) else ())]:
+        if not isinstance(node, dict):
+            continue
+        for key in ("game_frame", "parts_over_art"):
+            if where and key in node:
+                add(27, "a frame style's \"%s\"" % key)
+        if isinstance(node.get("stars"), dict) and node["stars"].get("image"):
+            add(27, where + "level stars from a picture (\"stars\" \"image\")")
+        for key in ("atk_label", "dfd_label"):
+            if isinstance(node.get(key), dict) and "color" in node[key]:
+                add(27, "a \"color\" on %s\"%s\"" % (where, key))
+        # A digit strip's numbers take the color of `atk`/`def` (in `digits` or beside it, as
+        # card_layout.c's digit_stat_part reads them); an older game drew the strip untinted.
+        digits = node.get("digits")
+        if isinstance(digits, dict) and digits.get("image"):
+            for key in ("atk", "def"):
+                part = digits.get(key) if isinstance(digits.get(key), dict) else node.get(key)
+                if isinstance(part, dict) and "color" in part:
+                    add(27, "a \"color\" on %sdigit strip's \"%s\"" % (where, key))
     return out
 
 

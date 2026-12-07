@@ -83,8 +83,12 @@ void Platform_OpenControls(void);
 int Platform_OpenFolder(const char *path);
 /* Open a web address in the player's browser; 0 on success. */
 int Platform_OpenUrl(const char *url);
-/* Re-exec with the original arguments; returns only on failure. */
+/* Re-exec with the original arguments; returns only on failure. A restart drops MEMORIES_CONTROL (no client follows it),
+ * unless Platform_RestartKeepsControl(port) was called before it: then the new game listens on that port, the one bound
+ * (a replay's jump before its first checkpoint, whose client follows; notes/agent-control.md, `seek`). Desktop only;
+ * Android's restart ignores it. */
 int Platform_RestartGame(void);
+void Platform_RestartKeepsControl(unsigned port);
 /* Show a VRAM rectangle (15-bit, or packed 24-bit RGB bytes) and pump events. */
 void Platform_Present(const uint16_t *vram, int stride, int x, int y, int w, int h, int rgb24);
 /* Nonzero when the window shows a 16:9 picture, which the game then draws
@@ -172,6 +176,31 @@ int Android_OfferStartupReport(const char *title, const char *message, const cha
  * `button` as SDL_ShowMessageBox. */
 struct SDL_MessageBoxData;
 int Android_ShowMessageBox(const struct SDL_MessageBoxData *data, int *button);
+/* android_report.c: a file of the app's replays/ (replays/received/ too) sent on, as the crash report is
+ * (notes/replays.md, "Android"). Android_ShareFile opens the system's share sheet with it attached, through
+ * ReportProvider's replays root (a content:// URI the chosen app is granted to read; no copy is made), `mime` its type
+ * and `subject` the share's subject: 1, or 0 with why. Android_SaveToDownloads copies it into the phone's Downloads
+ * (MediaStore, Android 10 and later: Android_DownloadsOffered says whether this device has it): 1 with the name
+ * Downloads gave it in `saved`, or 0 with why. On the game's thread (the Java calls run on its own stack). */
+int Android_DownloadsOffered(void);
+int Android_ShareFile(const char *path, const char *mime, const char *subject, char *why, size_t why_size);
+int Android_SaveToDownloads(const char *path, const char *mime, char *saved, size_t saved_size, char *why,
+                            size_t why_size);
+/* android.c: a replay taken in from outside the app (notes/replays.md, "Android"): the document File > Play
+ * replay... chose in the system's picker (Platform_ChooseReplay), one opened with the game from another app
+ * (open-replay.txt, Platform_TakeOpenedReplay) or a replay that reached the Mods import (Platform_ReceiveReplayFile,
+ * the copy it made, moved in at once, or copied from another volume). Each is copied into replays/received/ on a
+ * thread of its own, refused past REPLAY_RECEIVED_BYTES; Platform_ChosenReplay then answers with the copy (1), as on
+ * the desktop. While a copy
+ * runs, Platform_ReplayCopying is 1 with its bytes so far and in all (0 when not known), and
+ * Platform_StopReplayCopy stops it (its copy removed). Platform_ReplayPending: the picker has answered, or a copy
+ * runs or has ended, and Platform_ChosenReplay has not taken it yet (sdl.c draws the menu again for it). */
+int Platform_ReplayPending(void);
+int Platform_ReplayCopying(unsigned *done, unsigned *total);
+void Platform_StopReplayCopy(void);
+int Platform_OpenedReplayWaiting(void);
+int Platform_TakeOpenedReplay(char *why, size_t why_size);
+int Platform_ReceiveReplayFile(const char *path, char *why, size_t why_size);
 #endif
 /* PS1 digital pad bits, active high (Select 0x0001 ... Square 0x8000).
  * Async-signal-safe: it only reads a word written by Platform_Present. */
@@ -189,6 +218,10 @@ int Platform_WindowPointer(int *x, int *y, unsigned *buttons);
  * not press: scripted input and, on port 0, the mouse. Game > Japanese
  * buttons leaves these alone (button_layout.h). Async-signal-safe. */
 uint16_t Platform_PadFixedBits(int port);
+/* Port 0's bits from the window's own devices only, as ControlsRuntime reads them (the keyboard and the touch pad as
+ * bound, and the controllers): Platform_Pad(0) without MEMORIES_INPUT and without the mouse. The replay remote's pad
+ * (replay_remote.h). Desktop backends only. Main thread. */
+uint16_t Platform_DevicePad(void);
 /* Controllers (gamepad_evdev.c): polled once a frame on the main thread. */
 void Gamepad_Poll(unsigned frame);
 uint16_t Gamepad_Bits(int port);
@@ -222,15 +255,68 @@ int Platform_ScriptedPad2(void);
  *    the backend presents without blocking and the cap alone limits presents.
  */
 int Platform_StartTimers(void (*tick)(uint64_t game_us, uint64_t real_us), void (*vblank)(void));
-/* Wait while the VBlank count still equals `count` (the caller's count at entry). */
+/* Wait while the VBlank count still equals `count` (the caller's count at entry).
+ * Once Platform_ShouldQuit is set it returns at once and brings no VBlank: a
+ * loop that waits for the count to move calls LibEtc_ExitIfQuit after it. */
 void Platform_WaitVBlank(unsigned count);
+/* The shutdown a quit ends in (timers, the mods' hooks, exit(0)); returns
+ * when no quit was asked. VSync's, and every wait loop's way out of one. */
+void LibEtc_ExitIfQuit(void);
 /* No more ticks or VBlanks: called before the game exits, so that none
  * interrupts the C runtime while it shuts down. */
 void Platform_StopTimers(void);
 /* A VSync that does not wait (the running count): in a deterministic run it
  * lets 1 ms of game time pass, since a loop polling it is waiting for time
- * (movie playback waits for its strips that way). Nothing otherwise. */
+ * (movie playback waits for its strips that way). Nothing otherwise, except
+ * paused (rate 0) on the real clock: the pause's wait, as Platform_OnPaused
+ * says. */
 void Platform_PollTime(void);
+/* The game's code runs on the fixed game stack (state.h), and so does the
+ * host code it calls: the clock's pass (advance, the tick and VBlank
+ * handlers, the disc and MDEC work), the VSync's present. What such a call
+ * leaves below the game's frame is read as garbage by a local the game never
+ * wrote (the padding bytes of a primitive, the ones the GPU ignores), and
+ * the clock's temporaries are the time of day: one lockstep run recorded a
+ * different padding byte each time (MEMORIES_DETERMINISTIC=1).
+ * PLATFORM_SCRUB_DEAD_STACK(bytes), last in a function a game call enters
+ * (a wrapper, so that the host code's frames are all below it), zeroes
+ * `bytes` of the stack below the function's own frame, with the cooperative
+ * clock and on the game stack; anywhere else it does nothing. Under the
+ * interrupt clock (MEMORIES_CLOCK=interrupt) it never scrubs: a tick lands
+ * between the scrub and the game's next read of that stack, and dirties it again. */
+int Platform_DeadStackScrubbable(const void *frame, size_t bytes);
+/* A state load resumes in the VSync's caller, past the wrapper that scrubs: this does the same
+ * for it. Zeroes `bytes` of the game stack below `sp` (the stack below the restored frames is
+ * the session before the load's). Cooperative clock only; stays clear of the stack's guard
+ * pages. Called from the process stack, not the game's. */
+void Platform_ScrubGameStackBelow(uintptr_t sp, size_t bytes);
+/* The zeroing is rep stos on x86, where the game stack is: a loop of volatile
+ * stores (what keeps the compiler from dropping stores to memory that is never
+ * read) ran about 19 us for a 256 KiB span, once a frame, and rep stos runs at the
+ * memory system's speed, about 5 us. It is inline asm, never a call to memset: a
+ * call's return address would be left just past the span, where a local of the
+ * game that deep reads it. Elsewhere the loop. */
+#if defined(__i386__) || defined(__x86_64__)
+#define PLATFORM_ZERO_DEAD_STACK_(bytes) \
+    do { \
+        void *scrub_ = __builtin_alloca(bytes); \
+        size_t scrub_n_ = (bytes) / 4u; \
+        __asm__ volatile("rep stosl" : "+D"(scrub_), "+c"(scrub_n_) : "a"(0) : "memory", "cc"); \
+    } while (0)
+#else
+#define PLATFORM_ZERO_DEAD_STACK_(bytes) \
+    do { \
+        volatile uint32_t *scrub_ = (volatile uint32_t *)__builtin_alloca(bytes); \
+        size_t scrub_i_; \
+        for (scrub_i_ = 0; scrub_i_ < (bytes) / sizeof(uint32_t); scrub_i_++) scrub_[scrub_i_] = 0; \
+    } while (0)
+#endif
+#define PLATFORM_SCRUB_DEAD_STACK(bytes) \
+    do { \
+        if (Platform_DeadStackScrubbable(__builtin_frame_address(0), (bytes))) { \
+            PLATFORM_ZERO_DEAD_STACK_(bytes); \
+        } \
+    } while (0)
 /* Run what the cooperative clock owes (ticks, VBlanks) at a point where the
  * console would have taken them while the game waited (DrawSync). Never
  * steps time itself; nothing under the interrupt clock or in a
@@ -246,6 +332,11 @@ void Platform_SetTickDue(uint64_t real_us);
 unsigned Platform_VBlankCount(void);
 void Platform_SetClockRate(int percent);
 int Platform_ClockRate(void);
+/* A replay's seek runs to its target (recorder.c, Recorder_Seek): on, the audio device is given none of the frames
+ * the game mixes (what it had queued is dropped, and it fades out on its dry queue: fifo.h, AudioFifo_Drop); off, at
+ * the landing, it is fed again (it primes and fades in) and the pacer's grid starts from now, as after a pause, so
+ * it does not try to catch up the time the run took. What the game mixes and sees is the same either way. */
+void Platform_SetFastForward(int on);
 /* Game frames per second at the current speed; 0 when paused or uncapped. */
 float Platform_GameHz(void);
 void Platform_StepFrame(void);
@@ -255,12 +346,30 @@ void Platform_StepFrame(void);
  * the time it waited counts for nothing when it goes on. */
 void Platform_ControlAttach(int attached);
 void Platform_ControlHold(int held);
+/* 1 in the clock's interrupt (MEMORIES_CLOCK=interrupt, MEMORIES_PROFILE), where the
+ * game's interrupt code cuts into anything: no lock, no malloc, no file. Never with the
+ * default clock, whose interrupt work runs where the game calls in. */
+int Platform_InInterrupt(void);
 /* Waiting for a client before one is attached (the watchdog still on):
  * a heartbeat for the freeze watches. */
 void Platform_ControlIdle(void);
+/* The control channel's turn while the game is paused (rate 0): `serve` is
+ * called, on the game's thread, from each pass of the pause's wait (the
+ * clock's pause loop in pace(), a wait for a VBlank that cannot come, and a
+ * poll of VSync(-1) or VSync(1) on the real clock, Platform_PollTime),
+ * after the window's events were pumped. It runs between two VBlanks, at no
+ * state point, and must neither advance the clock nor change what the guest
+ * sees (control.c, serve_paused, says what it does). NULL: none. */
+void Platform_OnPaused(void (*serve)(void));
 /* The virtual clock runs (MEMORIES_DETERMINISTIC=1, or the frame-dump
  * combination): what a recording needs to be played back. */
 int Platform_VirtualClock(void);
+/* A replay records or plays (src/pc/debug/recorder.c): the virtual clock
+ * from this VSync on, or the clock the run had again. From the game thread
+ * at a VSync. The tick handler's own schedule, kept in the clock's time, is
+ * moved with it through `rebase`, given the clock's new now. */
+void Platform_SetVirtualClock(int on);
+void Platform_OnClockRebase(void (*rebase)(uint64_t now));
 /* End the game at the next VSync, as closing the window does (no prompt). */
 void Platform_RequestQuit(void);
 void Platform_SetPresentCap(int fps);
@@ -287,7 +396,29 @@ void Platform_VSyncHeartbeat(void);
 int Platform_StartAudio(void (*mix)(int16_t *frames, size_t count));
 /* The device-less mixer thread (platform_common.c): silent, or dumping to a
  * file. Backends use it for MEMORIES_NO_AUDIO, MEMORIES_DUMP_AUDIO and when
- * no device opens. */
+ * no device opens. Under MEMORIES_DETERMINISTIC=1 (not on Android) it starts
+ * no thread: the game thread mixes as the virtual clock steps. */
 int Platform_StartSilentAudio(void (*mix)(int16_t *frames, size_t count), const char *dump_path);
 void Platform_AudioStats(int *queued_frames, unsigned *underruns);
+/* A device's thread (or the silent sink's) mixes through this: the mix the
+ * backend started, or, while the stepped mixer runs, the game thread's frames
+ * from the FIFO (src/pc/audio/fifo.h). A backend names its mix first, before
+ * its thread or device starts. */
+void Platform_AudioThreadStarted(void (*mix)(int16_t *frames, size_t count));
+void Platform_ThreadMix(int16_t *out, size_t frames);
+/* While a replay records or plays: the game thread mixes the SPU as the
+ * virtual clock steps and the device plays those frames, so the game's sound
+ * driver reads the voices at the same game instants whenever the device
+ * drains. From the game thread; asked before the sound starts, it starts so. */
+void Platform_SetSteppedAudio(int on);
+/* File > Play replay...: the system's file dialog for a .yfmreplay, answered
+ * on its own thread. Platform_ChosenReplay, asked each frame: 1 with the
+ * file, -1 cancelled, -2 with why, 0 nothing (yet). Main thread. */
+void Platform_ChooseReplay(void);
+int Platform_ChosenReplay(char *path, size_t size, char *why, size_t why_size);
+/* While the stepped mixer's FIFO is on (a replay records or plays): 1, with
+ * the frames queued (the latency), those dropped at a full ring, the
+ * device's underruns and the frames it skipped (src/pc/audio/fifo.h); 0 and
+ * nothing filled in otherwise. The HUD's audio line. */
+int Platform_AudioFifoStats(unsigned *queued_frames, unsigned *dropped, unsigned *underruns, unsigned *skipped);
 #endif

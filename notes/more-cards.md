@@ -47,6 +47,7 @@ The release ships no card mod; the checks below were made with test mods
 | `art` | a PNG in the mod (a path relative to its directory): the card's picture and, made from the same image, the small one the hand and field show. Any size: the middle of it at the card's shape is taken and scaled to 102x96 and 40x32, and its colors reduced to the 255 and 63 each has. An image bigger than that is also drawn at its own resolution when View > Console resolution is set above 1x (Internal 2x, 4x), as a texture pack's image is ([HD pictures](#hd-pictures)), so 408x384 (4x) or 816x768 (8x) looks best |
 | `thumbnail` | a PNG for the small picture alone, when the scaled-down `art` does not read well at 40x32; bigger than 40x32, it is drawn at its own resolution too |
 | `field_art` | a PNG (same sizing rule as `art`) for the 3D Monsters mod's Card art style cutout alone, on top of the card on the duel field: never patched into the card's own record, so the Library, hand, trade screen and detail panel keep showing `art` (or the base's own picture) untouched. Without one the cutout shows the same picture everything else does |
+| `art_transparent` | `true`: a part of the `art` PNG that is mostly transparent (under half alpha) stays see-through, so what is behind the picture (a frame style's frame) shows there, in the `thumbnail` too; the default `false` draws the picture over black. Needs a `card_layout` frame style to show anything behind it |
 | `title` | a PNG for the name plate at the top of the card's picture (96x14; dark ink on white, or on a transparent background). Without one, a card with its own name gets a plate with that name set in Times at the retail plates' size (Times New Roman on Windows, fontconfig's match for `Times` elsewhere, Liberation Serif on most Linux systems), or a blank plate when there is none |
 | `attack`, `defense` | 0 to 5110, in tens, as the game stores them |
 | `type` | a number or a name (`"Dragon"`, `"Winged Beast"`). A copy may become Magic, Trap, Ritual or Equip when `effect` selects a retail behavior of that type. Without a matching effect it keeps its original kind; any copy may become a monster, as a replaced card may (below) |
@@ -732,15 +733,39 @@ engine's insert command (`duel_effect_command.c`, op 0x40).
 <a id="hd-pictures"></a>**HD pictures.** A texture pack finds its images by where their
 bytes came from on the disc, and a mod card's picture comes from no place on
 the disc, so the port registers the PNG itself: for an `art` or `thumbnail`
-bigger than the console's picture, `Cards_Build` hands the record's made
-bytes (the picture, 51 words by 96 rows at 8 bits, and its 256-entry CLUT;
-the thumbnail, 20 by 32, and its 64 entries) and the PNG's crop (the same
-middle `resample` takes, `CardArt_Crop`) to `TexturePack_AddMade`. Each
-distinct block of bytes gets a place of its own from `TEXTURE_MADE_BASE`
-(0xC0000000, past any CD) up, and the pack's recall index knows it by its
-bytes: the upload of a patched record has no disc provenance (the patch
-reported it written), so `TextureDump_Loaded` asks `recall`, which checks
-the whole block, and the words are tagged with the made place. From there
+bigger than the console's picture, the first time the game reads the card
+(`own_art` in `cards.c`; the record exists only then, `card_art_cache.c`) the
+record's made bytes (the picture, 51 words by 96 rows at 8 bits, and its
+256-entry CLUT; the thumbnail, 20 by 32, and its 64 entries) and the PNG's
+crop (the same middle `resample` takes, `CardArt_Crop`) go to
+`TexturePack_AddMade` (`TexturePack_AddMadeSeeThrough` for an `art_transparent`
+entry whose PNG has see-through parts; such an entry's record is made with
+art.h's see-through calls, and is a record and a cache file of its own, apart
+from the same PNGs' without it). Each distinct block of bytes gets a place of its own
+from `TEXTURE_MADE_BASE` (0xC0000000, past any CD) up, and the pack's recall
+index knows it by its bytes from that moment: the upload of a patched record,
+which follows in the same frame, has no disc provenance (the patch reported
+it written), so `TextureDump_Loaded` asks `recall`, which checks the whole
+block, and the words are tagged with the made place. The entry joins the
+pack's where it is, so the first sight of a card does not sort the pack again
+or read the disc, and the renderers keep the pictures they hold; the one entry
+that has to sort is a block already known, under a new palette, with newer
+blocks after it. `Cards_Build` installs the
+pack's hooks when any PNG is bigger than the console's, so uploads are tagged
+from the start, as they were when the blocks were all made there. A state
+keeps the last 160 such cards whose records went out (`Cards_ArtShown`, the
+`card-art-shown` chunk, `state_subsystems.c`), and its load makes those not
+seen in this run yet, so a state loaded in another run (a replay from a start
+state, a load after a restart) draws them from their PNGs as the run that
+saved it did; on a cold cache that is about 30 ms a card (a duel's state of a
+20x mod, loaded on a Galaxy A22 in a new run with the folder empty, took 20.6 s
+in all). The pack finds the made blocks in VRAM
+again (`rediscover`) at the end of the first frame after the load and reads
+their PNGs in the same Service, so the next frame draws them, as the run that
+saved the state did (`replays.md`, Mods).
+A state from before this has no such list: a card already in VRAM whose block
+has not been made in this run stays at the console's size until it is read
+again. From there
 it is a pack entry like any other: painted into the shadow, resampled at
 1x, sampled at its own resolution above it by both renderers, found again
 after a state load (`rediscover` compares against the made bytes). A made

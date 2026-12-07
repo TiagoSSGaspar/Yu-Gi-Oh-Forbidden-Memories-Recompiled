@@ -42,12 +42,13 @@ loads and whose SDL_main it runs, is a loader that puts the game at that base
 src/pc/platform/android.c. It is ELF, so the Linux steps apply, except that
 sections cannot be placed at chosen addresses (as on Windows). The APK is packaged beside it (<build>/memories-<abi>.apk, by
 package_android.py) with the SDK's build tools; notes/pc-build.md, "Android"."""
-import argparse, concurrent.futures, csv, filecmp, glob, hashlib, json, os, re, shutil, struct, subprocess, sys
+import argparse, concurrent.futures, csv, filecmp, glob, hashlib, json, os, pathlib, re, shutil, struct, subprocess, sys
 import build_process
 from build_config import (BACKENDS, GATED_MODULES, MODULE_CONFIG, MODULES, SOURCE_ADDRESSED_MODULES, TARGETS,
-                          game_sources, native_sources, newest_input)
+                          NOT_LENT_TO_MODS, game_sources, native_sources, newest_input)
 import model_gate
 import model_gate_port
+import pe_layout
 import ptr32_stores
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -430,11 +431,21 @@ def symbols(objects):
             {"U": undefined, "C": tentative}.get(parts[-2], defined).add(c_name(parts[-1]))
     return defined, tentative, undefined
 
-def rename_coff_sections(path, renames):
+def rename_coff_sections(path, renames, empty=True):
     """objcopy --rename-section for COFF objects, which llvm-objcopy lacks.
     The contents get a $m suffix on Windows: lld sorts a section's $-suffixed
     parts by suffix, which puts them between the $a and $z markers that stand
-    in for ELF's __start_ and __stop_ symbols."""
+    in for ELF's __start_ and __stop_ symbols.
+    empty=False does not rename a section with no bytes (clang writes .data
+    and .bss into every COFF object), so it adds no output section of its
+    own. lld reserves a section header for every output section it has
+    before it drops the empty ones, and llvm-strip then shrinks the headers
+    to the sections left without moving them: the model modules' empty ovl_*
+    sections (238 modules on 2026-11-15) put .text at 0x6000 behind 0x400
+    bytes of headers, an image Windows will not load (pe_layout.py). An empty
+    one renamed before (an object a build made before this, which is not
+    rebuilt for it) gets its first name back."""
+    back = {} if empty else {new: old for old, new in reversed(list(renames.items()))}
     with open(path, "rb") as handle:
         data = bytearray(handle.read())
     _, count, _, symbols_at, symbol_count, optional_size, _ = struct.unpack_from("<HHIIIHH", data, 0)
@@ -449,7 +460,10 @@ def rename_coff_sections(path, renames):
         if field.startswith(b"/"):
             start = strings_at + int(field[1:])
             field = bytes(data[start:data.index(b"\0", start)])
-        new = renames.get(field.decode())
+        if empty or struct.unpack_from("<I", data, at + 16)[0]:       # SizeOfRawData
+            new = renames.get(field.decode())
+        else:
+            new = back.get(field.decode())
         if new is None:
             continue
         encoded = new.encode()
@@ -616,7 +630,7 @@ def write_mod_exports(build, names, aliases):
     library functions from mod_libc.c."""
     identifier = lambda name: (name[:1].isalpha() or name[:1] == "_") and all(c.isalnum() or c == "_" for c in name)
     table = {name: name for name in names
-             if identifier(name) and name not in HOST_LIBC and name != "main"
+             if identifier(name) and name not in HOST_LIBC and name not in NOT_LENT_TO_MODS and name != "main"
              and (not name.startswith(MOD_INTERNALS + ("__",)) or name in MOD_SHARED)}
     table.update((name, target) for name, target in aliases.items() if target in table)
     with open(f"{build}/mod_exports.c", "w") as handle:
@@ -916,6 +930,8 @@ def write_sdk(build, target="i386"):
         relative = os.path.relpath(header, "src")
         if relative.startswith(os.path.join("pc", "compat", "android")):
             continue   # the Android build's own stand-ins for system headers, not the game's
+        if relative == os.path.join("pc", "audio", "fifo.h"):
+            continue   # the host's audio FIFO (threads, nanosleep): it needs a system libc, which a mod's has not
         if relative.startswith(os.path.join("pc", "mods", "sdk")):
             relative = os.path.join("libc", os.path.relpath(header, "src/pc/mods/sdk"))
         copy_if_changed(header, os.path.join(sdk, "include", relative))
@@ -955,6 +971,18 @@ def write_sdk(build, target="i386"):
     for path in glob.glob(f"{sdk}/exports*.txt"):
         if os.path.basename(path) not in own:
             os.remove(path)   # another target's, in a folder reused for this one
+    # The model-migration tool (tools/model_gate.py mod-migrate): its Python,
+    # tables and the C of every native model module, each as model_sdk.py
+    # computes it, and the stamp that holds the SDK to them. Its span-word
+    # labels are checked here, where the checkout is; a build whose labels
+    # are stale says so, and so does the stamp; neither stops a build or a
+    # release (labels describe and gate nothing).
+    import model_sdk
+    stamp = model_sdk.install(pathlib.Path(sdk), copy_if_changed)
+    for problem in stamp["labels"]["problems"]:
+        print(f"build_game32: WARNING: the SDK's model tool would report every span-word label as stale: {problem}; "
+              "regenerate them on Windows with clang: python tools/pc/model_span_words.py (nothing here stops)",
+              file=sys.stderr)
     stale = f"{build}/include"   # the lone modapi.h copy from before the SDK
     if os.path.isdir(stale):
         shutil.rmtree(stale)
@@ -1298,8 +1326,15 @@ def main():
             for old, new in sorted(renamed[name].items()):
                 command.append(f"--redefine-sym={PREFIX}{old}={PREFIX}{new}")
             if WINDOWS:
+                # A gated module's empty ones are not made ovl_* sections: it
+                # may have no variables (below), so it then has no ovl_*
+                # sections and no markers (Memories_Modules does not list it
+                # anyway). Its sources are game units too, so the rename
+                # below makes those empty .data/.bss game_data$m/game_bss$m:
+                # nothing in game_data and game_bss, and no section of their own.
                 rename_coff_sections(obj(source), {".data": f"ovl_{name}_data$m", ".bss": f"ovl_{name}_bss$m",
-                                                   ".sdata": f"ovl_{name}_data$n", ".sbss": f"ovl_{name}_data$n"})
+                                                   ".sdata": f"ovl_{name}_data$n", ".sbss": f"ovl_{name}_data$n"},
+                                     empty=name not in GATED_MODULES)
             else:
                 for section in (".data", ".sdata"):
                     command.append(f"--rename-section={section}=ovl_{name}_data")
@@ -1576,6 +1611,15 @@ def main():
              version, f"{options.build}/section_markers.o", *resources,
              f"{WIN32_DEPS}/sdl/lib/libSDL3.dll.a", "-lopengl32", f"{WIN32_DEPS}/lib/libfreetype.a",
              f"{WIN32_DEPS}/lib/libpng16.a", f"{WIN32_DEPS}/lib/libzs.a", "-ldbghelp", "-lwinhttp", "-lws2_32", "-lwinmm", "-static", "-lpthread"])
+        # Both widths, shipped stripped or not (CI strips only the 32-bit
+        # one): sections adjacent from the headers on, and headers within one
+        # page, so that llvm-strip can never leave a hole before .text.
+        with open(output, "rb") as handle:
+            problems = pe_layout.link_layout_problems(handle.read())
+        if problems:
+            sys.exit(f"{output}: the link's layout would not load once stripped (Windows: not a valid Win32 "
+                     f"application): {'; '.join(problems)}. An output section with nothing in it still takes a "
+                     "header (notes/pc-build.md, \"No empty gated-module sections\")")
         shutil.copy(f"{WIN32_DEPS}/sdl/bin/SDL3.dll", options.build)
     elif ANDROID:
         # The game is libgame.so, linked at ANDROID_GAME_BASE; libmain.so,
