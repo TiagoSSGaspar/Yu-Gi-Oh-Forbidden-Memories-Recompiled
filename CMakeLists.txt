@@ -1273,6 +1273,9 @@ if(BUILD_TESTING)
     add_test(NAME pc_mods_window COMMAND memories_mods_window_test)
     # Mods folder...: the run where MEMORIES_MODS_DIR is not set.
     add_test(NAME pc_mods_window_folder COMMAND memories_mods_window_test folder)
+    # A mod's pictures ("downloads"): fetched when it is switched on, and Apply waits for them.
+    add_test(NAME pc_mods_window_pictures COMMAND memories_mods_window_test pictures
+        ${CMAKE_SOURCE_DIR}/tests/pc/fixtures/art_8x6.jpg)
     # The same with no code mod loader (MEMORIES_NO_CODE_MODS, which no game
     # build sets now): what an import says about a code mod there.
     add_executable(memories_mods_window_no_code_test tests/pc/mods_window_test.c src/pc/platform/mods_window.c

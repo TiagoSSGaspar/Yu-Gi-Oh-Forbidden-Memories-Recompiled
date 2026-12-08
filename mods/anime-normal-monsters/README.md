@@ -33,13 +33,15 @@ shortened.
 
 ## The pictures
 
-The mod carries no pictures. When you turn the mod on, the game asks to
-download the cards' pictures, about 14 MB, from YGOPRODeck
-(`images.ygoprodeck.com`). It asks again at start while any picture is
-missing. The pictures are saved in your user folder under
-`mod-files/anime-normal-monsters/art/`, never in the mod's folder. Until they
-are downloaded, a card shows its base's picture. A picture downloaded during a
-run appears at the next start
+The mod carries no pictures. When you switch the mod on in the Mods window,
+the game downloads the cards' pictures, about 14 MB, from YGOPRODeck
+(`images.ygoprodeck.com`), and Apply changes waits until they are in, so the
+cards show them from the first duel after the restart. Without the internet
+the mod cannot be applied; switch it off and on again to try again. The
+pictures are saved in your user folder under
+`mod-files/anime-normal-monsters/art/`, never in the mod's folder. If some go
+missing later, the game asks at start to download them again, and offers to
+restart when they are in; until then a card shows its base's picture
 ([Pictures the game downloads](../../notes/more-cards.md#pictures-the-game-downloads)).
 
 ## Where the list comes from

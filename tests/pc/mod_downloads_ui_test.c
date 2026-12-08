@@ -113,6 +113,14 @@ void ModDownloads_Reset(void)
 static int covered_now;
 static int covered(void) { return covered_now; }
 
+/* --- the restart --------------------------------------------------------- */
+static int restarts, restart_result;
+int Platform_RestartGame(void)
+{
+    restarts++;
+    return restart_result;
+}
+
 static void nap_ms(long ms)
 {
     struct timespec t = {ms / 1000, (ms % 1000) * 1000000L};
@@ -246,7 +254,7 @@ int main(void)
            !strcmp(text, "4 of 100 pictures are in. The rest is asked for at the next start."));
     press(0);
 
-    /* All in. */
+    /* All in: the cards show them from the next start, which the player may make now (Restart now) or later. */
     missing[2] = 2;
     assert(ModDownloadsUi_Offer(2));
     ModDownloadsUi_Tick();
@@ -255,8 +263,51 @@ int main(void)
     state = MOD_DL_DONE;
     ModDownloadsUi_Tick();
     assert(!strcmp(title, "Pictures downloaded") &&
-           !strcmp(text, "2 of 2 pictures are in. The cards show them when the game starts again."));
+           !strcmp(text, "2 of 2 pictures are in. The cards show them when the game starts again. Restart now? "
+                         "Progress since your last save is lost."));
+    assert(count == 2 && !strcmp(buttons[0], "Restart now") && !strcmp(buttons[1], "Later") && focus == 0);
+    press(1); /* Later */
+    assert(!restarts && !shown);
+    assert(ModDownloadsUi_Offer(2));
+    ModDownloadsUi_Tick();
     press(0);
+    done = 2;
+    state = MOD_DL_DONE;
+    ModDownloadsUi_Tick();
+    restart_result = 0;
+    press(0); /* Restart now */
+    assert(restarts == 1 && !shown);
+    /* A restart that fails says so; the pictures show the next time the game starts. */
+    assert(ModDownloadsUi_Offer(2));
+    ModDownloadsUi_Tick();
+    press(0);
+    done = 2;
+    state = MOD_DL_DONE;
+    ModDownloadsUi_Tick();
+    restart_result = -1;
+    press(0);
+    assert(restarts == 2 && shown && !strcmp(title, "Pictures downloaded") &&
+           !strcmp(text, "The game could not restart itself. The cards show their pictures the next time it starts."));
+    press(0);
+
+    /* A job this module did not start (the Mods window's, mod_downloads_ui.h): no progress and no end shown, and
+     * one left ended once nothing covers the game is put back to idle without a word. */
+    shows = 0;
+    snprintf(job_id, sizeof(job_id), "anime");
+    state = MOD_DL_RUNNING;
+    total = 100;
+    done = 50;
+    nap_ms(1100);
+    ModDownloadsUi_Tick();
+    assert(!shows);
+    covered_now = 1;
+    state = MOD_DL_DONE;
+    ModDownloadsUi_Tick();
+    assert(!shows && state == MOD_DL_DONE); /* the window that started it reads how it went */
+    covered_now = 0;
+    resets = 0;
+    ModDownloadsUi_Tick();
+    assert(!shows && resets == 1 && state == MOD_DL_IDLE);
 
     /* A replay that plays: the start is not asked, and a mod turned on waits for the recording's end. */
     playing_replay = 1;

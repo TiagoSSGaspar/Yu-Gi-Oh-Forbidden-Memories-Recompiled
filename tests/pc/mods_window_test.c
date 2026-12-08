@@ -7,6 +7,7 @@
 #include "pc/mods/overlap.h"
 #include "pc/mods/hd_pack.h"
 #include "pc/mods/import_job.h"
+#include "pc/mods/mod_downloads.h"
 #include "zip_writer.h"
 #include <limits.h>
 #ifdef _WIN32
@@ -1634,6 +1635,117 @@ static void folder_access_case(void)
     ModsWindow_SetFolderPicker(NULL, NULL);
     test_touch = 0;
 }
+/* A mod's pictures (its "downloads"): switched on in the window, they are downloaded at once, and Apply waits for
+ * them; switching the mod off stops the job, off and on again tries again after a failure. */
+static unsigned char *pictures_jpeg;
+static size_t pictures_jpeg_size;
+static int pictures_hold, pictures_down;
+static int pictures_get(const char *url, int timeout, ModDownloadsSink sink, void *context, char *why,
+                        size_t why_size)
+{
+    size_t n = strlen(url);
+    (void)timeout;
+    while (__atomic_load_n(&pictures_hold, __ATOMIC_SEQ_CST))
+        nap();
+    if (__atomic_load_n(&pictures_down, __ATOMIC_SEQ_CST) && n >= 8 && !strcmp(url + n - 8, "down.jpg")) {
+        snprintf(why, why_size, "offline");
+        return -1;
+    }
+    return sink(pictures_jpeg, pictures_jpeg_size, context) ? -1 : 0;
+}
+/* Ticks (one starts a job for a mod just switched on) until the job is back to idle, then once more; what the
+ * window says then. */
+static const char *pictures_said(void)
+{
+    ModsWindow_Tick();
+    for (int i = 0; i < 5000 && ModDownloads_State() != MOD_DL_IDLE; i++) {
+        ModsWindow_Tick();
+        nap();
+    }
+    ModsWindow_Tick();
+    draw(920, 640);
+    return drawn;
+}
+static int pictures_file(const char *name)
+{
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/user/mod-files/pics/art/%s", root, name);
+    return access(path, F_OK) == 0;
+}
+static int pictures_main(const char *jpeg)
+{
+    char path[1024];
+    FILE *f = fopen(jpeg, "rb");
+    long size;
+    int pics, before = restarts;
+    assert(f && !fseek(f, 0, SEEK_END) && (size = ftell(f)) > 0 && !fseek(f, 0, SEEK_SET));
+    pictures_jpeg = malloc((size_t)size);
+    assert(pictures_jpeg && fread(pictures_jpeg, 1, (size_t)size, f) == (size_t)size);
+    pictures_jpeg_size = (size_t)size;
+    fclose(f);
+    assert(scratch_dir(root, sizeof(root), "memories-mod-window-pictures"));
+    make_dir("user");
+    make_dir("mods");
+    folder_mod("mods/pics", "{\"id\":\"pics\",\"name\":\"Pics\",\"restart\":true,\"downloads\":{\"source\":\"Test\","
+                            "\"files\":[{\"url\":\"https://a/ok.jpg\",\"path\":\"art/1.png\"},"
+                            "{\"url\":\"https://a/down.jpg\",\"path\":\"art/2.png\"}]}}");
+    snprintf(path, sizeof(path), "%s/mods", root);
+    assert(!setenv("MEMORIES_MODS_DIR", path, 1));
+    snprintf(path, sizeof(path), "%s/user", root);
+    assert(!setenv("MEMORIES_USER_DIR", path, 1));
+    snprintf(path, sizeof(path), "%s/user/settings.txt", root);
+    assert(!setenv("MEMORIES_SETTINGS", path, 1));
+    ModDownloads_SetGet(pictures_get);
+    ModDownloads_SetPause(0);
+    Settings_Load();
+    Mods_Load();
+    assert(Mods_Count() == 1 && (pics = find("pics")) == 0 && Mods_Downloads(pics) && !Mods_Enabled(pics));
+    ModsWindow_Init();
+
+    /* Switched on: the job starts at the next tick, and Apply waits for it. */
+    __atomic_store_n(&pictures_hold, 1, __ATOMIC_SEQ_CST);
+    click(32, 196);
+    ModsWindow_Tick();
+    assert(ModDownloads_State() == MOD_DL_RUNNING && !strcmp(ModDownloads_Id(), "pics"));
+    draw(920, 640);
+    assert(strstr(drawn, "Downloading the pictures of Pics: 0 of 2."));
+    click(800, 610);
+    draw(920, 640);
+    assert(strstr(drawn, "Wait for the pictures of Pics to download") && restarts == before && !Mods_Enabled(pics));
+    /* Switched off: the job stops after the picture it is on. */
+    click(32, 196);
+    ModsWindow_Tick();
+    assert(ModDownloads_Cancelled());
+    __atomic_store_n(&pictures_hold, 0, __ATOMIC_SEQ_CST);
+    assert(strstr(pictures_said(), "The download of the pictures of Pics was stopped."));
+    assert(pictures_file("1.png") && !pictures_file("2.png"));
+
+    /* On again: the one missing is fetched; it fails, and Apply says so. */
+    __atomic_store_n(&pictures_down, 1, __ATOMIC_SEQ_CST);
+    click(32, 196);
+    assert(strstr(pictures_said(), "1 of 1 pictures of Pics could not be downloaded (offline)."));
+    click(800, 610);
+    draw(920, 640);
+    assert(strstr(drawn, "Some pictures of Pics are not downloaded (1 missing).") && restarts == before);
+    /* Off and on again tries again; all in, Apply turns it on (the restart's question first). */
+    __atomic_store_n(&pictures_down, 0, __ATOMIC_SEQ_CST);
+    click(32, 196);
+    ModsWindow_Tick();
+    click(32, 196);
+    assert(strstr(pictures_said(), "The pictures of Pics are in. Apply changes to switch it on."));
+    assert(pictures_file("2.png"));
+    click(800, 610);
+    assert(restarts == before && !Mods_Enabled(pics)); /* restart warning */
+    click(800, 610);
+    assert(restarts == before + 1 && Mods_Enabled(pics));
+    /* On already, with its pictures: nothing to fetch when the window opens again. */
+    ModsWindow_Init();
+    ModsWindow_Tick();
+    assert(ModDownloads_State() == MOD_DL_IDLE);
+    free(pictures_jpeg);
+    puts("mods_window: pictures ok");
+    return 0;
+}
 static int folder_main(void)
 {
     char path[1024];
@@ -2066,6 +2178,8 @@ int main(int argc, char **argv)
     assert(!setenv("MEMORIES_UI_LANGUAGE", "en", 1)); /* the English it checks, on any machine */
     if (argc > 1 && !strcmp(argv[1], "folder"))
         return folder_main();
+    if (argc > 2 && !strcmp(argv[1], "pictures"))
+        return pictures_main(argv[2]);
     if (argc > 3 && !strcmp(argv[1], "roundtrip-launch"))
         return round_launch_main(argv[2], argv[3]);
     test_text_cuts();

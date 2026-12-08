@@ -9,7 +9,12 @@
  * desktop, the Mods and Controls panels on a phone: the player is looking
  * at it, and a panel would hide the notice and leave it the controller's
  * presses): it waits for them to go. Not now asks again only at the next
- * start, or when the mod is turned off and on again. Game thread only. */
+ * start, or when the mod is turned off and on again. When every picture is
+ * in, the end offers Restart now (Platform_RestartGame) or Later: the cards
+ * take their pictures as the game starts. A job this module did not start
+ * (the Mods window's, mods_window.c, which downloads a mod's pictures as it
+ * is switched on) is left to that window; one it left ended is put back to
+ * idle without a word once nothing covers the game. Game thread only. */
 
 /* A mod the player has just turned on (the Mods window's Apply): it is asked
  * about at the first chance, if it has files missing and its own job is not

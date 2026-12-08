@@ -128,7 +128,21 @@ A picture it lists that is not downloaded yet is no mistake of the mod's:
 its cards show their base's picture meanwhile, and the Mods window says
 "Some card pictures are not downloaded yet." beside the mod, once, instead of
 a line for each card. The cards are built when the game starts, so a picture
-downloaded while it runs shows from the next start. A file a card names that
+downloaded while it runs shows from the next start.
+
+So the pictures come before the mod is on. Switching such a mod on in the
+Mods window (or panel) starts its download at once, its progress in the
+window's status line, and Apply changes waits for it ("Wait for the pictures
+of ... to download, or switch it off."): Apply restarts the game, and the
+cards then show their own pictures from the first duel. Switching the mod off
+again stops the download after the picture it is on; a mod whose pictures
+could not all be downloaded is not applied ("Some pictures of ... are not
+downloaded"), and switching it off and on again tries again. Pictures it did
+download are kept. A mod that is on already with pictures missing (they were
+deleted, or the player chose Not now) is asked about as the game starts, and
+when every picture is in the game offers Restart now or Later
+(`src/pc/platform/mod_downloads_ui.c`; the window's side is
+`src/pc/platform/mods_window.c`). A file a card names that
 the mod neither has nor lists is noted for the card, as before.
 
 A `downloads` that is not as above (not an object, an address that is not

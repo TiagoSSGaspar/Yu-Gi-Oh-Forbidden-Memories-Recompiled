@@ -7,6 +7,7 @@
 #include "pc/compat/fs.h"
 #include "mod_downloads_ui.h"
 #include "menu.h"
+#include "platform.h"
 #include "ui_text.h"
 #include "pc/debug/recorder.h"
 #include "pc/mods/json.h"
@@ -30,6 +31,7 @@ static int (*covered_by)(void);
 static int progress_shown = -1;         /* the count the progress notice says, -1 before the first */
 static uint64_t progress_at;            /* when it was shown, in ms */
 static int stopping;                    /* Stop was pressed: nothing is shown until the job has ended */
+static int own_job;                     /* the job running is this module's (the question's), not the Mods window's */
 
 static uint64_t now_ms(void)
 {
@@ -76,6 +78,7 @@ static void ask_chosen(int button, int *quit)
     downloads = Mods_Downloads(mod);
     fprintf(stderr, "memories-pc: mod downloads: %s: the player asked for the pictures\n", Mods_Id(mod));
     if (ModDownloads_Start(Mods_Id(mod), downloads)) {
+        own_job = 1;
         stopping = 0;
         progress_shown = -1;
         show_progress();
@@ -178,15 +181,26 @@ static void show_end(const char *title, const char *text)
     Menu_ShowNotice(title, text, ok, 1, 0, NULL);
 }
 
+/* Every picture is in: the cards have their base's until the game starts again (the cards are made at the start,
+ * cards.c), so the player may restart now. */
+static void restart_chosen(int button, int *quit)
+{
+    (void)quit;
+    if (button == 0 && Platform_RestartGame() < 0)
+        show_end("Pictures downloaded",
+                 UI("The game could not restart itself. The cards show their pictures the next time it starts."));
+}
+
 static void finish(void)
 {
     char text[700];
     const char *title;
-    int done = 0, failed = 0, total = 0, in;
+    int done = 0, failed = 0, total = 0, in, stopped;
     if (covered() || (Menu_NoticeShown() ? !ours(PROGRESS_TITLE) : Menu_IsOpen())) return; /* waits its turn */
     ModDownloads_Progress(&done, &failed, &total);
     in = done - failed;
-    if (ModDownloads_Cancelled()) {
+    stopped = ModDownloads_Cancelled();
+    if (stopped) {
         title = "Download stopped";
         snprintf(text, sizeof(text), UI("%d of %d pictures are in. The rest is asked for at the next start."), in,
                  total);
@@ -197,16 +211,24 @@ static void finish(void)
                  failed, total, UI(ModDownloads_LastWhy()));
     } else {
         title = "Pictures downloaded";
-        snprintf(text, sizeof(text), UI("%d of %d pictures are in. The cards show them when the game starts again."),
+        snprintf(text, sizeof(text),
+                 UI("%d of %d pictures are in. The cards show them when the game starts again. Restart now? "
+                    "Progress since your last save is lost."),
                  in, total);
     }
     fprintf(stderr, "memories-pc: mod downloads: %s: %d of %d pictures in, %d failed%s%s%s\n", ModDownloads_Id(), in,
-            total, failed, ModDownloads_Cancelled() ? ", stopped" : "", failed ? "; last: " : "",
+            total, failed, stopped ? ", stopped" : "", failed ? "; last: " : "",
             failed ? ModDownloads_LastWhy() : "");
     ModDownloads_Reset();
+    own_job = 0;
     stopping = 0;
     progress_shown = -1;
-    show_end(title, text);
+    if (!failed && !stopped) {
+        static const char *const buttons[] = {"Restart now", "Later"};
+        Menu_ShowNotice(title, text, buttons, 2, 0, restart_chosen);
+    } else {
+        show_end(title, text);
+    }
 }
 
 void ModDownloadsUi_Tick(void)
@@ -216,6 +238,12 @@ void ModDownloadsUi_Tick(void)
         /* Another notice took the question's place (an update's, which does not wait): asked again after it. */
         if (!offered[asked]) offered[asked] = 1, offered_count++;
         asked = -1;
+    }
+    if (state != MOD_DL_IDLE && !own_job) {
+        /* The Mods window's job (mods_window.c): it shows how far it is and how it ended. One the window left ended
+         * (it was closed meanwhile) is put back to idle once nothing covers the game, so that another can start. */
+        if (state == MOD_DL_DONE && !covered()) ModDownloads_Reset();
+        return;
     }
     if (state == MOD_DL_DONE) {
         finish();

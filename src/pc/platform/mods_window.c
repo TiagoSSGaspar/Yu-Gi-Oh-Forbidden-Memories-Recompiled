@@ -21,6 +21,7 @@
 #include "pc/mods/import_job.h"
 #include "pc/mods/json.h"
 #include "pc/mods/manifest_code.h"
+#include "pc/mods/mod_downloads.h"
 #include "pc/mods/mods.h"
 #include "pc/mods/overlap.h"
 #include "pc/debug/recorder.h"
@@ -130,6 +131,7 @@ static int folder_restart(void);
 static void folder_launch(void);
 static const char *access_hint(void);
 static void put(char *out, size_t size, const char *format, ...);
+static void pictures_init(void);
 /* Where a mod comes from, as the details say it (Mods_Origin). */
 static const char *origin_text(const char *origin) { return !strcmp(origin, "folder") ? UI("from your mods folder") : origin; }
 /* HD pack... (hd_pack.h, where the platform has a network for it): what
@@ -474,6 +476,7 @@ void ModsWindow_Init(void)
         hd_step = 0;
     }
     hd_shown = import_shown = -1;
+    pictures_init();
 }
 void ModsWindow_Resize(int w, int h)
 {
@@ -3006,6 +3009,121 @@ static int needs_restart(void)
     }
     return 0;
 }
+/* --- A mod's pictures (its "downloads", mod_downloads.h) -------------- */
+/* A mod switched on here whose pictures are not all downloaded has them
+ * downloaded at once, on the job's thread, and Apply waits for them: the
+ * cards take their pictures as the game starts (cards.c), and Apply restarts
+ * the game for such a mod, so its cards show their own from the first duel
+ * on. Switching it off stops the download; off and on again tries again
+ * after a failure. A job left running when the window closes ends on its
+ * own (mod_downloads_ui.c puts it back to idle). */
+static int pictures_mod = -1;               /* the mod whose pictures the window's job downloads */
+static int pictures_shown = -1;             /* how many the status says are handled */
+static unsigned char pictures_tried[MODS_MAX]; /* switched on and looked at: not again until switched off */
+
+static const char *mod_label(int i)
+{
+    const char *name = Mods_Name(i);
+    return name && *name ? name : Mods_Id(i);
+}
+static int pictures_missing(int i)
+{
+    const JsonValue *downloads = Mods_Downloads(i);
+    return downloads ? ModDownloads_Missing(Mods_Id(i), downloads) : 0;
+}
+/* The job running is the window's (one started by the game's question is not). */
+static int pictures_ours(void)
+{
+    return pictures_mod >= 0 && pictures_mod < Mods_Count() && ModDownloads_State() != MOD_DL_IDLE &&
+           !strcmp(ModDownloads_Id(), Mods_Id(pictures_mod));
+}
+static void pictures_init(void)
+{
+    memset(pictures_tried, 0, sizeof(pictures_tried));
+    pictures_shown = -1;
+    if (!pictures_ours()) pictures_mod = -1;
+}
+/* Once a tick: the job's progress and end, and the next mod to fetch for. 1 when the status changed. */
+static int pictures_tick(void)
+{
+    int i, missing;
+    if (pictures_mod >= 0 && !pictures_ours()) pictures_mod = -1; /* put back to idle by another */
+    if (pictures_mod >= 0) {
+        int mod = pictures_mod, done = 0, failed = 0, total = 0;
+        ModDownloads_Progress(&done, &failed, &total);
+        if (ModDownloads_State() == MOD_DL_RUNNING) {
+            if (!wanted[mod]) {
+                if (!ModDownloads_Cancelled()) ModDownloads_Cancel(); /* switched off: stops after this picture */
+                return 0;
+            }
+            if (done == pictures_shown || pending) return 0;
+            pictures_shown = done;
+            put(status, sizeof(status), UI("Downloading the pictures of %s: %d of %d. Apply waits for them."),
+                mod_label(mod), done, total);
+            return 1;
+        }
+        { /* MOD_DL_DONE */
+            int stopped = ModDownloads_Cancelled();
+            char why[200];
+            snprintf(why, sizeof(why), "%s", UI(ModDownloads_LastWhy()));
+            ModDownloads_Reset();
+            pictures_mod = -1;
+            pictures_shown = -1;
+            if (pending) return 0; /* a question is up: the status is its */
+            if (stopped)
+                put(status, sizeof(status), UI("The download of the pictures of %s was stopped."), mod_label(mod));
+            else if (failed)
+                put(status, sizeof(status),
+                    UI("%d of %d pictures of %s could not be downloaded (%s). Switch it off and on to try again."),
+                    failed, total, mod_label(mod), why);
+            else
+                put(status, sizeof(status), UI("The pictures of %s are in. Apply changes to switch it on."),
+                    mod_label(mod));
+            return 1;
+        }
+    }
+    for (i = 0; i < Mods_Count() && i < MODS_MAX; i++)
+        if (!wanted[i] || Mods_Enabled(i)) pictures_tried[i] = 0;
+    if (ModDownloads_State() != MOD_DL_IDLE) return 0; /* the game's question's job: the next one after it */
+    for (i = 0; i < Mods_Count() && i < MODS_MAX; i++) {
+        if (!wanted[i] || Mods_Enabled(i) || pictures_tried[i] || !Mods_Downloads(i)) continue;
+        pictures_tried[i] = 1;
+        if ((missing = pictures_missing(i)) <= 0) continue;
+        if (!ModDownloads_Start(Mods_Id(i), Mods_Downloads(i))) {
+            if (!pending)
+                put(status, sizeof(status),
+                    UI("The pictures of %s could not be downloaded (%s). Switch it off and on to try again."),
+                    mod_label(i), UI("the download could not start"));
+            return 1;
+        }
+        pictures_mod = i;
+        pictures_shown = 0;
+        if (!pending)
+            put(status, sizeof(status), UI("Downloading the pictures of %s: %d of %d. Apply waits for them."),
+                mod_label(i), 0, missing);
+        return 1;
+    }
+    return 0;
+}
+/* Apply's check: a mod switched on whose pictures are not all in. 0 (and the status says why) to wait. */
+static int pictures_ready(void)
+{
+    for (int i = 0; i < Mods_Count() && i < MODS_MAX; i++) {
+        int missing;
+        if (!wanted[i] || Mods_Enabled(i) || !Mods_Downloads(i)) continue;
+        if (i == pictures_mod && pictures_ours()) {
+            put(status, sizeof(status), UI("Wait for the pictures of %s to download, or switch it off."), mod_label(i));
+            return 0;
+        }
+        if ((missing = pictures_missing(i)) > 0) {
+            put(status, sizeof(status),
+                UI("Some pictures of %s are not downloaded (%d missing). Switch it off and on to try again."),
+                mod_label(i), missing);
+            return 0;
+        }
+    }
+    return 1;
+}
 static void apply(void)
 {
     int restart = needs_restart(), old_ranks[MODS_MAX], *old_values[MODS_MAX] = {0}, was_on[MODS_MAX] = {0};
@@ -3016,6 +3134,10 @@ static void apply(void)
     if (Mods_ReplayHeld()) {   /* the mods a replay plays with stay as it had them until the game restarts */
         pending = 0;
         snprintf(status, sizeof(status), "%s", Mods_ReplayLockMessage());
+        return;
+    }
+    if (!pictures_ready()) {
+        pending = 0;
         return;
     }
     if (restart && (import_job.running || export_job.running || prep.running)) {
@@ -4113,7 +4235,13 @@ static void import_tap(void)
     }
     import_start();
 }
+static int jobs_tick(void);
 int ModsWindow_Tick(void)
+{
+    int pictures = pictures_tick();
+    return jobs_tick() || pictures;
+}
+static int jobs_tick(void)
 {
     char why[400];
     int result;
