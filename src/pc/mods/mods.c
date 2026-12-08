@@ -33,6 +33,7 @@
 #include "events.h"
 #include "hooks.h"
 #include "model_rows.h"
+#include "mod_downloads.h"
 #include "pc/platform/paths.h"
 #include "pc/platform/settings.h"
 #include "pc/platform/platform.h"
@@ -4033,6 +4034,7 @@ static const char *const manifest_keys[] = {
     "chest_overflow", "terrain_bonus", "trap_thresholds", "equip_bonus_default", "passwords", "starter",
     "starter_pools", "title", "menu", "limits", "guardian_stars", "attributes", "packs", "pack_shop",
     "card_text_colors", "card_layout", "palette_ramps", "ui", "tower", "card_types", "fields", "models",
+    "downloads",
 };
 
 /* How many letters to add, remove or change to turn one word into the
@@ -4429,6 +4431,14 @@ static int read_manifest(Mod *mod, const char *directory, const char *origin)
     if (mod->models && Json_TypeOf(mod->models) != JSON_ARRAY) {
         mod->broken = 1;
         note(mod, "\"models\" is not an array");
+    }
+    {   /* The pictures the game downloads for it (mod_downloads.h): a mistake
+         * in the list is refused here, as one anywhere else in the file is. */
+        const char *bad = ModDownloads_Check(Json_Member(root, "downloads"));
+        if (bad) {
+            mod->broken = 1;
+            note(mod, "%s", bad);
+        }
     }
     /* Data overrides change what the game loaded on its way up, so they are
      * only whole while the game starts with them in place; the cards a mod
@@ -6790,6 +6800,10 @@ unsigned Mods_FusionsHash(int index) { return at(index) && mods[index].fusions.f
 unsigned Mods_CardsHash(int index) { return at(index) && mods[index].cards.filled ? mods[index].cards.hash : 0; }
 long Mods_FusionsSize(int index) { return at(index) && mods[index].fusions.found ? mods[index].fusions.end - mods[index].fusions.start : 0; }
 const JsonValue *Mods_Manifest(int index) { return at(index) ? Json_Root(mods[index].manifest) : NULL; }
+const JsonValue *Mods_Downloads(int index)
+{
+    return at(index) && !mods[index].broken ? Json_Member(Json_Root(mods[index].manifest), "downloads") : NULL;
+}
 const char *Mods_Metadata(int index, const char *key)
 {
     const char *own = at(index) && key && !strcmp(key, "description") ? own_word(&mods[index], NULL, key) : NULL;

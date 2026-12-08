@@ -225,6 +225,18 @@ int Mods_Active(int mod) { (void)mod; return 0; }
 const char *Mods_Id(int mod) { (void)mod; return ""; }
 const char *Mods_Directory(int mod) { (void)mod; return "."; }
 const struct JsonValue *Mods_Manifest(int mod) { (void)mod; return NULL; }
+/* No mod here has the game download pictures for it ("downloads"). */
+const struct JsonValue *Mods_Downloads(int mod) { (void)mod; return NULL; }
+int ModDownloads_Path(const char *id, const char *path, char *out, size_t size)
+{
+    (void)id; (void)path; (void)out; (void)size;
+    return 0;
+}
+int ModDownloads_Declared(const JsonValue *downloads, const char *path)
+{
+    (void)downloads; (void)path;
+    return 0;
+}
 /* No mod here declares "card_types": build_monster_types
  * (cards.c) still calls this once, visiting nothing. */
 void Mods_VisitManifests(void (*visit)(const char *id, const char *directory,

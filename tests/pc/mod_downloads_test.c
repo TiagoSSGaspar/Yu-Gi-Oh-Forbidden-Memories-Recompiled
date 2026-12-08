@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L /* before any header: nanosleep, setenv, mkdtemp, lstat, kill (scratch.h) */
 #ifdef NDEBUG
 #undef NDEBUG
 #endif

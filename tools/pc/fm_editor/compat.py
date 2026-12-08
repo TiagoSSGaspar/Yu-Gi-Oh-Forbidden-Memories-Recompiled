@@ -19,7 +19,7 @@ from pathlib import Path
 from .gamedata import FRAME_COLOR_NAMES, TYPE_MAGIC
 from .model import type_named
 
-HOST_API = 31
+HOST_API = 32
 
 # The release each mod API first shipped in, for the hints. An API past the
 # last listed is newer than every release.
@@ -282,6 +282,9 @@ def features(manifest: dict, project=None) -> list:
                 part = digits.get(key) if isinstance(digits.get(key), dict) else node.get(key)
                 if isinstance(part, dict) and "color" in part:
                     add(27, "a \"color\" on %sdigit strip's \"%s\"" % (where, key))
+    # --- API 32 (the fork's own; 31 is the lang files' text and cards) -------
+    if manifest.get("downloads"):
+        add(32, "files the game downloads (\"downloads\")")
     return out
 
 

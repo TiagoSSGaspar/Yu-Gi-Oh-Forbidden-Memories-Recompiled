@@ -306,6 +306,10 @@ void Mods_ModelParsed(int slot);
  * "cards" are empty lists in it: they stay in the mod.json (Mods_EachFusion,
  * Mods_CardsDocument). */
 const struct JsonValue *Mods_Manifest(int mod);
+/* Its "downloads" (mod_downloads.h): the pictures the game fetches for it
+ * into the user folder. NULL when it has none, or when it is broken (a list
+ * ModDownloads_Check refused is never handed out). */
+const struct JsonValue *Mods_Downloads(int mod);
 /* A mod's "fusions", which is not in its manifest: each entry in turn from the
  * file, gone when `each` returns (json.h). The count, -1 on a mistake. */
 long Mods_EachFusion(const char *id, int (*each)(const struct JsonValue *, long, void *), void *context, char *error,

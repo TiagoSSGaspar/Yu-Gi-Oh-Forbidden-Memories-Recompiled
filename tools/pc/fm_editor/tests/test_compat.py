@@ -317,6 +317,14 @@ class FeatureTest(unittest.TestCase):
         self.assertEqual(self.needs({"cards": [{"copy": 1, "id": "a", "art_transparent": True}]}), 27)
         self.assertEqual(self.needs({"card_layout": {"frame_styles": {"a": {"stars": {"width": 9}}}}}), 18)
 
+    def test_api_32_downloads(self):
+        """Pictures the game downloads for the mod (notes/more-cards.md, "Pictures the game downloads"): a game of
+        API 31 would warn of an unknown key and leave the cards without their pictures."""
+        files = {"files": [{"url": "https://example.invalid/a.jpg", "path": "art/a.png"}]}
+        self.assertEqual(self.needs({"downloads": files}), 32)
+        self.assertEqual(self.needs({"downloads": files, "cards": [{"copy": 1, "id": "a", "art": "art/a.png"}]}), 32)
+        self.assertEqual(self.needs({"cards": [{"copy": 1, "id": "a", "art": "art/a.png"}]}), 0)
+
     def test_reasons_are_the_highest_apis(self):
         api, reasons = compat.required({"card_text_colors": {}, "ui": {}, "limits": {"swords_turns": 5}})
         self.assertEqual(api, 11)

@@ -767,7 +767,7 @@ if(BUILD_TESTING)
     add_executable(memories_mods_test tests/pc/mods_test.c src/pc/platform/loading.c src/pc/mods/mods.c src/pc/mods/mod_budget.c src/pc/mods/events.c src/pc/mods/hooks.c src/pc/mods/manager.c src/pc/mods/overlap.c src/pc/mods/mod_libc.c
         src/pc/mods/object_loader.c src/pc/mods/json.c src/pc/guest/branch_thunks.c src/pc/mod_packets.c
         src/pc/mods/model_rows.c src/pc/guest/sha256.c src/pc/platform/paths.c src/pc/platform/settings.c
-        src/pc/platform/ui_text.c)
+        src/pc/platform/ui_text.c src/pc/mods/mod_downloads.c src/pc/mods/art_convert.c src/pc/platform/update_net.c)
     target_include_directories(memories_mods_test PRIVATE src)
     # The mod C library hands mods the maths functions and reads the monotonic
     # clock, which on Windows (clock_gettime) comes from the threads library;
@@ -804,10 +804,12 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME pc_mod_downloads COMMAND memories_mod_downloads_test
         ${CMAKE_SOURCE_DIR}/tests/pc/fixtures/art_8x6.jpg)
+    # mods.c checks a manifest's "downloads" (mod_downloads.c), whose job
+    # converts (art_convert.c) what it fetches (update_net.c).
     set(MOD_TEST_SOURCES src/pc/platform/loading.c src/pc/mods/mods.c src/pc/mods/mod_budget.c src/pc/mods/manager.c src/pc/mods/overlap.c src/pc/mods/events.c src/pc/mods/hooks.c
         src/pc/mods/mod_libc.c src/pc/mods/object_loader.c src/pc/mods/json.c src/pc/guest/branch_thunks.c src/pc/mod_packets.c
         src/pc/mods/model_rows.c src/pc/guest/sha256.c src/pc/platform/paths.c src/pc/platform/settings.c
-        src/pc/platform/ui_text.c)
+        src/pc/platform/ui_text.c src/pc/mods/mod_downloads.c src/pc/mods/art_convert.c src/pc/platform/update_net.c)
     add_executable(memories_mods_signature_test tests/pc/mods_signature_test.c ${MOD_TEST_SOURCES})
     target_include_directories(memories_mods_signature_test PRIVATE src)
     target_link_libraries(memories_mods_signature_test PRIVATE m Threads::Threads PNG::PNG)
@@ -993,6 +995,8 @@ if(BUILD_TESTING)
     add_test(NAME pc_cards_order_found COMMAND memories_cards_order_test found)
     add_test(NAME pc_cards_order_moved COMMAND memories_cards_order_test b-first)
     add_test(NAME pc_cards_order_gone COMMAND memories_cards_order_test gone)
+    # A card's art from the pictures the game downloads for a mod ("downloads").
+    add_test(NAME pc_cards_order_downloads COMMAND memories_cards_order_test downloads)
     # A card's variants (cards.c, notes/more-cards.md): the family index, the
     # roll by each variant's own chance, and the deck limit's family count.
     add_executable(memories_card_variants_test tests/pc/card_variants_test.c src/pc/cards/fusion_table.c src/pc/cards/card_art_cache.c tests/pc/battle_models_stub.c tests/pc/attribute_icons_stub.c tests/pc/fields_texture_pack_stub.c src/pc/cards/stars.c src/pc/cards/attributes.c src/pc/cards/fields.c ${MOD_TEST_SOURCES}
@@ -1691,6 +1695,11 @@ if(BUILD_TESTING)
         if(target MATCHES "_test$")
             if(WIN32)
                 target_link_libraries(${target} PRIVATE memories_pc_fs)
+                # update_net.c's GETs are WinHTTP's (mods.c brings it in, for a mod's "downloads").
+                get_target_property(memories_test_sources ${target} SOURCES)
+                if(memories_test_sources MATCHES "update_net\\.c")
+                    target_link_libraries(${target} PRIVATE winhttp)
+                endif()
             endif()
             if(MSVC)
                 target_compile_options(${target} PRIVATE /UNDEBUG)

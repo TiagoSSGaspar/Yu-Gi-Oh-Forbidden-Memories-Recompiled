@@ -287,6 +287,17 @@ int main(void)
                "               \"patch\": [ { \"at\": \"0xE6800\", \"bytes\": \"01\" },"
                "                            { \"at\": \"0x119000\", \"bytes\": \"01\" } ] } ] }");
     Mods_SetModuleCheck(module_check_mips, module_check_read, NULL);
+    /* Pictures the game downloads for a mod ("downloads", mod_downloads.h):
+     * a wrong list is refused as the manifest is read, as any other mistake
+     * in the file is; a right one is the mod's. */
+    make_dir("mods/fetch-bad");
+    write_text("mods/fetch-bad/mod.json",
+               "{ \"id\": \"fetch-bad\", \"enabled\": true,"
+               "  \"downloads\": { \"files\": [ { \"url\": \"http://x/a.jpg\", \"path\": \"art/a.png\" } ] } }");
+    make_dir("mods/fetch");
+    write_text("mods/fetch/mod.json",
+               "{ \"id\": \"fetch\", \"enabled\": true,"
+               "  \"downloads\": { \"files\": [ { \"url\": \"https://x/a.jpg\", \"path\": \"art/a.png\" } ] } }");
 
     snprintf(settings, sizeof(settings), "%s/settings.txt", root);
     write_text("settings.txt", "hand_camera=1\nmod.replacer=1\n");
@@ -302,7 +313,14 @@ int main(void)
     assert(patcher >= 0 && replacer >= 0 && broken >= 0 && camera >= 0);
     assert(find("not-a-mod") < 0);          /* no manifest, no mod */
     sounds = find("sounds");
-    assert(Mods_Count() == 13);
+    assert(Mods_Count() == 15);
+    {
+        int bad = find("fetch-bad"), good = find("fetch");
+        assert(bad >= 0 && !Mods_Active(bad) && strstr(Mods_Status(bad), "downloads.files[0].url") &&
+               !Mods_Downloads(bad));
+        assert(good >= 0 && Mods_Active(good) && !Mods_Status(good)[0] && Mods_Downloads(good) &&
+               Json_Count(Json_Member(Mods_Downloads(good), "files")) == 1);
+    }
     /* Only the record whose modules the mod patched is the mod's MIPS, said
      * once in its module note (never its status); a mod that does not touch
      * MODEL.MRG has none. */

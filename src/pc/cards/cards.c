@@ -29,6 +29,7 @@
 #include "pc/mods/mods.h"
 #include "battle_models.h"
 #include "pc/mods/json.h"
+#include "pc/mods/mod_downloads.h"
 #include "fusion_table.h"
 #include "pc/platform/paths.h"
 #include "pc/platform/settings.h"
@@ -1330,7 +1331,16 @@ int Cards_InFusionGroup(int id, int group)
 typedef struct {
     int use_count[2][CARD_ID_END];  /* copies taking a base's place, per use */
     unsigned char use[CARD_TABLE_ID_END];
+    int missing_art;  /* the mod's pictures under "downloads" not downloaded yet (add_mod) */
 } BuildContext;
+
+/* A mod's "downloads" (mod_downloads.h), by its id: NULL for none. */
+static const JsonValue *downloads_of(const char *mod)
+{
+    for (int i = 0; i < Mods_LoadedCount(); i++)
+        if (!strcmp(Mods_Id(Mods_Loaded(i)), mod)) return Mods_Downloads(Mods_Loaded(i));
+    return NULL;
+}
 
 static int clamp(int value, int low, int high)
 {
@@ -1830,7 +1840,11 @@ static void add_entry(const char *mod, const char *directory, int index, const J
      * unless it says, a replaced card keeps the disc's. */
     has_password = password_value && read_password(mod, index, password_value, &password);
     /* Artwork: PNGs relative to the mod's directory, shared by the entry's
-     * cards; a card with a name of its own gets a title plate that says it. */
+     * cards; a card with a name of its own gets a title plate that says it.
+     * One the mod's folder does not have may be a picture the game
+     * downloads for it ("downloads"), in <user dir>/mod-files/<id>/. One of
+     * those not downloaded yet is no mistake of the mod's: the card keeps
+     * its base's picture meanwhile, and add_mod says it once for the mod. */
     {
         static const char *const keys[] = {"art", "thumbnail", "title"};
         char full[2][1200] = {"", ""}; /* the art's and the thumbnail's PNGs, as used */
@@ -1843,6 +1857,15 @@ static void add_entry(const char *mod, const char *directory, int index, const J
             if (!Paths_Contained(file) || snprintf(path, sizeof(path), "%s/%s", directory, file) >= (int)sizeof(path)) {
                 Mods_Note(mod, "cards[%d]: \"%s\": %s is outside the mod", index, keys[k], file);
                 continue;
+            }
+            if (access(path, R_OK) != 0) {
+                char fetched[1200];
+                if (ModDownloads_Path(mod, file, fetched, sizeof(fetched)) && access(fetched, R_OK) == 0) {
+                    snprintf(path, sizeof(path), "%s", fetched);
+                } else if (ModDownloads_Declared(downloads_of(mod), file)) {
+                    context->missing_art++;
+                    continue;
+                }
             }
             if (k == 2) {
                 if (!title) title = calloc(1, CARD_TITLE_BYTES);
@@ -2068,11 +2091,20 @@ static void count_mod(const char *mod, const char *directory, const struct JsonV
 
 static void add_mod(const char *mod, const char *directory, const struct JsonValue *cards, void *context)
 {
+    BuildContext *build = context;
     const struct JsonValue *entry;
     int i;
+    build->missing_art = 0;
     for (i = 0, entry = Json_At(cards, 0); entry; i++, entry = Json_Next(entry)) {
-        add_entry(mod, directory, i, entry, context);
+        add_entry(mod, directory, i, entry, build);
         Loading_Step("Cards", ++entries_done, entries_total);
+    }
+    /* One note for every picture of its "downloads" not there yet, in words
+     * of their own: the Mods window shows a status in the player's language
+     * when the port has it whole (UI), so it has no number in it. */
+    if (build->missing_art) {
+        say("%s: %d card pictures are not downloaded yet", mod, build->missing_art);
+        Mods_Note(mod, "Some card pictures are not downloaded yet.");
     }
 }
 

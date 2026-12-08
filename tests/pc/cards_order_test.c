@@ -11,7 +11,9 @@
  *
  * Mods_Load and Cards_Build run once a process, so each order is a run of
  * its own: "found" leaves the order alone (cardorder-a, then cardorder-b, as
- * the folders sort), "b-first" puts cardorder-b first (mod.<id>.order). */
+ * the folders sort), "b-first" puts cardorder-b first (mod.<id>.order).
+ * "downloads" is a card's art from the pictures the game downloads for a mod
+ * (mod_downloads.h), in the user folder's mod-files/<id>/. */
 #define _POSIX_C_SOURCE 200809L /* before any header: cards.c's strdup */
 #include <stdint.h>
 
@@ -76,10 +78,18 @@ const unsigned Memories_ModExportCount = 1;
 /* --- what cards.c reaches that these checks never get to -------------- */
 
 int Campaign_TestStoryFlag(int flag) { (void)flag; return 0; }
+/* The PNGs a card's art was looked for in: a file that is there reads, as a
+ * 40x32 picture. */
+static char cropped[8][2048];
+static int crop_count;
 int CardArt_Crop(const char *path, int w, int h, int *x, int *y, int *cw, int *ch, int *width, int *height)
 {
-    (void)path; (void)w; (void)h; (void)x; (void)y; (void)cw; (void)ch; (void)width; (void)height;
-    return 0;
+    (void)w; (void)h;
+    if (crop_count < 8) snprintf(cropped[crop_count++], sizeof(cropped[0]), "%s", path);
+    *x = *y = 0;
+    *cw = *width = 40;
+    *ch = *height = 32;
+    return access(path, R_OK) == 0;
 }
 int CardArt_FromImage(const char *path, unsigned char *record, char *why, size_t why_size)
 {
@@ -186,21 +196,94 @@ static void make_dir(const char *relative)
 
 static int attack(int id) { return (int)((unsigned)gDuel_adwCardStats[id - 1] & 0x1FF) * 10; }
 
+static int looked_at(const char *relative)
+{
+    char path[2048];
+    snprintf(path, sizeof(path), "%s/%s", root, relative);
+    for (int i = 0; i < crop_count; i++)
+        if (!strcmp(cropped[i], path)) return 1;
+    return 0;
+}
+
+/* A card's "art" that the mod's folder does not have is read from the
+ * pictures the game downloads for it: <user dir>/mod-files/<id>/<path>. One
+ * it declares under "downloads" and that is not downloaded yet is no mistake
+ * of the mod's: no note of its own, one for the mod; the card keeps its
+ * base's picture. A file the mod has wins, and one it neither has nor
+ * declares is noted as before. */
+static int downloads_case(void)
+{
+    char path[2048];
+    const char *status;
+    int mod = -1, i;
+    make_dir("mods");
+    make_dir("mods/cardart");
+    make_dir("mods/cardart/art");
+    write_text("mods/cardart/art/own.png", "own");
+    write_text("mods/cardart/mod.json",
+               "{\"id\":\"cardart\",\"downloads\":{\"files\":["
+               "{\"url\":\"https://example.invalid/a.jpg\",\"path\":\"art/fetched.png\"},"
+               "{\"url\":\"https://example.invalid/b.jpg\",\"path\":\"art/missing.png\"},"
+               "{\"url\":\"https://example.invalid/c.jpg\",\"path\":\"art/own.png\"}]},"
+               "\"cards\":["
+               "{\"copy\":1,\"id\":\"fetched\",\"art\":\"art/fetched.png\"},"
+               "{\"copy\":1,\"id\":\"missing\",\"art\":\"art/missing.png\"},"
+               "{\"copy\":2,\"id\":\"missing-too\",\"art\":\"art/missing.png\"},"
+               "{\"copy\":1,\"id\":\"own\",\"art\":\"art/own.png\"},"
+               "{\"copy\":1,\"id\":\"stray\",\"art\":\"art/stray.png\"}]}");
+    make_dir("mod-files");
+    make_dir("mod-files/cardart");
+    make_dir("mod-files/cardart/art");
+    write_text("mod-files/cardart/art/fetched.png", "fetched");
+    write_text("mod-files/cardart/art/own.png", "downloaded");
+    write_text("settings.txt", "mod.cardart=1\n");
+    snprintf(path, sizeof(path), "%s/mods", root);
+    assert(!setenv("MEMORIES_MODS_DIR", path, 1));
+    snprintf(path, sizeof(path), "%s/settings.txt", root);
+    assert(!setenv("MEMORIES_SETTINGS", path, 1));
+    assert(!setenv("MEMORIES_USER_DIR", root, 1));
+    Settings_Load();
+    Mods_Load();
+    for (i = 0; i < Mods_Count(); i++)
+        if (!strcmp(Mods_Id(i), "cardart")) mod = i;
+    assert(mod >= 0 && Mods_Active(mod) && Mods_Downloads(mod) && !Mods_Status(mod)[0]);
+    Cards_Build();
+    assert(gCard_nCount == CARD_COUNT + 5);
+    status = Mods_Status(mod);
+    /* Downloaded: read from the user folder. */
+    assert(looked_at("mod-files/cardart/art/fetched.png") && art_handles[Cards_FindIdentity("cardart:fetched:1")]);
+    /* Not downloaded yet: not read, no picture, one note for both cards. */
+    assert(!art_handles[Cards_FindIdentity("cardart:missing:1")] &&
+           !art_handles[Cards_FindIdentity("cardart:missing-too:1")]);
+    assert(!looked_at("mods/cardart/art/missing.png") && !looked_at("mod-files/cardart/art/missing.png"));
+    assert(strstr(status, "Some card pictures are not downloaded yet.") && !strstr(status, "missing.png"));
+    assert(!strstr(strstr(status, "Some card pictures") + 1, "Some card pictures"));
+    /* The mod's own file wins over a downloaded one. */
+    assert(looked_at("mods/cardart/art/own.png") && !looked_at("mod-files/cardart/art/own.png") &&
+           art_handles[Cards_FindIdentity("cardart:own:1")]);
+    /* Neither in the mod nor declared: noted for the card, as before. */
+    assert(strstr(status, "cards[4]: \"art\"") && strstr(status, "stray.png"));
+    printf("cards order (downloads): ok\n");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     char path[2048];
     int b_first = argc > 1 && !strcmp(argv[1], "b-first");
     int gone = argc > 1 && !strcmp(argv[1], "gone");
+    int downloads = argc > 1 && !strcmp(argv[1], "downloads");
     const char *first = b_first ? "cardorder-b" : "cardorder-a", *last = b_first ? "cardorder-a" : "cardorder-b";
     int id;
-    if (argc < 2 || (!b_first && !gone && strcmp(argv[1], "found"))) {
-        fprintf(stderr, "usage: %s found|b-first|gone\n", argv[0]);
+    if (argc < 2 || (!b_first && !gone && !downloads && strcmp(argv[1], "found"))) {
+        fprintf(stderr, "usage: %s found|b-first|gone|downloads\n", argv[0]);
         return 2;
     }
     /* Every card of the disc a monster of 1000 ATK. */
     for (id = 1; id <= CARD_COUNT; id++) test_stats[id - 1] = 100u;
 
     assert(scratch_dir(root, sizeof(root), "memories-card-order"));
+    if (downloads) return downloads_case();
     make_dir("mods");
     /* Each replaces card 1 with its own name and ATK and adds a copy; b's
      * copy of card 1 comes before its own replace, so it is card 1 as the

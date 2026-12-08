@@ -98,6 +98,9 @@
  *      lang/<language>.json's "texts"; picture_point: where a point of the
  *      game's picture shows on the overlay's canvas; a lang file's "cards"
  *      and the game's own text in the player's language (manifest)
+ *  32  "downloads" (manifest): files a mod has the game download into the
+ *      user folder (mod_downloads.h), and a card's "art" read from there; no
+ *      host layout or event change
  * A data mod declares its required version with min_api in mod.json. */
 #include "mod_types.h"
 

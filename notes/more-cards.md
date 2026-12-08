@@ -88,6 +88,54 @@ cards are counted once, when the game starts. The window and the log
 
 **What a card's art costs the start.** Each `art` PNG is read, averaged down and reduced to its colors when the game starts (`art.c`), once for the picture and once for the thumbnail. The Android build keeps a registry of every allocation the game makes, searched in a line, so the reduction takes its working memory in a few chunks rather than a block for each cut: 2,000 cards with their own 408x384 art took ten minutes on a Galaxy A22 (about 300 ms a card) and now take a minute (about 32 ms, most of it reading the PNG). The palettes and indices are the same, byte for byte (`pc_card_art`, `tests/pc/card_art_test.c`).
 
+## Pictures the game downloads
+
+A mod may leave its cards' pictures out of its folder and have the game
+download them on the player's device instead, from the addresses it lists
+under `downloads` (mod API 32: say `"min_api": 32`, [Which game a mod
+needs](modding.md#which-game-a-mod-needs)):
+
+```json
+{
+    "id": "my-cards",
+    "min_api": 32,
+    "downloads": {
+        "files": [
+            { "url": "https://example.com/pictures/12345.jpg", "path": "art/12345.png",
+              "source": "example.com" }
+        ]
+    },
+    "cards": [
+        { "copy": "Kuriboh", "id": "fuzzy", "name": "Fuzzy", "art": "art/12345.png" }
+    ]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `files` | the pictures, 512 at most |
+| `url` | where one is: an `https://` address of a JPEG (baseline or progressive), 8 MB at most |
+| `path` | where the game keeps it, relative and ending in `.png`: what a card's `art` (or `thumbnail`, `title`) names |
+| `source` | optional: where the pictures come from, in words |
+
+Each one is kept in the user folder, under `mod-files/<id>/<path>`, never in
+the mod's folder: the middle of the JPEG at the card's shape (102:96),
+scaled to 408x384 and stored as a PNG (`src/pc/mods/art_convert.c`; the
+job that fetches them, one after another on a thread of its own, is
+`src/pc/mods/mod_downloads.c`). A card's `art`, `thumbnail` or `title` that
+the mod's folder does not have is read from there; a file the mod has wins.
+A picture it lists that is not downloaded yet is no mistake of the mod's:
+its cards show their base's picture meanwhile, and the Mods window says
+"Some card pictures are not downloaded yet." beside the mod, once, instead of
+a line for each card. The cards are built when the game starts, so a picture
+downloaded while it runs shows from the next start. A file a card names that
+the mod neither has nor lists is noted for the card, as before.
+
+A `downloads` that is not as above (not an object, an address that is not
+`https://`, a `path` outside the mod or not ending in `.png`, more than 512
+files) stops the mod from loading, with the reason beside it in the Mods
+window (`downloads.files[3].path is outside the mod`).
+
 ## Changing a card of the disc
 
 `"replace": <id or name>` in place of `copy` changes the retail card itself,

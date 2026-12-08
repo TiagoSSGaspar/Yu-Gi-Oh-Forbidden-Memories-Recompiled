@@ -12,7 +12,7 @@ cc -std=gnu11 -O2 -DPREVIEW_PANELS -ffunction-sections -fdata-sections -Wl,--gc-
     src/pc/platform/mods_window.c src/pc/platform/loading.c src/pc/mods/mods.c src/pc/mods/mod_budget.c src/pc/mods/manager.c src/pc/mods/overlap.c src/pc/mods/events.c \
     src/pc/mods/hooks.c src/pc/mods/import.c src/pc/mods/hd_pack.c src/pc/mods/import_job.c src/pc/platform/update.c src/pc/mods/mod_libc.c src/pc/mods/object_loader.c src/pc/mods/json.c src/pc/guest/branch_thunks.c \
     src/pc/platform/paths.c src/pc/platform/settings.c src/pc/platform/ui_text.c src/pc/text/utf8.c src/pc/mods/model_rows.c \
-    src/pc/guest/sha256.c \
+    src/pc/guest/sha256.c src/pc/mods/mod_downloads.c src/pc/mods/art_convert.c src/pc/platform/update_net.c \
     src/pc/platform/controls.c src/pc/platform/controls_config.c src/pc/platform/controls_runtime.c \
     src/pc/platform/controls_art.c src/pc/platform/controls_window.c \
     -lpng16 -lz -lm -lpthread $(pkg-config --libs freetype2 fontconfig) -o tmp/pc/panels-preview
