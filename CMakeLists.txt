@@ -809,6 +809,8 @@ if(BUILD_TESTING)
     add_executable(memories_mod_downloads_ui_test tests/pc/mod_downloads_ui_test.c
         src/pc/platform/mod_downloads_ui.c src/pc/mods/json.c)
     target_include_directories(memories_mod_downloads_ui_test PRIVATE src)
+    # clock_gettime and nanosleep: on Windows (llvm-mingw) from the threads library.
+    target_link_libraries(memories_mod_downloads_ui_test PRIVATE Threads::Threads)
     if(WIN32)
         target_link_libraries(memories_mod_downloads_ui_test PRIVATE memories_pc_fs)
     endif()

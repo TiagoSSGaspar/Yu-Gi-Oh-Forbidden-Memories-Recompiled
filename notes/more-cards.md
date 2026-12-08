@@ -114,7 +114,7 @@ needs](modding.md#which-game-a-mod-needs)):
 | Key | Meaning |
 |---|---|
 | `files` | the pictures, 512 at most |
-| `url` | where one is: an `https://` address of a JPEG (baseline or progressive), 8 MB at most |
+| `url` | where one is: an `https://` address of a JPEG (baseline or progressive), 8 MB and 4096 pixels a side at most (the decoder refuses a bigger one before it allocates anything) |
 | `path` | where the game keeps it, relative and ending in `.png`: what a card's `art` (or `thumbnail`, `title`) names |
 | `source` | optional, beside `files` or on a file: where the pictures come from, in words. The game's question to download them names the one beside `files`, else the first file's |
 

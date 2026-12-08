@@ -16,6 +16,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <signal.h>
 #include <time.h>
 #endif
 
@@ -238,7 +239,10 @@ static void release_lists(void)
 int ModDownloads_Start(const char *id, const JsonValue *downloads)
 {
     const JsonValue *files = downloads ? Json_Member(downloads, "files") : NULL, *file;
-    int missing, n = 0;
+    int missing, n = 0, started;
+#ifndef _WIN32
+    sigset_t all, previous;
+#endif
     if (load(&job.state) != MOD_DL_IDLE || !id || !files || strlen(id) >= sizeof(job.id)) return 0;
     missing = ModDownloads_Missing(id, downloads);
     if (missing <= 0) return 0;
@@ -269,7 +273,18 @@ int ModDownloads_Start(const char *id, const JsonValue *downloads)
     __atomic_store_n(&job.cancel, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&job.total, n, __ATOMIC_RELEASE);
     __atomic_store_n(&job.state, MOD_DL_RUNNING, __ATOMIC_RELEASE);
-    if (pthread_create(&job.thread, NULL, run, NULL) != 0) {
+#ifndef _WIN32
+    /* Blocked from its first instruction, as every thread of the port's: the
+     * game's clock signal may come to the whole process (platform_common.c's
+     * setitimer), and update_net.c counts on it. */
+    sigfillset(&all);
+    pthread_sigmask(SIG_BLOCK, &all, &previous);
+#endif
+    started = pthread_create(&job.thread, NULL, run, NULL) == 0;
+#ifndef _WIN32
+    pthread_sigmask(SIG_SETMASK, &previous, NULL);
+#endif
+    if (!started) {
         set_why("the download could not start");
         release_lists();
         job.total = 0;

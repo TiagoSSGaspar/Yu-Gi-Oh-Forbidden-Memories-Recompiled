@@ -109,9 +109,11 @@ int UpdateNet_Get(const char *url, int timeout_seconds, UpdateNetSink sink, void
 {
     char seconds[16], buffer[65536];
     /* --disable (first) ignores the player's .curlrc, which could send the
-     * body elsewhere or mix headers into it. */
-    char *argv[] = {"curl", "--disable", "--silent", "--show-error", "--fail", "--location", "--proto", "=https,http",
-                    "--connect-timeout", "10", "--max-time", seconds, "--user-agent", USER_AGENT,
+     * body elsewhere or mix headers into it. --globoff: a mod's address with
+     * [1-9] or {a,b} in it is one address, not a series of them. */
+    char *argv[] = {"curl", "--disable", "--globoff", "--silent", "--show-error", "--fail", "--location",
+                    "--proto", "=https,http", "--connect-timeout", "10", "--max-time", seconds,
+                    "--user-agent", USER_AGENT,
                     "--header", "Accept: application/vnd.github+json, */*", "--", (char *)url, NULL};
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attributes;

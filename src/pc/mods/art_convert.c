@@ -13,6 +13,10 @@
 #define STBI_ONLY_JPEG
 #define STBI_NO_STDIO
 #define STBI_FAILURE_USERMSG
+/* The decoder refuses a bigger picture before it allocates anything for it: a
+ * downloaded file could otherwise declare 16000 pixels a side and take a
+ * gigabyte. A card's cropped picture is 624x624. */
+#define STBI_MAX_DIMENSIONS 4096
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wsign-compare"
 #pragma clang diagnostic ignored "-Wunused-function"
@@ -91,7 +95,7 @@ int ArtConvert_JpegToPng(const unsigned char *data, size_t size, const char *png
     if (size > 0x7fffffffu || width < 1 || height < 1) { fail(why, why_size, "the picture is too big"); return 0; }
     rgb = stbi_load_from_memory(data, (int)size, &w, &h, &n, 3);
     if (!rgb) { fail(why, why_size, "the picture is not a readable JPEG"); return 0; }
-    if (w < 1 || h < 1 || w > 8192 || h > 8192) {
+    if (w < 1 || h < 1 || w > STBI_MAX_DIMENSIONS || h > STBI_MAX_DIMENSIONS) {
         stbi_image_free(rgb);
         fail(why, why_size, "the picture's size is not supported");
         return 0;
