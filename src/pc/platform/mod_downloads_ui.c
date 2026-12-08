@@ -85,8 +85,7 @@ static void ask_chosen(int button, int *quit)
     if ((missing = ModDownloads_Missing(Mods_Id(mod), downloads)) > 0) {
         char text[600];
         snprintf(text, sizeof(text),
-                 UI("%d of %d pictures could not be downloaded (%s). Turn the mod off and on again, or start the "
-                    "game again, to try once more."),
+                 UI("%d of %d pictures could not be downloaded (%s). The game asks again at the next start."),
                  missing, missing, UI("the download could not start"));
         show_end("Some pictures are missing", text);
     }
@@ -194,8 +193,7 @@ static void finish(void)
     } else if (failed) {
         title = "Some pictures are missing";
         snprintf(text, sizeof(text),
-                 UI("%d of %d pictures could not be downloaded (%s). Turn the mod off and on again, or start the "
-                    "game again, to try once more."),
+                 UI("%d of %d pictures could not be downloaded (%s). The game asks again at the next start."),
                  failed, total, UI(ModDownloads_LastWhy()));
     } else {
         title = "Pictures downloaded";

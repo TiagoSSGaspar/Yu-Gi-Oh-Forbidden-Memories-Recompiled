@@ -17,7 +17,7 @@
  "%d installed  /  %d enabled": "%d instalados  /  %d ativos",
  "%d of %d pictures are in. The cards show them when the game starts again.": "%d de %d imagens baixadas. As cartas as mostram quando o jogo reiniciar.",
  "%d of %d pictures are in. The rest is asked for at the next start.": "%d de %d imagens baixadas. O resto é pedido na próxima abertura.",
- "%d of %d pictures could not be downloaded (%s). Turn the mod off and on again, or start the game again, to try once more.": "%d de %d imagens não puderam ser baixadas (%s). Desligue e ligue o mod de novo, ou reinicie o jogo, para tentar outra vez.",
+ "%d of %d pictures could not be downloaded (%s). The game asks again at the next start.": "%d de %d imagens não puderam ser baixadas (%s). O jogo pergunta de novo na próxima abertura.",
  "%d of %d pictures.": "%d de %d imagens.",
  "%d setting": "%d configuração",
  "%d settings": "%d configurações",

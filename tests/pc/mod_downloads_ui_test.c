@@ -217,8 +217,8 @@ int main(void)
     state = MOD_DL_DONE;
     ModDownloadsUi_Tick();
     assert(resets == 1 && state == MOD_DL_IDLE && !strcmp(title, "Some pictures are missing"));
-    assert(!strcmp(text, "1 of 3 pictures could not be downloaded (the server sent nothing). Turn the mod off and on "
-                         "again, or start the game again, to try once more."));
+    assert(!strcmp(text, "1 of 3 pictures could not be downloaded (the server sent nothing). The game asks again at "
+                         "the next start."));
     press(0);
     ModDownloadsUi_Tick();
     assert(!shown);
