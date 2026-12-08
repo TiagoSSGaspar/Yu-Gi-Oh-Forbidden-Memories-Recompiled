@@ -791,6 +791,19 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME pc_art_convert COMMAND memories_art_convert_test
         ${CMAKE_SOURCE_DIR}/tests/pc/fixtures/art_8x6.jpg ${CMAKE_CURRENT_BINARY_DIR})
+    # A mod's "downloads" job (mod_downloads.h), against a fake network.
+    add_executable(memories_mod_downloads_test tests/pc/mod_downloads_test.c src/pc/mods/mod_downloads.c
+        src/pc/mods/art_convert.c src/pc/mods/json.c src/pc/platform/paths.c src/pc/platform/update_net.c)
+    target_include_directories(memories_mod_downloads_test PRIVATE src tests/pc)
+    target_link_libraries(memories_mod_downloads_test PRIVATE PNG::PNG Threads::Threads m)
+    if(WIN32)
+        target_link_libraries(memories_mod_downloads_test PRIVATE memories_pc_fs)
+    endif()
+    if(NOT MSVC)
+        target_compile_options(memories_mod_downloads_test PRIVATE -Wall -Wextra -Werror)
+    endif()
+    add_test(NAME pc_mod_downloads COMMAND memories_mod_downloads_test
+        ${CMAKE_SOURCE_DIR}/tests/pc/fixtures/art_8x6.jpg)
     set(MOD_TEST_SOURCES src/pc/platform/loading.c src/pc/mods/mods.c src/pc/mods/mod_budget.c src/pc/mods/manager.c src/pc/mods/overlap.c src/pc/mods/events.c src/pc/mods/hooks.c
         src/pc/mods/mod_libc.c src/pc/mods/object_loader.c src/pc/mods/json.c src/pc/guest/branch_thunks.c src/pc/mod_packets.c
         src/pc/mods/model_rows.c src/pc/guest/sha256.c src/pc/platform/paths.c src/pc/platform/settings.c
