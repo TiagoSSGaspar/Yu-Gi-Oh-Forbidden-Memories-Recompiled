@@ -895,14 +895,15 @@ def replay_stop_gives_the_settings_back(work: Path, file: Path) -> None:
 
 def setting_change_is_recorded(work: Path) -> None:
     """A game or picture setting changed while recording is in the file (a `P` line, written at the next safe
-    point, where the value is made: settings_are_in_the_replay) and does not end the recording, the cheats' included;
+    point, where the value is made: settings_are_in_the_replay) and does not end the recording (this fork has no cheat
+    settings: its Game menu has no Cheats);
     a host's setting (the volume) is not the game's and writes nothing. The menu has no window to click in a
     headless run, so MEMORIES_REPLAY_SET_AT=<VBlank>:<key>=<value> sets it at the first safe point from that VBlank of
     the recording, as the menu would between two frames. Language takes effect at the next launch and is no P line (the
-    settings_follow_the_replay test has it recorded); the one-shot cheats and Reload settings, which are menu rows,
-    still end a recording (a host action: the control channel's `load` is the headless one, in stop_at_once)."""
+    settings_follow_the_replay test has it recorded); Reload settings, a menu row,
+    still ends a recording (a host action: the control channel's `load` is the headless one, in stop_at_once)."""
     for key, value, ends in (("card_drops", 7, False), ("jp_buttons", 1, False), ("aspect", 2, False),
-                             ("cheat_free_spending", 1, False), ("master_volume", 50, False), ("language", 2, False)):
+                             ("master_volume", 50, False), ("language", 2, False)):
         file = work / f"set-{key}.yfmreplay"
         game = yfm_control.Game(EXE, out=work / f"set-{key}", env={"MEMORIES_USER_DIR": str(work / f"set-{key}-user"),
                                                                   "SDL_AUDIODRIVER": "dummy",
