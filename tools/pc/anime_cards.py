@@ -25,8 +25,9 @@ The rules:
   ATK, then the lowest number. Fusions, the 3D model and equips come from it;
 - its guardian stars are the pair most of the disc's monsters of its type and
   attribute have; on a tie, or with none, its base's;
-- its price on the Password screen is its base's; a base without a password
-  gives ATK / 10 x 3 starchips in tens, 10 at least;
+- its price on the Password screen is its base's; a base without a password,
+  or whose price is 999999 (the disc's "not for sale"), gives ATK / 10 x 3
+  starchips in tens, 10 at least;
 - its text, as one paragraph, fits the card's box (20 letters, 8 lines,
   broken at spaces as the game breaks it), whole: a text is never shortened;
 - in Portuguese only Konami's own name and text are used, the text only when
@@ -68,7 +69,7 @@ STARS = ("", "Mars", "Jupiter", "Saturn", "Uranus", "Pluto", "Neptune", "Mercury
 NOT_NORMAL_FRAMES = ("Orange", "Purple", "Ritual")
 EXODIA = range(17, 22)   # the five pieces, which win a duel together (gamedata.exodia_piece)
 CARD_GAME_COLORS = ROOT / "mods" / "card-game-colors" / "mod.json"
-STARCHIPS_MAX = 999999
+STARCHIPS_MAX = 999999   # the disc's price of a card it does not really sell
 
 HEADER = {
     "id": MOD_ID,
@@ -267,7 +268,7 @@ def pick_stars(data, type_, attribute, base):
 
 
 def price(data, base, attack):
-    if data.passwords.get(base.id):
+    if data.passwords.get(base.id) and data.starchips[base.id] < STARCHIPS_MAX:
         return data.starchips[base.id]
     return max(10, (attack // 10 * 3 + 5) // 10 * 10)
 
@@ -448,8 +449,8 @@ def check_static(listed, errors):
         if not card.get("description") or not fits(card["description"]):
             errors.append(f"{where}: its text does not fit the box ({LINE_LETTERS} letters, {TEXT_LINES} lines)")
         price_ = passwords.get(identity(passcode), {}).get("starchips")
-        if type(price_) is not int or not 0 <= price_ <= STARCHIPS_MAX:
-            errors.append(f"{where}: passwords has no price for {identity(passcode)}")
+        if type(price_) is not int or not 0 <= price_ < STARCHIPS_MAX:
+            errors.append(f"{where}: passwords has no price under {STARCHIPS_MAX} for {identity(passcode)}")
     if set(passwords) != {identity(entry["passcode"]) for entry in listed}:
         errors.append("mod.json: passwords names other cards than the list's")
     ids = {card.get("id"): card for card in cards}

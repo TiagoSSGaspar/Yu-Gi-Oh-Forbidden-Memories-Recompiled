@@ -22,8 +22,9 @@ never a ritual's result, and never a piece of Exodia.
 A card is won in its base's place, from the duelists who drop the base. An
 opponent whose deck has the base may be dealt the card instead. You can also
 buy it on the Password screen with its
-password, at its base's price. Eleven of them cost 999,999 starchips, as their
-bases do.
+password, at its base's price. When the base's price is 999,999 starchips (the
+disc's price for a card it does not really sell), the card costs ATK / 10 x 3
+starchips instead, rounded to tens.
 
 When the game's language is Brazilian Portuguese, a card has Konami's own
 Portuguese name (68 cards) and text (70). The text is used only when it fits
