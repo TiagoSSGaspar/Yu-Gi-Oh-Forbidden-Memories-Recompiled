@@ -1676,9 +1676,11 @@ static int pictures_main(const char *jpeg)
 {
     char path[1024];
     FILE *f = fopen(jpeg, "rb");
-    long size;
-    int pics, before = restarts;
-    assert(f && !fseek(f, 0, SEEK_END) && (size = ftell(f)) > 0 && !fseek(f, 0, SEEK_SET));
+    long size = -1;
+    int pics = -1, before = restarts;
+    assert(f && !fseek(f, 0, SEEK_END));
+    size = ftell(f);
+    assert(size > 0 && !fseek(f, 0, SEEK_SET));
     pictures_jpeg = malloc((size_t)size);
     assert(pictures_jpeg && fread(pictures_jpeg, 1, (size_t)size, f) == (size_t)size);
     pictures_jpeg_size = (size_t)size;
@@ -1701,7 +1703,8 @@ static int pictures_main(const char *jpeg)
     ModDownloads_SetPause(0);
     Settings_Load();
     Mods_Load();
-    assert(Mods_Count() == 2 && (pics = find("pics")) == 0 && find("rival") == 1);
+    pics = find("pics");
+    assert(Mods_Count() == 2 && pics == 0 && find("rival") == 1);
     assert(Mods_Downloads(pics) && !Mods_Enabled(pics) && Mods_Enabled(1));
     ModsWindow_Init();
 
