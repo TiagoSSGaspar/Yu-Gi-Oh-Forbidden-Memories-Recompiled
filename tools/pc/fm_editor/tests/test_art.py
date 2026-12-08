@@ -404,7 +404,9 @@ class ArtModTest(unittest.TestCase):
         (folder / "art" / "bad.png").write_bytes(b"not a png")
         (folder / "mod.json").write_text(json.dumps({"id": "m", "name": "M", "textures": "textures", "cards": [
             {"replace": 7, "title": "art/bad.png"}, {"replace": 8, "art": "art/none.png"},
-            {"replace": 9, "art": "C:/x.png"}]}), encoding="utf-8")
+            {"replace": 9, "art": "C:/x.png"}, {"replace": 10, "art": "art/fetched.png"}],
+            "downloads": {"files": [{"url": "https://example.com/10.jpg", "path": "art/fetched.png"}]}}),
+            encoding="utf-8")
         project, _ = self.reopen(folder)
         issues = [i for i in validate.validate(project) if i.area == "Art"]
         text = [f"{i.level} {i.where} {i.message}" for i in issues]
@@ -423,6 +425,8 @@ class ArtModTest(unittest.TestCase):
         has("error", "card 7 \"title\"", "not a PNG")
         has("error", "card 8 \"art\"", "not there")
         has("error", "card 9 \"art\"", "outside the mod")
+        # A picture the game downloads into the user folder ("downloads") is not in the mod's.
+        self.assertFalse(any(t.startswith("error card 10 ") for t in text), text)
         self.assertFalse(any(t.startswith("error textures[0]") for t in text))
         # A pack whose manifest cannot be read is left as it is, and said.
         (pack / "manifest.json").write_text("{", encoding="utf-8")

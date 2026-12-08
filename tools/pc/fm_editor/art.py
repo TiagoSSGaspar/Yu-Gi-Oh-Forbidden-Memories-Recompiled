@@ -755,12 +755,25 @@ def contained(path) -> bool:
     return all(part not in ("", ".", "..") for part in path.split("/"))
 
 
+def downloaded(project) -> set:
+    """The files the mod's "downloads" has the game fetch into the user
+    folder (notes/more-cards.md, "Pictures the game downloads"): a card's
+    "art", "thumbnail" or "title" the mod's folder does not have is read from
+    there, so one missing from the folder is no mistake of the mod's."""
+    downloads = project.other.get("downloads")
+    files = downloads.get("files") if isinstance(downloads, dict) else None
+    if not isinstance(files, list):
+        return set()
+    return {f["path"] for f in files if isinstance(f, dict) and isinstance(f.get("path"), str)}
+
+
 def check(project, out: list):
     """The texture pack loader's checks (texture_pack.c TexturePack_Load,
     mods.c) and cards.c's on the "art", "thumbnail" and "title" PNGs."""
     from .validate import Issue
     st = state(project)
     folder = st.folder or project.source_dir
+    fetched = downloaded(project)
     textures = project.other.get("textures")
     pending = {(rep.kind, rep.file) for rep in st.images.values() if rep.pending}
     pending |= {("pack", file) for file in map_art.pending_files(project) | board_art.pending_files(project)}
@@ -825,7 +838,8 @@ def check(project, out: list):
                     with open(Path(folder) / file, "rb") as handle:
                         ok = handle.read(8) == pngio.SIGNATURE
                 except OSError:
-                    out.append(Issue("error", "Art", where, f"{file} is not there: not used", cid))
+                    if file not in fetched:
+                        out.append(Issue("error", "Art", where, f"{file} is not there: not used", cid))
                     continue
                 if not ok:
                     out.append(Issue("error", "Art", where, f"{file} is not a PNG: not used", cid))
