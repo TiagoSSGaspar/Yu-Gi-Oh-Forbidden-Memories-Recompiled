@@ -11,6 +11,13 @@ have:
 The mod is **off by default**. Turn it on in Game > Mods. The cards are made
 when the game starts, so they appear after a restart.
 
+It does not work together with **3D Monsters** (`"conflicts":
+["3d-monsters"]`): the disc has no 3D models of these monsters, so each would
+stand on the field as its base's model, another monster. The Mods window will
+not apply the two together ("does not work together with ... switch one of
+them off"), and if both are on as the game starts, this mod stays off for that
+run. Switch 3D Monsters off to play with these cards.
+
 Each card is a new card, after the disc's 722. It has its official English
 name, text, type, attribute, level, ATK and DEF, and its official password.
 The rest comes from a monster of the disc that has no effect, the card's

@@ -3321,7 +3321,7 @@ the reason beside any that failed to load.
 | `mods/yamyi-mods` | return-to-title confirmation and Library drop odds, with independent switches |
 | `mods/drop-missing-cards` | off by default: gives the 82 cards no duelist drops a duelist to win them from, as the old static recomp's option did; a data-only `drops` table |
 | `mods/card-game-colors` | on by default: each card's frame in its card game color, from the two frames the disc has and never uses (orange for an effect monster, purple for a fusion) and blue moved from the ritual spell to the ritual monster; a data-only `cards` table of `frame`s ([Frame color](more-cards.md#frame-color)) |
-| `mods/anime-normal-monsters` | off by default: 100 official Normal Monsters the disc does not have, seen in the anime or of the card game's same years, whose pictures the game downloads on the player's device from YGOPRODeck ([Pictures the game downloads](more-cards.md#pictures-the-game-downloads)); data only, written by `tools/pc/anime_cards.py` |
+| `mods/anime-normal-monsters` | off by default: 100 official Normal Monsters the disc does not have, seen in the anime or of the card game's same years, whose pictures the game downloads on the player's device from YGOPRODeck ([Pictures the game downloads](more-cards.md#pictures-the-game-downloads)); not with `3d-monsters` (`conflicts`: the disc has no models of them, so each would show its base's); data only, written by `tools/pc/anime_cards.py` |
 
 The first two were part of the executable until they became mods; they are the worked
 examples of a code mod that reaches deep into the game. 3D Monsters' knobs

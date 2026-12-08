@@ -1,6 +1,6 @@
 {
   "name": "Monstros do anime",
-  "description": "100 Monstros Normais oficiais que o disco não tem: os que aparecem no anime, no Reino dos Duelistas e em Battle City, e outros do card game dos mesmos anos (2002-2004). Ganhos dos duelistas e comprados com as senhas. Ao ligar o mod, o jogo pergunta se pode baixar as imagens do YGOPRODeck.",
+  "description": "100 Monstros Normais oficiais que o disco não tem: os que aparecem no anime, no Reino dos Duelistas e em Battle City, e outros do card game dos mesmos anos (2002-2004). Ganhos dos duelistas e comprados com as senhas. Ao ligar o mod, o jogo baixa as imagens do YGOPRODeck. Não funciona junto com o 3D Monsters: o disco não tem modelos 3D desses monstros, e cada um apareceria com o modelo de outro.",
   "cards": {
     "anime-27125110": {"name": "Ídolo dos Mil Olhos"},
     "anime-2964201": {"description": "Um pequeno dragão violento abrigado num ovo que parece enganosamente inofensivo."},

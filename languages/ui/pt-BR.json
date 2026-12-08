@@ -40,6 +40,7 @@
  "%s already uses memory this game needs (%s).": "%s já usa memória de que o jogo precisa (%s).",
  "%s are already installed. Replace them with the ones in this .zip?": "%s já estão instalados. Substituir pelos deste .zip?",
  "%s came with the game, so it cannot be removed.": "%s veio com o jogo, então não pode ser removido.",
+ "%s does not work together with %s: switch one of them off.": "%s não funciona junto com %s: desligue um dos dois.",
  "%s is already bound to %s. Move it to %s instead?": "%s já está atribuído a %s. Mover para %s?",
  "%s is already installed. Replace it with the one in this .zip?": "%s já está instalado. Substituir pelo deste .zip?",
  "%s is available; you have %s.\n\nThe game does not download or install anything itself. Get the new version from its release page and unpack it the way you did this one; your saves, settings and mods stay in your user folder.": "%s está disponível; você tem %s.\n\nO jogo não baixa nem instala nada sozinho. Pegue a nova versão na página de versões e descompacte como fez com esta; seus saves, configurações e mods ficam na sua pasta de usuário.",

@@ -3019,12 +3019,37 @@ static int needs_restart(void)
  * own (mod_downloads_ui.c puts it back to idle). */
 static int pictures_mod = -1;               /* the mod whose pictures the window's job downloads */
 static int pictures_shown = -1;             /* how many the status says are handled */
-static unsigned char pictures_tried[MODS_MAX]; /* switched on and looked at: not again until switched off */
+static unsigned char pictures_tried[MODS_MAX]; /* 1 looked at: not again until switched off; 2 waits on a conflict */
 
 static const char *mod_label(int i)
 {
     const char *name = Mods_Name(i);
     return name && *name ? name : Mods_Id(i);
+}
+/* The mod switched on here that `i`, switched on too, declares it does not work with ("conflicts"), or -1. */
+static int conflicting(int i)
+{
+    const JsonValue *list = Json_Member(Mods_Manifest(i), "conflicts");
+    for (int j = 0; j < Json_Count(list); j++) {
+        const char *id = Json_String(Json_At(list, j), "");
+        for (int other = 0; other < Mods_Count() && other < MODS_MAX; other++)
+            if (other != i && wanted[other] && !strcmp(Mods_Id(other), id)) return other;
+    }
+    return -1;
+}
+/* Two mods switched on that do not work together, said in the player's language (Mods_Validate says it too,
+ * in the loader's English). 1 when there are. */
+static int conflict_said(void)
+{
+    for (int i = 0; i < Mods_Count() && i < MODS_MAX; i++) {
+        int other = wanted[i] ? conflicting(i) : -1;
+        if (other >= 0) {
+            put(status, sizeof(status), UI("%s does not work together with %s: switch one of them off."),
+                mod_label(i), mod_label(other));
+            return 1;
+        }
+    }
+    return 0;
 }
 static int pictures_missing(int i)
 {
@@ -3052,8 +3077,10 @@ static int pictures_tick(void)
         int mod = pictures_mod, done = 0, failed = 0, total = 0;
         ModDownloads_Progress(&done, &failed, &total);
         if (ModDownloads_State() == MOD_DL_RUNNING) {
-            if (!wanted[mod]) {
-                if (!ModDownloads_Cancelled()) ModDownloads_Cancel(); /* switched off: stops after this picture */
+            if (!wanted[mod] || conflicting(mod) >= 0) {
+                /* switched off, or one it does not work with on: stops after this picture */
+                if (wanted[mod]) pictures_tried[mod] = 2; /* again when that one is off */
+                if (!ModDownloads_Cancelled()) ModDownloads_Cancel();
                 return 0;
             }
             if (done == pictures_shown || pending) return 0;
@@ -3083,10 +3110,15 @@ static int pictures_tick(void)
         }
     }
     for (i = 0; i < Mods_Count() && i < MODS_MAX; i++)
-        if (!wanted[i] || Mods_Enabled(i)) pictures_tried[i] = 0;
+        if (!wanted[i] || Mods_Enabled(i) || (pictures_tried[i] == 2 && conflicting(i) < 0)) pictures_tried[i] = 0;
     if (ModDownloads_State() != MOD_DL_IDLE) return 0; /* the game's question's job: the next one after it */
     for (i = 0; i < Mods_Count() && i < MODS_MAX; i++) {
         if (!wanted[i] || Mods_Enabled(i) || pictures_tried[i] || !Mods_Downloads(i)) continue;
+        if (conflicting(i) >= 0) { /* it could not be applied: nothing to download for it yet */
+            pictures_tried[i] = 2;
+            if (!pending) conflict_said();
+            return 1;
+        }
         pictures_tried[i] = 1;
         if ((missing = pictures_missing(i)) <= 0) continue;
         if (!ModDownloads_Start(Mods_Id(i), Mods_Downloads(i))) {
@@ -3136,7 +3168,7 @@ static void apply(void)
         snprintf(status, sizeof(status), "%s", Mods_ReplayLockMessage());
         return;
     }
-    if (!pictures_ready()) {
+    if (conflict_said() || !pictures_ready()) {
         pending = 0;
         return;
     }

@@ -1686,9 +1686,11 @@ static int pictures_main(const char *jpeg)
     assert(scratch_dir(root, sizeof(root), "memories-mod-window-pictures"));
     make_dir("user");
     make_dir("mods");
-    folder_mod("mods/pics", "{\"id\":\"pics\",\"name\":\"Pics\",\"restart\":true,\"downloads\":{\"source\":\"Test\","
+    folder_mod("mods/pics", "{\"id\":\"pics\",\"name\":\"Pics\",\"restart\":true,\"conflicts\":[\"rival\"],"
+                            "\"downloads\":{\"source\":\"Test\","
                             "\"files\":[{\"url\":\"https://a/ok.jpg\",\"path\":\"art/1.png\"},"
                             "{\"url\":\"https://a/down.jpg\",\"path\":\"art/2.png\"}]}}");
+    folder_mod("mods/rival", "{\"id\":\"rival\",\"name\":\"Rival\",\"enabled\":true}");
     snprintf(path, sizeof(path), "%s/mods", root);
     assert(!setenv("MEMORIES_MODS_DIR", path, 1));
     snprintf(path, sizeof(path), "%s/user", root);
@@ -1699,12 +1701,22 @@ static int pictures_main(const char *jpeg)
     ModDownloads_SetPause(0);
     Settings_Load();
     Mods_Load();
-    assert(Mods_Count() == 1 && (pics = find("pics")) == 0 && Mods_Downloads(pics) && !Mods_Enabled(pics));
+    assert(Mods_Count() == 2 && (pics = find("pics")) == 0 && find("rival") == 1);
+    assert(Mods_Downloads(pics) && !Mods_Enabled(pics) && Mods_Enabled(1));
     ModsWindow_Init();
 
-    /* Switched on: the job starts at the next tick, and Apply waits for it. */
-    __atomic_store_n(&pictures_hold, 1, __ATOMIC_SEQ_CST);
+    /* Switched on beside a mod it does not work with: nothing is downloaded, and Apply says why. */
     click(32, 196);
+    ModsWindow_Tick();
+    assert(ModDownloads_State() == MOD_DL_IDLE);
+    draw(920, 640);
+    assert(strstr(drawn, "Pics does not work together with Rival: switch one of them off."));
+    click(800, 610);
+    draw(920, 640);
+    assert(strstr(drawn, "Pics does not work together with Rival") && restarts == before && !Mods_Enabled(pics));
+    /* That one off: the job starts at the next tick, and Apply waits for it. */
+    __atomic_store_n(&pictures_hold, 1, __ATOMIC_SEQ_CST);
+    click(32, 254);
     ModsWindow_Tick();
     assert(ModDownloads_State() == MOD_DL_RUNNING && !strcmp(ModDownloads_Id(), "pics"));
     draw(920, 640);
@@ -1712,13 +1724,24 @@ static int pictures_main(const char *jpeg)
     click(800, 610);
     draw(920, 640);
     assert(strstr(drawn, "Wait for the pictures of Pics to download") && restarts == before && !Mods_Enabled(pics));
-    /* Switched off: the job stops after the picture it is on. */
+    /* On again: the job stops after the picture it is on, and starts again when it is off. */
+    click(32, 254);
+    ModsWindow_Tick();
+    assert(ModDownloads_Cancelled());
+    __atomic_store_n(&pictures_hold, 0, __ATOMIC_SEQ_CST);
+    assert(strstr(pictures_said(), "The download of the pictures of Pics was stopped."));
+    assert(pictures_file("1.png") && !pictures_file("2.png") && ModDownloads_State() == MOD_DL_IDLE);
+    __atomic_store_n(&pictures_hold, 1, __ATOMIC_SEQ_CST);
+    click(32, 254);
+    ModsWindow_Tick();
+    assert(ModDownloads_State() == MOD_DL_RUNNING && !strcmp(ModDownloads_Id(), "pics"));
+    /* Switched off: the job stops too. */
     click(32, 196);
     ModsWindow_Tick();
     assert(ModDownloads_Cancelled());
     __atomic_store_n(&pictures_hold, 0, __ATOMIC_SEQ_CST);
     assert(strstr(pictures_said(), "The download of the pictures of Pics was stopped."));
-    assert(pictures_file("1.png") && !pictures_file("2.png"));
+    assert(!pictures_file("2.png"));
 
     /* On again: the one missing is fetched; it fails, and Apply says so. */
     __atomic_store_n(&pictures_down, 1, __ATOMIC_SEQ_CST);
@@ -1737,7 +1760,7 @@ static int pictures_main(const char *jpeg)
     click(800, 610);
     assert(restarts == before && !Mods_Enabled(pics)); /* restart warning */
     click(800, 610);
-    assert(restarts == before + 1 && Mods_Enabled(pics));
+    assert(restarts == before + 1 && Mods_Enabled(pics) && !Mods_Enabled(find("rival")));
     /* On already, with its pictures: nothing to fetch when the window opens again. */
     ModsWindow_Init();
     ModsWindow_Tick();

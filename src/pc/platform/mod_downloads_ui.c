@@ -102,7 +102,10 @@ static int ask(int mod)
     const char *name;
     char text[600];
     int missing;
-    if (!downloads || !Mods_Enabled(mod) || (missing = ModDownloads_Missing(Mods_Id(mod), downloads)) <= 0) return 0;
+    /* Switched on but not running (refused at the start, beside a mod it does not work with): nothing to show. */
+    if (!downloads || !Mods_Enabled(mod) || !Mods_Active(mod) ||
+        (missing = ModDownloads_Missing(Mods_Id(mod), downloads)) <= 0)
+        return 0;
     name = Mods_Name(mod);
     /* 135 KB a picture: a YGOPRODeck cropped card picture (624x624 JPEG) measured 133,569 bytes. */
     snprintf(text, sizeof(text), UI("%s needs the pictures of %d cards (about %d MB, from %s). Download them now?"),

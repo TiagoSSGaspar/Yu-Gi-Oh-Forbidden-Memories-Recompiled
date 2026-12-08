@@ -78,17 +78,20 @@ HEADER = {
     "author": "DecompRecomp",
     "description": "100 official Normal Monsters the disc does not have: the ones seen in the anime's Duelist "
                    "Kingdom and Battle City, and more of the card game's same years (2002-2004). Won from "
-                   "duelists and bought with their passwords. When the mod is turned on, the game asks to "
-                   "download their pictures from YGOPRODeck.",
+                   "duelists and bought with their passwords. When the mod is switched on, the game "
+                   "downloads their pictures from YGOPRODeck. Not with 3D Monsters: the disc has no 3D models "
+                   "of these monsters, so another monster's would stand for each.",
     "enabled": False,
     "min_api": 32,
+    "conflicts": ["3d-monsters"],
 }
 HEADER_PT = {
     "name": "Monstros do anime",
     "description": "100 Monstros Normais oficiais que o disco não tem: os que aparecem no anime, no Reino dos "
                    "Duelistas e em Battle City, e outros do card game dos mesmos anos (2002-2004). Ganhos dos "
-                   "duelistas e comprados com as senhas. Ao ligar o mod, o jogo pergunta se pode baixar as "
-                   "imagens do YGOPRODeck.",
+                   "duelistas e comprados com as senhas. Ao ligar o mod, o jogo baixa as imagens do "
+                   "YGOPRODeck. Não funciona junto com o 3D Monsters: o disco não tem modelos 3D desses "
+                   "monstros, e cada um apareceria com o modelo de outro.",
 }
 
 

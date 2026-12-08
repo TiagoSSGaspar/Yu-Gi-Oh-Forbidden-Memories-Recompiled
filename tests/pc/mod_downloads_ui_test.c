@@ -67,6 +67,8 @@ int Mods_Count(void) { return 3; }
 const char *Mods_Id(int mod) { return ids[mod]; }
 const char *Mods_Name(int mod) { return mod == 1 ? "Anime monsters" : ids[mod]; }
 int Mods_Enabled(int mod) { return enabled[mod]; }
+static int inactive[3]; /* switched on but refused at the start */
+int Mods_Active(int mod) { return enabled[mod] && !inactive[mod]; }
 const struct JsonValue *Mods_Downloads(int mod)
 {
     return manifests[mod] ? Json_Member(Json_Root(manifests[mod]), "downloads") : NULL;
@@ -152,6 +154,12 @@ int main(void)
     ModDownloadsUi_Tick();
     assert(!shows);
     unsetenv("MEMORIES_HEADLESS");
+    /* Switched on but refused at the start (beside a mod it does not work with): not asked. */
+    inactive[1] = 1;
+    ModDownloadsUi_OfferEnabled();
+    ModDownloadsUi_Tick();
+    assert(!shows);
+    inactive[1] = 0;
 
     /* The start's question waits for another notice, an open menu and a panel. */
     ModDownloadsUi_OfferEnabled();

@@ -3,9 +3,12 @@
   "name": "Anime monsters",
   "version": "1.0.0",
   "author": "DecompRecomp",
-  "description": "100 official Normal Monsters the disc does not have: the ones seen in the anime's Duelist Kingdom and Battle City, and more of the card game's same years (2002-2004). Won from duelists and bought with their passwords. When the mod is turned on, the game asks to download their pictures from YGOPRODeck.",
+  "description": "100 official Normal Monsters the disc does not have: the ones seen in the anime's Duelist Kingdom and Battle City, and more of the card game's same years (2002-2004). Won from duelists and bought with their passwords. When the mod is switched on, the game downloads their pictures from YGOPRODeck. Not with 3D Monsters: the disc has no 3D models of these monsters, so another monster's would stand for each.",
   "enabled": false,
   "min_api": 32,
+  "conflicts": [
+    "3d-monsters"
+  ],
   "downloads": {
     "source": "YGOPRODeck (images.ygoprodeck.com)",
     "files": [
