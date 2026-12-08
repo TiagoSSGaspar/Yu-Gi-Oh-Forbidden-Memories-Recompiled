@@ -102,9 +102,18 @@ def shown(path):
 
 # --- text -------------------------------------------------------------------
 
+WIKI_ITALICS = "''"   # YGOPRODeck keeps the wiki's ''italics'' in some texts
+
+
+def plain(text):
+    """The text composed (NFC), without the wiki's italics marks (each pair of
+    apostrophes; a single apostrophe stays): the game would draw them."""
+    return unicodedata.normalize("NFC", text).replace(WIKI_ITALICS, "")
+
+
 def one_paragraph(text):
-    """The text with every run of spaces and line breaks made one space."""
-    return " ".join(unicodedata.normalize("NFC", text).split())
+    """The text, plain, with every run of spaces and line breaks made one space."""
+    return " ".join(plain(text).split())
 
 
 def lines_of(text):
@@ -327,7 +336,7 @@ def generate(listed, english, portuguese, data):
         pt = portuguese.get(passcode)
         own = {}
         if pt:
-            name = unicodedata.normalize("NFC", pt.get("name", "")).strip()
+            name = plain(pt.get("name", "")).strip()
             if name and name != card["name"] and not undrawable(name):
                 own["name"] = name
             pt_text = one_paragraph(pt.get("desc", ""))
@@ -446,6 +455,8 @@ def check_static(listed, errors):
             bad = undrawable(card.get(key) or "")
             if bad:
                 errors.append(f"{where}: the {key} has letters the game cannot draw: {bad}")
+            if WIKI_ITALICS in (card.get(key) or ""):
+                errors.append(f"{where}: the {key} keeps the wiki's italics marks ({WIKI_ITALICS})")
         if not card.get("description") or not fits(card["description"]):
             errors.append(f"{where}: its text does not fit the box ({LINE_LETTERS} letters, {TEXT_LINES} lines)")
         price_ = passwords.get(identity(passcode), {}).get("starchips")
@@ -467,6 +478,8 @@ def check_static(listed, errors):
                     or value != unicodedata.normalize("NFC", value) or value == ids[cid].get(key):
                 errors.append(f"{where}: its {key} is empty, the English, not composed or has letters the game "
                               "cannot draw")
+            if isinstance(value, str) and WIKI_ITALICS in value:
+                errors.append(f"{where}: its {key} keeps the wiki's italics marks ({WIKI_ITALICS})")
         if "description" in own and not fits(own["description"]):
             errors.append(f"{where}: its text does not fit the box")
 
