@@ -1907,6 +1907,12 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME pc_cards_pt_br
             COMMAND "${Python3_EXECUTABLE}" tools/pc/cards_pt_br.py --check
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        # Anime monsters: the mod's 100 cards keep the generator's rules, and
+        # are what it writes when its kept answers and the disc are here
+        # (tools/pc/anime_cards.py).
+        add_test(NAME pc_anime_cards
+            COMMAND "${Python3_EXECUTABLE}" tools/pc/anime_cards.py --check
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     endif()
 endif()
 

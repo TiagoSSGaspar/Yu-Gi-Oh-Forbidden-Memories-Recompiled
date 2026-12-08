@@ -116,7 +116,7 @@ needs](modding.md#which-game-a-mod-needs)):
 | `files` | the pictures, 512 at most |
 | `url` | where one is: an `https://` address of a JPEG (baseline or progressive), 8 MB at most |
 | `path` | where the game keeps it, relative and ending in `.png`: what a card's `art` (or `thumbnail`, `title`) names |
-| `source` | optional: where the pictures come from, in words |
+| `source` | optional, beside `files` or on a file: where the pictures come from, in words. The game's question to download them names the one beside `files`, else the first file's |
 
 Each one is kept in the user folder, under `mod-files/<id>/<path>`, never in
 the mod's folder: the middle of the JPEG at the card's shape (102:96),
