@@ -779,6 +779,18 @@ if(BUILD_TESTING)
         target_compile_options(memories_mods_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_mods COMMAND memories_mods_test)
+    # A downloaded JPEG into card art PNG (art_convert.h).
+    add_executable(memories_art_convert_test tests/pc/art_convert_test.c src/pc/mods/art_convert.c)
+    target_include_directories(memories_art_convert_test PRIVATE src)
+    target_link_libraries(memories_art_convert_test PRIVATE PNG::PNG m)
+    if(WIN32)
+        target_link_libraries(memories_art_convert_test PRIVATE memories_pc_fs)
+    endif()
+    if(NOT MSVC)
+        target_compile_options(memories_art_convert_test PRIVATE -Wall -Wextra -Werror)
+    endif()
+    add_test(NAME pc_art_convert COMMAND memories_art_convert_test
+        ${CMAKE_SOURCE_DIR}/tests/pc/fixtures/art_8x6.jpg ${CMAKE_CURRENT_BINARY_DIR})
     set(MOD_TEST_SOURCES src/pc/platform/loading.c src/pc/mods/mods.c src/pc/mods/mod_budget.c src/pc/mods/manager.c src/pc/mods/overlap.c src/pc/mods/events.c src/pc/mods/hooks.c
         src/pc/mods/mod_libc.c src/pc/mods/object_loader.c src/pc/mods/json.c src/pc/guest/branch_thunks.c src/pc/mod_packets.c
         src/pc/mods/model_rows.c src/pc/guest/sha256.c src/pc/platform/paths.c src/pc/platform/settings.c
