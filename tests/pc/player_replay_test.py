@@ -788,7 +788,8 @@ def refuse_damaged_state(work: Path, file: Path) -> None:
                     work / "damaged.log")
     assert "start state could not be loaded" in text, f"not refused; see {work / 'damaged.log'}"
     # The play that did not start gives the settings it had laid over the viewer's back.
-    assert "the replay is over: the player's own game settings are back (16)" in text, "a refused start kept them"
+    # 13 of them: upstream counts 16, and the fork has no Cheats (their three settings are gone).
+    assert "the replay is over: the player's own game settings are back (13)" in text, "a refused start kept them"
     assert not any(line.startswith("H ") for line in played.read_text(encoding="utf-8").splitlines()), "it played anyway"
     # A check that never ran says so, and does not claim "0 frames checked: all as recorded".
     assert "all as recorded" not in text and "the frame hashes were not compared: no frame of the replay was played" in text, \
@@ -837,12 +838,12 @@ def settings_follow_the_replay(work: Path) -> Path:
     settings_before = settings_file.read_bytes()
     text = run_game(env, work / "settings-play.log")
     assert "replay: playing" in text, f"the replay did not play; see {work / 'settings-play.log'}"
-    assert "16 game settings follow the recording" in text, "the replay's settings were not laid over the player's"
+    assert "13 game settings follow the recording" in text, "the replay's settings were not laid over the player's"
     assert "the replay's card_drops=3 wins over the variable MEMORIES_CARD_DROPS=5" in text, "the variable was not told"
     assert text.count("wins over the variable") == 1, "told more than once"
     assert settings_file.read_bytes() == settings_before, "the play wrote the viewer's settings.txt"
     # The play's end (headless: the E line) is where the replay stops driving the game: its settings let go.
-    assert "the replay is over: the player's own game settings are back (16)" in text, "the end did not release them"
+    assert "the replay is over: the player's own game settings are back (13)" in text, "the end did not release them"
     assert "Replay language not installed" not in text, "French is in the game's languages folder"
     assert before == progress_digest(user), "the play changed the viewer's saves"
     in_play = settings_words(played.read_text(encoding="utf-8").splitlines())
@@ -873,15 +874,15 @@ def replay_stop_gives_the_settings_back(work: Path, file: Path) -> None:
                             settings={"mod.3d-monsters": 0, "mod.hand-camera": 0})
     try:
         game.step(300)
-        log = log_until(work / "stopped" / "game.log", lambda text: "16 game settings follow the recording" in text)
-        assert "16 game settings follow the recording" in log and "player's own game settings are back" not in log, log[-400:]
+        log = log_until(work / "stopped" / "game.log", lambda text: "13 game settings follow the recording" in text)
+        assert "13 game settings follow the recording" in log and "player's own game settings are back" not in log, log[-400:]
         try:
             game.command(f"load {work / 'no-such.state'}")
             raise AssertionError("a state that is not there was loaded")
         except yfm_control.ControlError:
             pass
         game.step(5)
-        settings_back = re.compile(r"the replay is over: the player's own game settings are back \(16\)")
+        settings_back = re.compile(r"the replay is over: the player's own game settings are back \(13\)")
         log = log_until(work / "stopped" / "game.log", lambda text: settings_back.search(text) is not None
                         and ("Load state" in text or "ended the replay" in text))
         assert settings_back.search(log), log[-600:]
@@ -998,7 +999,7 @@ def markers_are_taken_early(work: Path, file: Path) -> None:
     (user / "replays/next.txt").write_bytes(f"{int(time.time()) - 100}\n{file}\n".encode())
     played = work / "marker-played.txt"
     text = run_game(environment(user, MEMORIES_RECORD=str(played)), work / "marker-play.log")
-    assert "replay: playing" in text and "16 game settings follow the recording" in text, \
+    assert "replay: playing" in text and "13 game settings follow the recording" in text, \
         f"a marker made 100 s ago was not played; see {work / 'marker-play.log'}"
     assert not (user / "replays/next.txt").exists(), "the marker was not removed"
     assert checked(file, played, "played through replays/next.txt") > 500
@@ -1065,8 +1066,10 @@ def refuse_real_clock_and_newer_format(work: Path, file: Path) -> None:
 
 # --- the mods of a replay (notes/replays.md, "Mods") ---------------------------------------------------------
 
-# The mods the build ships (tmp/pc/game32/mods): every one is off in these tests unless a test turns it on.
-SHIPPED_OFF = {"mod.3d-monsters": 0, "mod.hand-camera": 0, "mod.ai-hard-mode": 0, "mod.drop-missing-cards": 0}
+# The mods the build ships (tmp/pc/game32/mods): every one is off in these tests unless a test turns it on (the
+# fork ships card-game-colors and cards-pt-br on as well).
+SHIPPED_OFF = {"mod.3d-monsters": 0, "mod.hand-camera": 0, "mod.ai-hard-mode": 0, "mod.drop-missing-cards": 0,
+               "mod.card-game-colors": 0, "mod.cards-pt-br": 0}
 
 
 def settings_for(**on: int) -> str:
