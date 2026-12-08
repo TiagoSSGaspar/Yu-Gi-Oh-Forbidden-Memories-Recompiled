@@ -102,8 +102,9 @@ static int ask(int mod)
     int missing;
     if (!downloads || !Mods_Enabled(mod) || (missing = ModDownloads_Missing(Mods_Id(mod), downloads)) <= 0) return 0;
     name = Mods_Name(mod);
+    /* 135 KB a picture: a YGOPRODeck cropped card picture (624x624 JPEG) measured 133,569 bytes. */
     snprintf(text, sizeof(text), UI("%s needs the pictures of %d cards (about %d MB, from %s). Download them now?"),
-             name && *name ? name : Mods_Id(mod), missing, missing * 60 / 1024 + 1, source_of(downloads));
+             name && *name ? name : Mods_Id(mod), missing, missing * 135 / 1024 + 1, source_of(downloads));
     asked = mod;
     fprintf(stderr, "memories-pc: mod downloads: %s: %d pictures missing, the player is asked\n", Mods_Id(mod),
             missing);

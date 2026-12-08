@@ -162,7 +162,7 @@ int main(void)
     covered_now = 0;
     ModDownloadsUi_Tick();
     assert(shows == 1 && shown && !strcmp(title, "Download pictures"));
-    assert(!strcmp(text, "Anime monsters needs the pictures of 100 cards (about 6 MB, from YGOPRODeck). "
+    assert(!strcmp(text, "Anime monsters needs the pictures of 100 cards (about 14 MB, from YGOPRODeck). "
                          "Download them now?"));
     assert(count == 2 && !strcmp(buttons[0], "Download") && !strcmp(buttons[1], "Not now") && focus == 1);
     /* Another notice that does not wait takes its place: the question comes back after it. */
