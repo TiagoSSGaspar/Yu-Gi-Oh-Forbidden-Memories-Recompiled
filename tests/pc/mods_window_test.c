@@ -1639,12 +1639,13 @@ static void folder_access_case(void)
  * them; switching the mod off stops the job, off and on again tries again after a failure. */
 static unsigned char *pictures_jpeg;
 static size_t pictures_jpeg_size;
-static int pictures_hold, pictures_down;
+static int pictures_hold, pictures_down, pictures_entered;
 static int pictures_get(const char *url, int timeout, ModDownloadsSink sink, void *context, char *why,
                         size_t why_size)
 {
     size_t n = strlen(url);
     (void)timeout;
+    __atomic_add_fetch(&pictures_entered, 1, __ATOMIC_SEQ_CST);
     while (__atomic_load_n(&pictures_hold, __ATOMIC_SEQ_CST))
         nap();
     if (__atomic_load_n(&pictures_down, __ATOMIC_SEQ_CST) && n >= 8 && !strcmp(url + n - 8, "down.jpg")) {
@@ -1666,6 +1667,14 @@ static const char *pictures_said(void)
     draw(920, 640);
     return drawn;
 }
+/* Until the job's thread is inside pictures_get, past `before` entries: the picture it is on is decided, and a
+ * cancel stops the job after that one. */
+static void pictures_wait_entered(int before)
+{
+    for (int i = 0; i < 5000 && __atomic_load_n(&pictures_entered, __ATOMIC_SEQ_CST) == before; i++)
+        nap();
+    assert(__atomic_load_n(&pictures_entered, __ATOMIC_SEQ_CST) > before);
+}
 static int pictures_file(const char *name)
 {
     char path[1024];
@@ -1677,7 +1686,7 @@ static int pictures_main(const char *jpeg)
     char path[1024];
     FILE *f = fopen(jpeg, "rb");
     long size = -1;
-    int pics = -1, before = restarts;
+    int pics = -1, before = restarts, entered;
     assert(f && !fseek(f, 0, SEEK_END));
     size = ftell(f);
     assert(size > 0 && !fseek(f, 0, SEEK_SET));
@@ -1719,6 +1728,7 @@ static int pictures_main(const char *jpeg)
     assert(strstr(drawn, "Pics does not work together with Rival") && restarts == before && !Mods_Enabled(pics));
     /* That one off: the job starts at the next tick, and Apply waits for it. */
     __atomic_store_n(&pictures_hold, 1, __ATOMIC_SEQ_CST);
+    entered = __atomic_load_n(&pictures_entered, __ATOMIC_SEQ_CST);
     click(32, 254);
     ModsWindow_Tick();
     assert(ModDownloads_State() == MOD_DL_RUNNING && !strcmp(ModDownloads_Id(), "pics"));
@@ -1728,6 +1738,7 @@ static int pictures_main(const char *jpeg)
     draw(920, 640);
     assert(strstr(drawn, "Wait for the pictures of Pics to download") && restarts == before && !Mods_Enabled(pics));
     /* On again: the job stops after the picture it is on, and starts again when it is off. */
+    pictures_wait_entered(entered); /* on the first picture */
     click(32, 254);
     ModsWindow_Tick();
     assert(ModDownloads_Cancelled());
@@ -1738,16 +1749,17 @@ static int pictures_main(const char *jpeg)
     click(32, 254);
     ModsWindow_Tick();
     assert(ModDownloads_State() == MOD_DL_RUNNING && !strcmp(ModDownloads_Id(), "pics"));
-    /* Switched off: the job stops too. */
+    /* Switched off: the job stops too. Whether its thread was already on the missing picture or not, that picture
+     * fails (offline from here on), so it is missing either way. */
     click(32, 196);
     ModsWindow_Tick();
     assert(ModDownloads_Cancelled());
+    __atomic_store_n(&pictures_down, 1, __ATOMIC_SEQ_CST);
     __atomic_store_n(&pictures_hold, 0, __ATOMIC_SEQ_CST);
     assert(strstr(pictures_said(), "The download of the pictures of Pics was stopped."));
     assert(!pictures_file("2.png"));
 
     /* On again: the one missing is fetched; it fails, and Apply says so. */
-    __atomic_store_n(&pictures_down, 1, __ATOMIC_SEQ_CST);
     click(32, 196);
     assert(strstr(pictures_said(), "1 of 1 pictures of Pics could not be downloaded (offline)."));
     click(800, 610);
