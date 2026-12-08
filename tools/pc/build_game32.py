@@ -926,12 +926,16 @@ TRANSLATION_TABLES = ("mod_translation.json", "mod_signatures.json")
 def write_sdk(build, target="i386"):
     """<build>/sdk: what a mod is built against, beside the game."""
     sdk = f"{build}/sdk"
+    # Builds before the vendored libraries were left out copied them in.
+    shutil.rmtree(os.path.join(sdk, "include", "pc", "third_party"), ignore_errors=True)
     for header in glob.glob("src/**/*.h", recursive=True):
         relative = os.path.relpath(header, "src")
         if relative.startswith(os.path.join("pc", "compat", "android")):
             continue   # the Android build's own stand-ins for system headers, not the game's
         if relative == os.path.join("pc", "audio", "fifo.h"):
             continue   # the host's audio FIFO (threads, nanosleep): it needs a system libc, which a mod's has not
+        if relative.startswith(os.path.join("pc", "third_party") + os.sep):
+            continue   # libraries the port vendors (stb_image for art_convert.c), not the game's: a mod has none of them
         if relative.startswith(os.path.join("pc", "mods", "sdk")):
             relative = os.path.join("libc", os.path.relpath(header, "src/pc/mods/sdk"))
         copy_if_changed(header, os.path.join(sdk, "include", relative))
