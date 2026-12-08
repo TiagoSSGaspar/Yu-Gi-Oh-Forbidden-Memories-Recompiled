@@ -232,13 +232,18 @@ void Menu_CloseNotice(void);
  * and one notice says so. The saved setting is left as it was. */
 void Menu_ScaleRefused(int refused, int fallback, int why);
 int Menu_NoticeShown(void);
+/* The title of the notice up, as shown (in the player's language), or ""
+ * when none is: a module tells its own notice from another's by it. */
+const char *Menu_NoticeTitle(void);
 /* A controller's newly pressed pad buttons (PS1 bits) for the notice shown:
  * the D-pad moves the focus, Cross presses the focused button and Circle the
  * last one, exchanged with View > Japanese buttons. Returns 1 when the
  * notice took them. */
 int Menu_NoticePad(uint16_t pressed, int *quit);
 /* Nonzero once after a notice appeared, changed or closed other than by an
- * event: the backend repaints the menu then. */
+ * event: the backend repaints the menu then. Called each frame, it also
+ * gives the notices that wait their turn their chance (a failed settings
+ * save, a lowered resolution, a mod's downloads: mod_downloads_ui.h). */
 int Menu_TakeChanged(void);
 
 /* Provided by the platform for the Video menu. */

@@ -41,6 +41,9 @@ const MemoriesModExport Memories_ModExports[1];
 const unsigned Memories_ModExportCount = 0;
 int Platform_OpenFolder(const char *path) { return (void)path, 0; }
 int Platform_RestartGame(void) { return 0; }
+/* mod_downloads_ui.h (menu.c's Menu_TakeChanged, the Mods window's Apply): the game's notices, none here. */
+int ModDownloadsUi_Offer(int mod) { return (void)mod, 0; }
+void ModDownloadsUi_Tick(void) {}
 
 static const char *out_dir = "tmp/pc/panels";
 static void (*draw_target)(MenuCanvas *);

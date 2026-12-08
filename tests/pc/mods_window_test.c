@@ -61,6 +61,13 @@ int Platform_OpenFolder(const char *path)
     return 0;
 }
 void Recorder_HostAction(const char *what) { (void)what; } /* recorder.h: no replay records here */
+/* mod_downloads_ui.h: the mods an Apply turned on, which the game would ask about. */
+static int offered[MODS_MAX];
+int ModDownloadsUi_Offer(int mod)
+{
+    if (mod >= 0 && mod < MODS_MAX) offered[mod]++;
+    return 0;
+}
 int Platform_RestartGame(void)
 {
     restarts++;
@@ -2110,6 +2117,7 @@ int main(int argc, char **argv)
     click(800, 610);
     click(800, 610);
     assert(restarts == 1 && Mods_Enabled(0));
+    assert(offered[0] == 1); /* turned on: its downloads, if any, are asked about */
     ModsWindow_Init();
     click(620, 238); /* settings tab */
     click(800, 357);
@@ -2119,6 +2127,7 @@ int main(int argc, char **argv)
     click(800, 610);
     click(800, 610);
     assert(Mods_OptionValue(0, 0) == 10);
+    assert(offered[0] == 1); /* on already: not asked again */
     click(790, 80); /* save Default profile */
     click(800, 165); /* disable */
     click(800, 610);
@@ -2161,6 +2170,7 @@ int main(int argc, char **argv)
     click(32, 196);
     click(800, 610);
     assert(Mods_Enabled(find("mod79"))); /* search actually filters */
+    assert(offered[find("mod79")] == 1);
     ModsWindow_Init();
     click(32, 196);
     assert(!input(MENU_EVENT_KEY_DOWN, 0, 0, MENU_KEY_ESCAPE, NULL));

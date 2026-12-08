@@ -11,6 +11,7 @@
  * A drag scrolls what it starts on (ModsWindow_Drag); a slider or a
  * scrollbar is held at once instead (ModsWindow_Grabs). */
 #include "mods_window.h"
+#include "mod_downloads_ui.h"
 #include "ui_text.h"
 #include "text_edit.h"
 #include "../../types.h"
@@ -3007,7 +3008,7 @@ static int needs_restart(void)
 }
 static void apply(void)
 {
-    int restart = needs_restart(), old_ranks[MODS_MAX], *old_values[MODS_MAX] = {0};
+    int restart = needs_restart(), old_ranks[MODS_MAX], *old_values[MODS_MAX] = {0}, was_on[MODS_MAX] = {0};
     if (!changed() && !folder_restart()) {
         snprintf(status, sizeof(status), "%s", UI("No pending changes"));
         return;
@@ -3063,6 +3064,8 @@ static void apply(void)
         for (int j = 0; j < counts[i]; j++)
             Mods_OptionSet(i, j, values[i][j]);
     }
+    for (int i = 0; i < Mods_Count(); i++)
+        was_on[i] = Mods_Enabled(i);
     Recorder_HostAction("Turning a mod on or off");
     if (!Mods_Apply(wanted, status, sizeof(status))) {
         for (int i = 0; i < Mods_Count(); i++) {
@@ -3082,6 +3085,15 @@ static void apply(void)
                     Mods_Dispatch(&event);
                 }
         snprintf(status, sizeof(status), "%s", UI("Changes applied."));
+        /* A mod turned on whose pictures are not all downloaded (its "downloads"): the game asks about them once
+         * this window or panel is closed, where the question shows (mod_downloads_ui.h). */
+        int offers = 0;
+        for (int i = 0; i < Mods_Count(); i++)
+            if (!was_on[i] && Mods_Enabled(i))
+                offers += ModDownloadsUi_Offer(i);
+        if (offers)
+            snprintf(status, sizeof(status), "%s",
+                     UI("Changes applied. When Mods is closed, the game asks to download the pictures a mod needs."));
         if (restart && Platform_RestartGame() < 0)
             snprintf(status, sizeof(status),
                      "%s", UI("Settings saved. Restart failed; relaunch the game to finish "

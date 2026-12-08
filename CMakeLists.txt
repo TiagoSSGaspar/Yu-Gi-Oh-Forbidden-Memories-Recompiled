@@ -804,6 +804,18 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME pc_mod_downloads COMMAND memories_mod_downloads_test
         ${CMAKE_SOURCE_DIR}/tests/pc/fixtures/art_8x6.jpg)
+    # ...and the player's side of it (mod_downloads_ui.h): the question, the
+    # progress and the end, against a fake menu and a fake job.
+    add_executable(memories_mod_downloads_ui_test tests/pc/mod_downloads_ui_test.c
+        src/pc/platform/mod_downloads_ui.c src/pc/mods/json.c)
+    target_include_directories(memories_mod_downloads_ui_test PRIVATE src)
+    if(WIN32)
+        target_link_libraries(memories_mod_downloads_ui_test PRIVATE memories_pc_fs)
+    endif()
+    if(NOT MSVC)
+        target_compile_options(memories_mod_downloads_ui_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_mod_downloads_ui COMMAND memories_mod_downloads_ui_test)
     # mods.c checks a manifest's "downloads" (mod_downloads.c), whose job
     # converts (art_convert.c) what it fetches (update_net.c).
     set(MOD_TEST_SOURCES src/pc/platform/loading.c src/pc/mods/mods.c src/pc/mods/mod_budget.c src/pc/mods/manager.c src/pc/mods/overlap.c src/pc/mods/events.c src/pc/mods/hooks.c

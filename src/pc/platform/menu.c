@@ -41,6 +41,7 @@
 #include "pc/debug/replay_file.h"
 #include "pc/debug/replay_remote.h"
 #include "host_actions.h"
+#include "mod_downloads_ui.h"
 #ifdef __ANDROID__
 #include "pc/debug/replay_list.h"             /* File > My replays */
 #include "pc/guest/translated_state_memory.h" /* MEMORIES_STATE_REGIONS_FORMAT */
@@ -1784,6 +1785,7 @@ void Menu_ShowNotice(const char *title, const char *text, const char *const *but
 static void choose_notice(int button, int *quit);
 
 int Menu_NoticeShown(void) { return ready && notice.shown; }
+const char *Menu_NoticeTitle(void) { return notice.shown ? notice.title : ""; }
 
 int Menu_NoticePad(uint16_t pressed, int *quit)
 {
@@ -1823,6 +1825,7 @@ int Menu_TakeChanged(void)
     int was;
     tell_settings_error();
     tell_scale_refused();
+    if (ready) ModDownloadsUi_Tick(); /* a mod's pictures: the question, the progress, the end */
     was = changed;
     changed = 0;
     return was;

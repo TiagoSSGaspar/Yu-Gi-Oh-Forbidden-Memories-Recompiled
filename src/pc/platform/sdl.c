@@ -14,7 +14,9 @@
 #include "pc/saves/deck_menu.h"
 #include "pc/render/present_pass.h"
 #include "mods_window.h"
+#include "mod_downloads_ui.h"
 #include "pc/mods/hd_pack.h"
+#include "pc/mods/mod_downloads.h"
 #include "pc/mods/modapi.h"
 #include "pc/mods/mods.h"
 #include "ui_text.h"
@@ -3572,6 +3574,48 @@ static void open_mods(void)
 
 static const LoadingSink loading_sink = {Platform_ShowLoading, Platform_EndLoading, NULL};
 
+/* A second window or a panel over the game's: the notices of a mod's downloads (mod_downloads_ui.h) wait for it to
+ * close. The player is looking at it, and a panel hides the notice, which would still take the controller's presses. */
+static int second_window_shown(void) { return mods_window || controls_window || Panel_Shown() != PANEL_NONE; }
+
+#ifdef SDL_PLATFORM_ANDROID
+/* A mod's downloads (mod_downloads.h) over the HD pack's GET (Java's HttpURLConnection, android.c: any address,
+ * redirects followed), since the app has no curl for UpdateNet_Get. On the job's thread, as the HD pack's own GETs
+ * are. HdDownload's timeouts are its own (15 s to connect, 20 s for each read), not `timeout_seconds`. */
+static int android_get(const char *url, int timeout_seconds, ModDownloadsSink sink, void *context, char *why,
+                       size_t why_size)
+{
+    const HdNet *net = Platform_HdNet();
+    unsigned char buffer[16384];
+    void *stream = NULL;
+    int status = 0, error;
+    long got;
+    (void)timeout_seconds;
+    if (why_size) why[0] = 0;
+    error = net->open(url, &stream, &status);
+    if (!error && status != 200) {
+        net->close(stream);
+        snprintf(why, why_size, "the server answered HTTP %d", status);
+        return -1;
+    }
+    if (!error) {
+        while ((got = net->read(stream, buffer, sizeof(buffer))) > 0)
+            if (sink(buffer, (size_t)got, context)) { /* the job's: too big, or no memory; it says which */
+                net->close(stream);
+                return -1;
+            }
+        net->close(stream);
+        if (got == 0) return 0;
+        error = (int)got;
+    }
+    snprintf(why, why_size, "%s",
+             error == HD_NET_OFFLINE   ? "no internet connection"
+             : error == HD_NET_TIMEOUT ? "the server did not answer in time"
+                                       : "the connection failed");
+    return -1;
+}
+#endif
+
 int Platform_Open(const char *title)
 {
     sigset_t previous;
@@ -3686,7 +3730,14 @@ int Platform_Open(const char *title)
     /* A crash in an earlier run: its report is offered to share or save,
      * since the player cannot reach the reports folder (android_report.c). */
     Android_OfferCrashReport();
+    /* Before the first question can start a download: the HD pack's network
+     * is only set when the Mods panel opens (open_panel). */
+    ModDownloads_SetGet(android_get);
 #endif
+    /* An applied mod's pictures not all downloaded yet: the player is asked
+     * at the first frame nothing else is up (mod_downloads_ui.h). */
+    ModDownloadsUi_SetCovered(second_window_shown);
+    ModDownloadsUi_OfferEnabled();
     return 0;
 }
 
