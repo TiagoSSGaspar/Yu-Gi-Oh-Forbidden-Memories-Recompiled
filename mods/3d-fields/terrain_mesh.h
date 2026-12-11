@@ -60,6 +60,12 @@ int TerrainMesh_Ground(TerrainMesh *mesh, int x0, int z0, int x1, int z1, int y,
  * quads made, 0 when they do not all fit (none are then kept). */
 int TerrainMesh_Prism(TerrainMesh *mesh, int x, int z, int sides, int r_bottom, int r_top, int y_bottom, int y_top,
                       int yaw, TerrainTexture texture, int cap);
+/* Turns a copy of every object standing wholly at z >= from_z half round
+ * the board's middle and moves it `shift` farther (x, z to -x, -z - shift),
+ * for the player's end to show what the far end shows: the objects nearest the
+ * middle line (smallest |x|) first, each whole or not at all, while `room`
+ * quads and the mesh's capacity last. Returns the number of quads added. */
+int TerrainMesh_TurnAround(TerrainMesh *mesh, int from_z, int shift, int room);
 /* A xorshift32 step: the next number of a sequence that starts at *state
  * (never 0). */
 unsigned TerrainMesh_Random(unsigned *state);

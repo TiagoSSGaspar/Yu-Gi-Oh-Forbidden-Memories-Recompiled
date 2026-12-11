@@ -136,6 +136,64 @@ int main(void)
     }
     CHECK(TerrainMesh_BeginObject(&mesh, 0, 0) == 0);
 
+    /* Turned round: a copy of each object wholly beyond from_z, at -x, -z,
+     * nearest the middle line first while the room lasts. */
+    TerrainMesh_Init(&mesh, storage, 1024);
+    TerrainMesh_Ground(&mesh, -2000, -2000, 2000, 2000, 64, 1000, grass, 0, 0);   /* ground: never copied */
+    TerrainMesh_BeginObject(&mesh, 300, 900);                                      /* 1: beyond, 10 quads */
+    TerrainMesh_Prism(&mesh, 300, 900, 5, 40, 30, 64, -100, 0, bark, 1);
+    TerrainMesh_BeginObject(&mesh, 0, 300);                                        /* 2: not beyond */
+    TerrainMesh_Prism(&mesh, 0, 300, 5, 40, 30, 64, -100, 0, bark, 1);
+    TerrainMesh_BeginObject(&mesh, -100, 720);                                     /* 3: straddles 700 */
+    TerrainMesh_Prism(&mesh, -100, 720, 5, 40, 30, 64, -100, 0, bark, 1);
+    TerrainMesh_BeginObject(&mesh, -50, 1200);                                     /* 4: beyond, nearer the line */
+    TerrainMesh_Prism(&mesh, -50, 1200, 4, 40, 0, 64, -300, 0, bark, 0);
+    TerrainMesh_EndObject(&mesh);
+    before = mesh.count;
+    CHECK(TerrainMesh_TurnAround(&mesh, 700, 0, 1000) == 10 + 4);
+    CHECK(mesh.count == before + 14 && mesh.objects == 6);
+    CHECK(mesh.ox[5] == 50 && mesh.oz[5] == -1200 && mesh.ox[6] == -300 && mesh.oz[6] == -900);
+    for (i = 0; i < 14; i++) {
+        const TerrainQuad *copy = &mesh.quads[before + i];
+        const TerrainQuad *from = &mesh.quads[i < 4 ? before - 4 + i : before - 34 + i - 4]; /* the cone, then object 1 */
+        int j;
+        CHECK(copy->object == (i < 4 ? 5 : 6));
+        CHECK(copy->layer == from->layer && copy->cull == from->cull);
+        CHECK(memcmp(copy->shade, from->shade, sizeof copy->shade) == 0);
+        CHECK(memcmp(copy->uv, from->uv, sizeof copy->uv) == 0);
+        for (j = 0; j < 4; j++) {
+            CHECK(copy->p[j].x == -from->p[j].x && copy->p[j].y == from->p[j].y && copy->p[j].z == -from->p[j].z);
+        }
+        {   /* still turned outward, the copy of a quad facing away from the middle faces away from it */
+            double n[3], c[3];
+            normal(copy, n);
+            centre(copy, c);
+            CHECK(n[0] * (c[0] - mesh.ox[copy->object]) + n[2] * (c[2] - mesh.oz[copy->object]) >= 0);
+        }
+    }
+    /* No room for the bigger one: only the cone. */
+    mesh.count = before;
+    mesh.objects = 4;
+    CHECK(TerrainMesh_TurnAround(&mesh, 700, 0, 5) == 4);
+    CHECK(mesh.count == before + 4 && mesh.objects == 5);
+    /* Moved farther: the cone's copy at -x, -z - shift. */
+    mesh.count = before;
+    mesh.objects = 4;
+    CHECK(TerrainMesh_TurnAround(&mesh, 1100, 250, 1000) == 4);
+    CHECK(mesh.objects == 5 && mesh.ox[5] == 50 && mesh.oz[5] == -1450);
+    for (i = 0; i < 4; i++) {
+        int j;
+        for (j = 0; j < 4; j++) {
+            CHECK(mesh.quads[before + i].p[j].z == -mesh.quads[before - 4 + i].p[j].z - 250);
+        }
+    }
+    /* The mesh full: nothing. */
+    mesh.count = before;
+    mesh.objects = 4;
+    mesh.capacity = before + 3;
+    CHECK(TerrainMesh_TurnAround(&mesh, 700, 0, 1000) == 0);
+    CHECK(mesh.count == before && mesh.objects == 4);
+
     /* The random sequence: repeatable, never 0. */
     first = TerrainMesh_Random(&state);
     state = 1;

@@ -86,6 +86,13 @@ static const Scenery SCENERIES[] = {
 #define FOG_NEAR 900
 #define GROUND_Y 64             /* the ground's height under the mat's top: the mat's own walls stand on it */
 #define FOG_SPAN 1400
+/* The far end's objects beyond TURN_FROM_Z stand again, turned half round,
+ * behind the player's end (z -> -z - TURN_SHIFT, all of them behind the hand
+ * view's camera at z -554), so the opponent's turn has a horizon too: up to
+ * TURN_ROOM quads of them. */
+#define TURN_FROM_Z 400
+#define TURN_SHIFT 300
+#define TURN_ROOM 250
 #define TALL (-50)              /* an object reaching above this is a tree, which may stand in the way */
 #define SIGHT_CLEAR 230         /* a tree this near the line from the eye to the board's middle fades */
 #define SIGHT_SOLID 110         /* ...and this near, fades all the way to SIGHT_FADE */
@@ -174,11 +181,13 @@ static int build(void)
 {
     int seed = tunable("seed", 1), ground = tunable("ground_y", GROUND_Y);
     int key = (shown & 0xF) << 24 ^ (seed & 0xFFF) << 12 ^ (ground & 0xFFF);
-    int i, j;
+    int i, j, turned = 0;
     if (built == key) return mesh.count > 0;
     TerrainMesh_Init(&mesh, storage, (int)(sizeof(storage) / sizeof(storage[0])));
     if (!SCENERIES[shown].build(&mesh, (unsigned)seed, ground)) {
         say("the %s does not fit\n", SCENERIES[shown].name);
+    } else {
+        turned = TerrainMesh_TurnAround(&mesh, TURN_FROM_Z, TURN_SHIFT, TURN_ROOM);
     }
     memset(tall, 0, sizeof(tall));
     for (i = 0; i < mesh.count; i++) {
@@ -189,7 +198,8 @@ static int build(void)
         }
     }
     built = key;
-    say("%s of %d quads, %d objects\n", SCENERIES[shown].name, mesh.count, mesh.objects);
+    say("%s of %d quads, %d objects (%d quads turned round)\n", SCENERIES[shown].name, mesh.count, mesh.objects,
+        turned);
     return mesh.count > 0;
 }
 

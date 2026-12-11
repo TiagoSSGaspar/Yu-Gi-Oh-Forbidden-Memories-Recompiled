@@ -3,6 +3,7 @@
  * a mesh built from doubles could land a vertex one unit apart between them
  * (the 3D Monsters mod's notes on isqrt), which would change the picture. */
 #include "terrain_mesh.h"
+#include <stdlib.h>
 
 /* Light from above, over the player's left shoulder: the direction toward
  * it, y down, about a thousand long. */
@@ -38,6 +39,52 @@ int TerrainMesh_BeginObject(TerrainMesh *mesh, int x, int z)
 void TerrainMesh_EndObject(TerrainMesh *mesh)
 {
     mesh->current = 0;
+}
+
+int TerrainMesh_TurnAround(TerrainMesh *mesh, int from_z, int shift, int room)
+{
+    int quads[TERRAIN_MAX_OBJECTS + 1];
+    unsigned char beyond[TERRAIN_MAX_OBJECTS + 1];
+    int objects = mesh->objects, count = mesh->count, added = 0, i, j, k;
+
+    for (k = 0; k <= objects; k++) {
+        quads[k] = 0;
+        beyond[k] = k > 0;
+    }
+    for (i = 0; i < count; i++) {
+        const TerrainQuad *q = &mesh->quads[i];
+        quads[q->object]++;
+        for (j = 0; j < 4; j++) {
+            if (q->p[j].z < from_z) beyond[q->object] = 0;
+        }
+    }
+    for (;;) {
+        int best = 0, id;
+        for (k = 1; k <= objects; k++) {
+            if (beyond[k] && quads[k] > 0 &&
+                (best == 0 || abs(mesh->ox[k]) < abs(mesh->ox[best]))) {
+                best = k;
+            }
+        }
+        if (best == 0) break;
+        beyond[best] = 0;
+        if (added + quads[best] > room || mesh->count + quads[best] > mesh->capacity) continue;
+        id = TerrainMesh_BeginObject(mesh, -mesh->ox[best], -mesh->oz[best] - shift);
+        if (id == 0) break;
+        for (i = 0; i < count; i++) {
+            TerrainQuad copy = mesh->quads[i];
+            if (copy.object != best) continue;
+            for (j = 0; j < 4; j++) {
+                copy.p[j].x = (short)-copy.p[j].x;
+                copy.p[j].z = (short)(-copy.p[j].z - shift);
+            }
+            copy.object = (unsigned short)id;
+            mesh->quads[mesh->count++] = copy;
+        }
+        added += quads[best];
+    }
+    TerrainMesh_EndObject(mesh);
+    return added;
 }
 
 unsigned TerrainMesh_Random(unsigned *state)

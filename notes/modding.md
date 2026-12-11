@@ -3403,6 +3403,10 @@ platform and at every internal scale.
     on its sloping rail.
   * Nothing tall stands at the player's end, where the camera sits.
   * A scenery stays under 800 quads.
+  * `terrain.c` then turns a copy of the far end's objects (z 400 and beyond)
+    half round, 300 farther out, behind the hand view's camera: the opponent's
+    turn, which looks back at the player's end, sees the same horizon. Up to 250
+    quads of them, the ones nearest the middle line first.
 * `terrain.c` draws the quads.
   * The ground goes into the back table's last entry, sorted far to near, so it sits
     under the mat. A ground tile with a corner the camera cannot project is split in
