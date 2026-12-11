@@ -1,7 +1,8 @@
-/* The 3D Fields mod's drawing: the field's terrain (forest.c on
- * terrain_mesh.c) projected with the duel board's own camera and sorted into
- * the game's ordering tables, right after Duel_DrawFieldCards has sorted the
- * board, as the 3D Monsters mod's card-art cutouts are (field_art.c).
+/* The 3D Fields mod's drawing: the field's scenery (SCENERIES: arena.c,
+ * forest.c and one file a field, on terrain_mesh.c) projected with the duel
+ * board's own camera and sorted into the game's ordering tables, right after
+ * Duel_DrawFieldCards has sorted the board, as the 3D Monsters mod's card-art
+ * cutouts are (field_art.c).
  *
  * Layers. The ground goes in ordering table 3's last entry, which is drawn
  * before the mat that table also holds: the mat covers the ground under it.
@@ -12,15 +13,17 @@
  * corner behind the camera is left out.
  *
  * The hologram. `level` runs 0 (nothing) to 4096 (all there) over the
- * "frames" setting whenever the field becomes or stops being the Forest.
- * Each object rises out of the ground, tinted cyan and fading in, later the
- * farther it stands from the middle; the ground lights up behind a cyan scan
- * ring sweeping out from the board. A duel that starts on the Forest shows
- * it whole from its first frame.
+ * "frames" setting. When the field changes, the scenery shown sinks away
+ * and the new field's rises: each object rises out of the ground, tinted
+ * cyan and fading in, later the farther it stands from the middle, and the
+ * ground lights up behind a cyan scan ring sweeping out from the board. A
+ * duel shows its field's scenery whole from its first frame.
  *
- * Textures: forest/atlas.texels (tools/pc/fields_3d_atlas.py, original art)
- * in soft-GPU bank 20 as 16-bit texels, and forest/atlas.png over it above
- * 1x. Without the file the terrain is not drawn. */
+ * Textures: a scenery's atlas page, textures/<name>.texels
+ * (tools/pc/fields_3d_atlas.py, original art), in soft-GPU bank 20 as 16-bit
+ * texels at the page's place, and textures/<name>.png over it above 1x; the
+ * scan ring's glow is on the base page. Without its page a scenery is not
+ * drawn. */
 #include "types.h"
 #include "psyq/libgte.h"
 #include "psyq/libgpu.h"
@@ -33,7 +36,13 @@
 #include "pc/render/texture_pack.h"
 #include "terrain.h"
 #include "terrain_mesh.h"
+#include "arena.h"
 #include "forest.h"
+#include "mountain.h"
+#include "sogen.h"
+#include "umi.h"
+#include "wasteland.h"
+#include "yami.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -43,7 +52,28 @@
 extern MATRIX D_800FE148; /* GsWSMATRIX: GsSetRefView2's world-screen matrix */
 extern u8 gDuel_bTerrain;  /* 0 the plain board, 1 the Forest, ... */
 
-#define TERRAIN_FOREST 1
+typedef struct {
+    const char *name;
+    int (*build)(TerrainMesh *mesh, unsigned seed, int ground_y);
+    int page;            /* its atlas page's place in the bank: x (page % 4) * 256, y (page / 4) * 256 */
+    const char *atlas;   /* textures/<atlas>.texels, and .png above 1x */
+} Scenery;
+
+/* By gDuel_bTerrain. The arena stands for the plain board and for a field a
+ * mod adds (Fields_Active), which has no scenery of its own. */
+static const Scenery SCENERIES[] = {
+    {"arena", Arena_Build, ARENA_PAGE, ARENA_ATLAS},                 /* 0 Normal */
+    {"forest", Forest_Build, FOREST_PAGE, FOREST_ATLAS},             /* 1 Forest */
+    {"wasteland", Wasteland_Build, WASTELAND_PAGE, WASTELAND_ATLAS}, /* 2 Wasteland */
+    {"mountain", Mountain_Build, MOUNTAIN_PAGE, MOUNTAIN_ATLAS},     /* 3 Mountain */
+    {"sogen", Sogen_Build, SOGEN_PAGE, SOGEN_ATLAS},                 /* 4 Sogen */
+    {"umi", Umi_Build, UMI_PAGE, UMI_ATLAS},                         /* 5 Umi */
+    {"yami", Yami_Build, YAMI_PAGE, YAMI_ATLAS},                     /* 6 Yami */
+};
+#define SCENERY_COUNT ((int)(sizeof(SCENERIES) / sizeof(SCENERIES[0])))
+#define PAGES 8                 /* a bank holds eight 256 x 256 pages of 16-bit texels */
+#define BASE_PAGE 0             /* the base page: the scan ring's glow */
+
 #define BANK 20
 #define ATLAS_OWNER 0x33444601u /* '3' 'D' 'F': none of texture_pack.h's owners */
 #define FULL 4096
@@ -65,16 +95,20 @@ extern u8 gDuel_bTerrain;  /* 0 the plain board, 1 the Forest, ... */
 static const MemoriesModHost *host;
 static TerrainQuad storage[1024];
 static TerrainMesh mesh;
-static int built = -1;           /* the seed and ground the mesh was built for, -1 none */
+static int built = -1;           /* the scenery, seed and ground the mesh was built for, -1 none */
+static int shown = -1;           /* the scenery drawn (SCENERIES), -1 none */
 static unsigned clock_frames;    /* Terrain_Tick's count */
 static unsigned last_drawn;      /* the count at the last Terrain_Draw */
 static int drawn_before;
 static int level;                /* 0..FULL */
 static unsigned char tall[TERRAIN_MAX_OBJECTS + 1];
 static unsigned char in_sight[TERRAIN_MAX_OBJECTS + 1]; /* this frame's fade for standing in the way */
-static u16 *atlas;
-static int atlas_state;          /* 0 not read, 1 read, -1 missing */
-static int atlas_hd;             /* -1 when the picture above 1x cannot be had */
+static struct {
+    const char *name;            /* the atlas read into it, NULL none yet */
+    u16 *texels;
+    int state;                   /* 1 read, -1 missing */
+    int hd;                      /* -1 when the picture above 1x cannot be had */
+} pages[PAGES];
 static unsigned said;
 
 static void say(const char *format, ...)
@@ -106,6 +140,7 @@ void Terrain_Tick(void)
 void Terrain_Reset(void)
 {
     level = 0;
+    shown = -1;
     drawn_before = 0;
 }
 
@@ -137,12 +172,13 @@ static int fog(int x, int z)
 
 static int build(void)
 {
-    int seed = tunable("seed", 1), ground = tunable("ground_y", GROUND_Y), key = (seed & 0xFFFF) << 12 ^ (ground & 0xFFF);
+    int seed = tunable("seed", 1), ground = tunable("ground_y", GROUND_Y);
+    int key = (shown & 0xF) << 24 ^ (seed & 0xFFF) << 12 ^ (ground & 0xFFF);
     int i, j;
     if (built == key) return mesh.count > 0;
     TerrainMesh_Init(&mesh, storage, (int)(sizeof(storage) / sizeof(storage[0])));
-    if (!Forest_Build(&mesh, (unsigned)seed, ground)) {
-        say("the forest does not fit\n");
+    if (!SCENERIES[shown].build(&mesh, (unsigned)seed, ground)) {
+        say("the %s does not fit\n", SCENERIES[shown].name);
     }
     memset(tall, 0, sizeof(tall));
     for (i = 0; i < mesh.count; i++) {
@@ -153,52 +189,64 @@ static int build(void)
         }
     }
     built = key;
-    say("forest of %d quads, %d objects\n", mesh.count, mesh.objects);
+    say("%s of %d quads, %d objects\n", SCENERIES[shown].name, mesh.count, mesh.objects);
     return mesh.count > 0;
 }
 
-/* The atlas in its bank, read once and put back whenever the bank no longer
- * holds it; 1 when the terrain can be drawn. */
-static int atlas_in_bank(void)
+#define PAGE_X(page) ((page) % 4 * 256)
+#define PAGE_Y(page) ((page) / 4 * 256)
+
+/* Atlas page `page`, textures/<name>.texels, in its place in the bank: read
+ * once and put back whenever the bank no longer holds it; 1 when it can be
+ * drawn from. */
+static int page_in_bank(int page, const char *name)
 {
     u16 *bank;
-    int row;
-    if (atlas_state == 0) {
-        FILE *file = host->open_asset(host, "forest/atlas.texels");
-        atlas_state = -1;
+    int row, x = PAGE_X(page), y = PAGE_Y(page);
+    if (!pages[page].name || strcmp(pages[page].name, name) != 0) {
+        char path[128];
+        FILE *file;
+        free(pages[page].texels);
+        pages[page].texels = NULL;
+        pages[page].name = name;
+        pages[page].state = -1;
+        pages[page].hd = 0;
+        snprintf(path, sizeof(path), "textures/%s.texels", name);
+        file = host->open_asset(host, path);
         if (file) {
-            atlas = (u16 *)malloc(FOREST_ATLAS_SIDE * FOREST_ATLAS_SIDE * 2);
-            if (atlas && fread(atlas, 2, FOREST_ATLAS_SIDE * FOREST_ATLAS_SIDE, file) ==
-                             FOREST_ATLAS_SIDE * FOREST_ATLAS_SIDE) {
-                atlas_state = 1;
+            pages[page].texels = (u16 *)malloc(ATLAS_SIDE * ATLAS_SIDE * 2);
+            if (pages[page].texels &&
+                fread(pages[page].texels, 2, ATLAS_SIDE * ATLAS_SIDE, file) == ATLAS_SIDE * ATLAS_SIDE) {
+                pages[page].state = 1;
             }
             fclose(file);
         }
-        say(atlas_state > 0 ? "atlas read\n" : "forest/atlas.texels missing\n");
+        say(pages[page].state > 0 ? "%s read into page %d\n" : "%s missing\n", path, page);
     }
-    if (atlas_state < 0 || !(bank = SoftGpu_Bank(BANK))) {
+    if (pages[page].state < 0 || !(bank = SoftGpu_Bank(BANK))) {
         return 0;
     }
-    if (bank[0] != atlas[0] ||
-        bank[(FOREST_ATLAS_SIDE - 1) * SOFT_GPU_WIDTH + FOREST_ATLAS_SIDE - 1] !=
-            atlas[FOREST_ATLAS_SIDE * FOREST_ATLAS_SIDE - 1] ||
-        bank[128 * SOFT_GPU_WIDTH + 128] != atlas[128 * FOREST_ATLAS_SIDE + 128]) {
-        for (row = 0; row < FOREST_ATLAS_SIDE; row++) {
-            memcpy(bank + (size_t)row * SOFT_GPU_WIDTH, atlas + (size_t)row * FOREST_ATLAS_SIDE,
-                   FOREST_ATLAS_SIDE * 2);
+    bank += (size_t)y * SOFT_GPU_WIDTH + (size_t)x;
+    if (bank[0] != pages[page].texels[0] ||
+        bank[(ATLAS_SIDE - 1) * SOFT_GPU_WIDTH + ATLAS_SIDE - 1] != pages[page].texels[ATLAS_SIDE * ATLAS_SIDE - 1] ||
+        bank[128 * SOFT_GPU_WIDTH + 128] != pages[page].texels[128 * ATLAS_SIDE + 128]) {
+        for (row = 0; row < ATLAS_SIDE; row++) {
+            memcpy(bank + (size_t)row * SOFT_GPU_WIDTH, pages[page].texels + (size_t)row * ATLAS_SIDE,
+                   ATLAS_SIDE * 2);
         }
     }
     /* The picture above 1x, under an owner of its own, so no other user of
-     * bank sprites clears it with theirs; added again if it has gone. */
-    if (atlas_hd >= 0 && !TexturePack_BankEntryFor(BANK, 0, 0, 2, 0, 0, 0, 0)) {
+     * bank sprites clears it with theirs; added again if it has gone (or
+     * the page now holds another atlas). */
+    if (pages[page].hd >= 0 && (pages[page].hd == 0 || !TexturePack_BankEntryFor(BANK, x, y, 2, 0, 0, 0, 0))) {
         char path[1024];
-        snprintf(path, sizeof(path), "%s/forest/atlas.png", host->directory);
+        snprintf(path, sizeof(path), "%s/textures/%s.png", host->directory, name);
         TexturePack_BankSpritesUseOwner(ATLAS_OWNER);
-        if (!TexturePack_AddBankSprite(BANK, 0, 0, 2, 0, 0, 0, 0, FOREST_ATLAS_SIDE, FOREST_ATLAS_SIDE, path)) {
-            atlas_hd = -1;
-            say("forest/atlas.png: no picture above 1x\n");
-        } else if (atlas_hd++ % 50 == 0) {
-            say("forest/atlas.png registered (%d)\n", atlas_hd);
+        if (!TexturePack_AddBankSprite(BANK, x, y, 2, 0, 0, 0, 0, ATLAS_SIDE, ATLAS_SIDE, path)) {
+            pages[page].hd = -1;
+            say("textures/%s.png: no picture above 1x\n", name);
+        } else if (pages[page].hd++ % 50 == 0) {
+            say("textures/%s.png registered on page %d (%d)\n", name, page, pages[page].hd);
         }
     }
     return 1;
@@ -283,9 +331,9 @@ static void sight(void)
     }
 }
 
-static void set_tex(POLY_GT4 *prim, const TerrainQuad *q, int abr)
+static void set_tex(POLY_GT4 *prim, const TerrainQuad *q, int abr, int page)
 {
-    prim->tpage = (u16)(GetTPage(2, abr, 0, 0) | SOFT_GPU_BANK_TPAGE(BANK));
+    prim->tpage = (u16)(GetTPage(2, abr, PAGE_X(page), PAGE_Y(page)) | SOFT_GPU_BANK_TPAGE(BANK));
     prim->clut = 0;
     prim->u0 = q->uv[0][0];
     prim->v0 = q->uv[0][1];
@@ -360,7 +408,7 @@ static int make_prim(const TerrainQuad *q, int sign, POLY_GT4 *prim, int *depth)
     /* Zeroed first: the port reads pad2 as the bank fade (SOFT_GPU_FADE). */
     memset(prim, 0, sizeof(*prim));
     setPolyGT4(prim);
-    set_tex(prim, q, 0);
+    set_tex(prim, q, 0, SCENERIES[shown].page);
     if (k) {
         colour(&prim->r0, &prim->g0, &prim->b0, q->shade[0], g);
         colour(&prim->r1, &prim->g1, &prim->b1, q->shade[1], g);
@@ -477,10 +525,10 @@ static void draw_ring(int radius, int ground_y)
     int middle_last = (1 << middle->length) - 1, i, j;
     int strength = clampi(level < 400 ? level * FULL / 400 : (FULL - level) * FULL / 700, 0, FULL);
     TerrainQuad q;
-    q.uv[0][0] = q.uv[2][0] = FOREST_TEX_GLOW.u;
-    q.uv[1][0] = q.uv[3][0] = (unsigned char)(FOREST_TEX_GLOW.u + FOREST_TEX_GLOW.w - 1);
-    q.uv[0][1] = q.uv[1][1] = FOREST_TEX_GLOW.v;
-    q.uv[2][1] = q.uv[3][1] = (unsigned char)(FOREST_TEX_GLOW.v + FOREST_TEX_GLOW.h - 1);
+    q.uv[0][0] = q.uv[2][0] = ATLAS_GLOW.u;
+    q.uv[1][0] = q.uv[3][0] = (unsigned char)(ATLAS_GLOW.u + ATLAS_GLOW.w - 1);
+    q.uv[0][1] = q.uv[1][1] = ATLAS_GLOW.v;
+    q.uv[2][1] = q.uv[3][1] = (unsigned char)(ATLAS_GLOW.v + ATLAS_GLOW.h - 1);
     for (i = 0; i < RING_SEGMENTS; i++) {
         int a = i * 4096 / RING_SEGMENTS, b = (i + 1) * 4096 / RING_SEGMENTS, depth = 0, ok = 1, outer, inner;
         Projected s[4];
@@ -499,7 +547,7 @@ static void draw_ring(int radius, int ground_y)
         memset(&prim, 0, sizeof(prim));
         setPolyGT4(&prim);
         setSemiTrans(&prim, 1);
-        set_tex(&prim, &q, 1); /* abr 1: added to what is under */
+        set_tex(&prim, &q, 1, BASE_PAGE); /* abr 1: added to what is under */
         prim.r0 = prim.r1 = prim.r2 = prim.r3 = (u8)(128 * strength / FULL);
         prim.g0 = prim.g1 = prim.g2 = prim.g3 = (u8)(128 * strength / FULL);
         prim.b0 = prim.b1 = prim.b2 = prim.b3 = (u8)(128 * strength / FULL);
@@ -540,27 +588,48 @@ static void draw_posts(int sign)
     }
 }
 
+/* The scenery the field asks for (SCENERIES), -1 none: the "force" setting
+ * stands in for the field (a scenery's look without its card), and the
+ * "arena" setting off leaves the fields the arena stands for bare. */
+static int wanted(void)
+{
+    int force = tunable("force", -1), terrain = force >= 0 ? force : gDuel_bTerrain;
+    int scenery = terrain >= 0 && terrain < SCENERY_COUNT ? terrain : 0;
+    if (scenery == 0 && !tunable("arena", 1)) return -1;
+    return scenery;
+}
+
 void Terrain_Draw(void)
 {
-    int want = gDuel_bTerrain == TERRAIN_FOREST, frames = tunable("frames", 50), sign;
+    int want = wanted(), frames = tunable("frames", 50), step, sign;
     unsigned gap = clock_frames - last_drawn;
 
     if (frames < 1) frames = 1;
+    step = FULL / frames;
     if (!drawn_before || gap > GAP_FRAMES) {
-        level = want ? FULL : 0; /* a new duel or screen: no animation */
-    } else if (want && level < FULL) {
-        level = level + FULL / frames > FULL ? FULL : level + FULL / frames;
-    } else if (!want && level > 0) {
-        level = level - FULL / frames < 0 ? 0 : level - FULL / frames;
+        shown = want; /* a new duel or screen: no animation */
+        level = want >= 0 ? FULL : 0;
+    } else if (shown != want) {
+        if (shown >= 0 && level > 0) {
+            level = level - step < 0 ? 0 : level - step; /* the old one sinks away... */
+        } else {
+            shown = want; /* ...and the new one rises from the next frame */
+            level = 0;
+        }
+    } else if (shown >= 0 && level < FULL) {
+        level = level + step > FULL ? FULL : level + step;
     }
     drawn_before = 1;
     last_drawn = clock_frames;
 
-    if ((level == 0 && !tunable("debug", 0)) || D_800F2C40[2].field_E1F == 0 ||
+    if (shown < 0 || (level == 0 && !tunable("debug", 0)) || D_800F2C40[2].field_E1F == 0 ||
         D_800F2848.field_04 >= tunable("pitch", 4096)) {
         return;
     }
-    if (!atlas_in_bank() || !build()) return;
+    if (!page_in_bank(BASE_PAGE, ATLAS_BASE) ||
+        !page_in_bank(SCENERIES[shown].page, SCENERIES[shown].atlas) || !build()) {
+        return;
+    }
 
     GsSetRefView2(&D_800F2848.view);
     SetGeomScreen(D_800F2848.projection);
@@ -574,12 +643,12 @@ void Terrain_Draw(void)
         }
         if (level > 0 && level < FULL) {
             int radius = level * RING_REACH / FULL;
-            draw_ring(radius, radius < FOREST_MAT_HALF_Z ? 0 : tunable("ground_y", GROUND_Y));
+            draw_ring(radius, radius < BOARD_MAT_HALF_Z ? 0 : tunable("ground_y", GROUND_Y));
         }
         if (tunable("debug", 0)) draw_posts(sign);
     }
     SetGeomOffset(0, 0);
     if (said++ % 600 == 0) {
-        say("drawing, level %d, pitch %d\n", level, D_800F2848.field_04);
+        say("drawing the %s, level %d, pitch %d\n", SCENERIES[shown].name, level, D_800F2848.field_04);
     }
 }

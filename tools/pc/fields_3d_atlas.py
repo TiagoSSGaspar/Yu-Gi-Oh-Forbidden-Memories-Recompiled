@@ -1,26 +1,43 @@
 #!/usr/bin/env python3
-"""Make the 3D Fields mod's Forest texture atlas from procedural noise (all
-original pictures, nothing from the disc).
+"""Make the 3D Fields mod's texture atlas pages from procedural noise (all
+original pictures, nothing from the disc): the base page here (the Forest's,
+the arena's and the scan ring's pictures), and one page for each module in
+tools/pc/fields_3d_pages/, a scenery's own.
 
-Writes, beside each other in --out (default mods/3d-fields/forest):
+Writes, for each page NAME, in --out (default mods/3d-fields/textures):
 
-  atlas.texels  256x256 16-bit PS1 texels, little-endian, what the mod puts
-                in its soft-GPU bank and the game draws at 1x;
-  atlas.png     the same atlas at 1024x1024, what the renderers sample above
-                1x (TexturePack_AddBankSprite).
+  NAME.texels  256x256 16-bit PS1 texels, little-endian, what the mod puts
+               in its soft-GPU bank and the game draws at 1x;
+  NAME.png     the same page at 1024x1024, what the renderers sample above
+               1x (TexturePack_AddBankSprite).
 
-LAYOUT must match the FOREST_TEX_* rectangles in mods/3d-fields/forest.h,
-which keep 2 texels inside each square here (test_fields_3d.py checks).
-The same run makes the same bytes.
+A page's LAYOUT must match the rectangles its C header defines (PREFIX
+names), which keep 2 texels inside each square here; test_fields_3d.py
+checks. The same run makes the same bytes.
+
+A page module (fields_3d_pages/NAME.py) defines NAME, PAGE (its place in the
+bank, 1-7; terrain.c's scenery table gives the same), HEADER and PREFIX (the
+C header and its rectangles' prefix), SEED, LAYOUT (name: u, v, w, h, in
+64 or 128 texel squares), MAKERS (name: function(rng, w, h) -> h x w x 3
+floats) and optionally GLOWS (squares drawn semi-transparent). The painting
+helpers are in fields_3d_paint.py.
 """
 import argparse
+import importlib
+import sys
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
 
-SIDE = 256
-HD = 4
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fields_3d_paint import SIDE, HD, fbm, make_page, mix, stones, streaks, texels  # noqa: E402,F401
+
+NAME = "base"
+PAGE = 0
+HEADER = "atlas.h"
+PREFIX = "ATLAS_"
+GLOWS = ("glow",)
 LAYOUT = {
     "grass": (0, 0, 128, 128),
     "pine": (128, 0, 128, 128),
@@ -29,47 +46,10 @@ LAYOUT = {
     "tuft": (64, 192, 64, 64),
     "rock": (128, 128, 64, 64),
     "glow": (192, 128, 64, 64),
+    "paving": (128, 192, 64, 64),
+    "pillar": (192, 192, 64, 64),
 }
 SEED = 20261211
-
-
-def noise(rng, w, h, cells_x, cells_y):
-    """Smooth value noise in 0..1, w x h, wrapping at its edges (a tile)."""
-    grid = rng.random((cells_y, cells_x)).astype(np.float32)
-    tiled = np.tile(grid, (3, 3))
-    image = Image.fromarray(tiled).resize((3 * w, 3 * h), Image.BICUBIC)
-    out = np.asarray(image)[h:2 * h, w:2 * w]
-    return np.clip(out, 0.0, 1.0)
-
-
-def fbm(rng, w, h, base_x, base_y, octaves=4):
-    total = np.zeros((h, w), np.float32)
-    weight, amount = 1.0, 0.0
-    for octave in range(octaves):
-        total += weight * noise(rng, w, h, base_x << octave, base_y << octave)
-        amount += weight
-        weight *= 0.5
-    return total / amount
-
-
-def mix(low, high, t):
-    low, high = np.array(low, np.float32), np.array(high, np.float32)
-    return low + (high - low) * t[..., None]
-
-
-def streaks(rng, w, h, count, length, width, vertical=True):
-    """Short light strokes: a mask in 0..1."""
-    mask = np.zeros((h, w), np.float32)
-    for _ in range(count):
-        x, y = rng.integers(0, w), rng.integers(0, h)
-        n = rng.integers(length // 2, length + 1)
-        lean = rng.uniform(-0.35, 0.35)
-        for i in range(n):
-            px = int(x + (lean * i if vertical else i)) % w
-            py = int(y + (i if vertical else lean * i)) % h
-            for d in range(width):
-                mask[py, (px + d) % w] = max(mask[py, (px + d) % w], 1.0 - i / n * 0.6)
-    return mask
 
 
 def grass(rng, w, h):
@@ -153,43 +133,59 @@ def glow(rng, w, h):
     return level[..., None] * np.array([150, 255, 255], np.float32)
 
 
-MAKERS = {"grass": grass, "pine": pine, "bark": bark, "leaves": leaves, "tuft": tuft, "rock": rock, "glow": glow}
+def paving(rng, w, h):
+    """Flagstones, three courses of two or three slabs, pale and worn."""
+    return stones(rng, w, h, 3, [3, 2, 3], (128, 122, 112), (176, 168, 152), (52, 49, 46), max(1, w // 64))
 
 
-def make_atlas():
-    """The atlas at HD x SIDE, RGB uint8."""
-    rng = np.random.default_rng(SEED)
-    big = np.full((SIDE * HD, SIDE * HD, 3), 12, np.float32)
-    for name, (u, v, w, h) in LAYOUT.items():
-        big[v * HD:(v + h) * HD, u * HD:(u + w) * HD] = MAKERS[name](rng, w * HD, h * HD)
-    return np.clip(big + 0.5, 0, 255).astype(np.uint8)
+def pillar(rng, w, h):
+    """Ashlar for the pillars: four courses of two blocks, the joints
+    staggered, a little darker toward the foot."""
+    image = stones(rng, w, h, 4, [2], (150, 144, 132), (196, 188, 170), (70, 66, 60), max(1, w // 64))
+    v = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
+    return image * (1.05 - 0.2 * v)[..., None]
 
 
-def texels(atlas):
-    """Box-filtered to SIDE x SIDE and packed as PS1 texels: opaque ones are
-    never 0 (transparent); the glow's have bit 15 set, so a semi-transparent
-    polygon blends them (its black, 0x8000, adds nothing)."""
-    small = atlas.reshape(SIDE, HD, SIDE, HD, 3).astype(np.float32).mean(axis=(1, 3))
-    rgb = np.clip(small + 0.5, 0, 255).astype(np.uint16) >> 3
-    words = rgb[..., 0] | (rgb[..., 1] << 5) | (rgb[..., 2] << 10)
-    words[words == 0] = 0x0421
-    u, v, w, h = LAYOUT["glow"]
-    region = rgb[v:v + h, u:u + w]
-    words[v:v + h, u:u + w] = 0x8000 | region[..., 0] | (region[..., 1] << 5) | (region[..., 2] << 10)
-    return words.astype("<u2")
+MAKERS = {"grass": grass, "pine": pine, "bark": bark, "leaves": leaves, "tuft": tuft, "rock": rock, "glow": glow,
+          "paving": paving, "pillar": pillar}
+
+
+def pages():
+    """Every page: this module's base page, then fields_3d_pages/*.py by
+    name. Each is a module with NAME, PAGE, HEADER, PREFIX, SEED, LAYOUT,
+    MAKERS and GLOWS."""
+    found = [sys.modules[__name__]]
+    folder = Path(__file__).resolve().parent / "fields_3d_pages"
+    for path in sorted(folder.glob("*.py")):
+        if path.name.startswith("_"):
+            continue
+        module = importlib.import_module(f"fields_3d_pages.{path.stem}")
+        if not hasattr(module, "GLOWS"):
+            module.GLOWS = ()
+        found.append(module)
+    return found
+
+
+def make(module):
+    """A page's PNG pixels (RGB uint8) and texels."""
+    picture = make_page(module.LAYOUT, module.MAKERS, module.SEED)
+    return picture, texels(picture, module.LAYOUT, module.GLOWS)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--out", type=Path, default=Path("mods/3d-fields/forest"))
+    parser.add_argument("--out", type=Path, default=Path("mods/3d-fields/textures"))
+    parser.add_argument("--page", action="append", help="only this page (by NAME); again for more")
     options = parser.parse_args(argv)
     options.out.mkdir(parents=True, exist_ok=True)
-    atlas = make_atlas()
-    (options.out / "atlas.texels").write_bytes(texels(atlas).tobytes())
-    Image.fromarray(atlas, "RGB").save(options.out / "atlas.png", optimize=True)
-    print(f"fields_3d_atlas: {options.out}/atlas.texels and atlas.png")
-    return 0
+    for module in pages():
+        if options.page and module.NAME not in options.page:
+            continue
+        picture, words = make(module)
+        (options.out / f"{module.NAME}.texels").write_bytes(words.tobytes())
+        Image.fromarray(picture, "RGB").save(options.out / f"{module.NAME}.png", optimize=True)
+        print(f"fields_3d_atlas: {options.out}/{module.NAME}.texels and {module.NAME}.png")
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

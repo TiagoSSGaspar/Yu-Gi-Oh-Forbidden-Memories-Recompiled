@@ -7,22 +7,6 @@
 #include "forest.h"
 #include <stdlib.h>
 
-static const short ZONE_X[5] = {-140, -70, 0, 70, 140};
-static const short ZONE_Z[4] = {-161, -95, 95, 161};
-
-int Forest_InZone(int x, int z, int margin)
-{
-    int c, r;
-    for (r = 0; r < 4; r++) {
-        for (c = 0; c < 5; c++) {
-            if (abs(x - ZONE_X[c]) < FOREST_ZONE_HALF_X + margin && abs(z - ZONE_Z[r]) < FOREST_ZONE_HALF_Z + margin) {
-                return 1;
-            }
-        }
-    }
-    return 0;
-}
-
 /* A number in lo..hi from the sequence. */
 static int pick(unsigned *state, int lo, int hi)
 {
@@ -33,19 +17,19 @@ static int pine(TerrainMesh *mesh, unsigned *state, int x, int z, int y)
 {
     int h = pick(state, 170, 280), r = pick(state, 48, 70), yaw = pick(state, 0, 4095);
     if (!TerrainMesh_BeginObject(mesh, x, z)) return 0;
-    return TerrainMesh_Prism(mesh, x, z, 3, 9, 7, y, y - h * 30 / 100, yaw, FOREST_TEX_BARK, 0) &&
-           TerrainMesh_Prism(mesh, x, z, 5, r, 0, y - h * 22 / 100, y - h * 72 / 100, yaw, FOREST_TEX_PINE, 0) &&
-           TerrainMesh_Prism(mesh, x, z, 5, r * 72 / 100, 0, y - h * 50 / 100, y - h, yaw + 400, FOREST_TEX_PINE, 0);
+    return TerrainMesh_Prism(mesh, x, z, 3, 9, 7, y, y - h * 30 / 100, yaw, ATLAS_BARK, 0) &&
+           TerrainMesh_Prism(mesh, x, z, 5, r, 0, y - h * 22 / 100, y - h * 72 / 100, yaw, ATLAS_PINE, 0) &&
+           TerrainMesh_Prism(mesh, x, z, 5, r * 72 / 100, 0, y - h * 50 / 100, y - h, yaw + 400, ATLAS_PINE, 0);
 }
 
 static int broadleaf(TerrainMesh *mesh, unsigned *state, int x, int z, int y)
 {
     int h = pick(state, 150, 230), r = pick(state, 55, 80), yaw = pick(state, 0, 4095);
     if (!TerrainMesh_BeginObject(mesh, x, z)) return 0;
-    return TerrainMesh_Prism(mesh, x, z, 3, 11, 8, y, y - h * 45 / 100, yaw, FOREST_TEX_BARK, 0) &&
+    return TerrainMesh_Prism(mesh, x, z, 3, 11, 8, y, y - h * 45 / 100, yaw, ATLAS_BARK, 0) &&
            TerrainMesh_Prism(mesh, x, z, 5, r * 55 / 100, r, y - h * 35 / 100, y - h * 65 / 100, yaw,
-                             FOREST_TEX_LEAVES, 0) &&
-           TerrainMesh_Prism(mesh, x, z, 5, r, r * 45 / 100, y - h * 65 / 100, y - h, yaw, FOREST_TEX_LEAVES, 1);
+                             ATLAS_LEAVES, 0) &&
+           TerrainMesh_Prism(mesh, x, z, 5, r, r * 45 / 100, y - h * 65 / 100, y - h, yaw, ATLAS_LEAVES, 1);
 }
 
 static int tree(TerrainMesh *mesh, unsigned *state, int x, int z, int y)
@@ -60,14 +44,14 @@ static int low_thing(TerrainMesh *mesh, unsigned *state, int x, int z)
     int yaw = pick(state, 0, 4095);
     if (pick(state, 0, 2) < 2) {
         int r = pick(state, 5, 7), h = pick(state, 10, FOREST_TUFT_MAX_HEIGHT);
-        if (Forest_InZone(x, z, r + 1)) return 1; /* no room here: nothing, and no harm */
+        if (Board_InZone(x, z, r + 1)) return 1; /* no room here: nothing, and no harm */
         if (!TerrainMesh_BeginObject(mesh, x, z)) return 0;
-        return TerrainMesh_Prism(mesh, x, z, 3, r, 0, 0, -h, yaw, FOREST_TEX_TUFT, 0);
+        return TerrainMesh_Prism(mesh, x, z, 3, r, 0, 0, -h, yaw, ATLAS_TUFT, 0);
     } else {
         int r = pick(state, 8, 11), h = pick(state, 6, 10);
-        if (Forest_InZone(x, z, r + 1)) return 1;
+        if (Board_InZone(x, z, r + 1)) return 1;
         if (!TerrainMesh_BeginObject(mesh, x, z)) return 0;
-        return TerrainMesh_Prism(mesh, x, z, 5, r, r * 65 / 100, 0, -h, yaw, FOREST_TEX_ROCK, 1);
+        return TerrainMesh_Prism(mesh, x, z, 5, r, r * 65 / 100, 0, -h, yaw, ATLAS_ROCK, 1);
     }
 }
 
@@ -79,9 +63,9 @@ int Forest_Build(TerrainMesh *mesh, unsigned seed, int ground_y)
     /* Ground: fine tiles near the board, coarse ones out to the horizon, none
      * under the mat (which is drawn over them anyway). */
     TerrainMesh_EndObject(mesh);
-    if (!TerrainMesh_Ground(mesh, -750, -750, 750, 750, ground_y, 250, FOREST_TEX_GRASS, FOREST_MAT_HALF_X,
-                            FOREST_MAT_HALF_Z) ||
-        !TerrainMesh_Ground(mesh, -2250, -2250, 2250, 2250, ground_y, 750, FOREST_TEX_GRASS, 750, 750)) {
+    if (!TerrainMesh_Ground(mesh, -750, -750, 750, 750, ground_y, 250, ATLAS_GRASS, BOARD_MAT_HALF_X,
+                            BOARD_MAT_HALF_Z) ||
+        !TerrainMesh_Ground(mesh, -2250, -2250, 2250, 2250, ground_y, 750, ATLAS_GRASS, 750, 750)) {
         goto full;
     }
 
@@ -105,7 +89,7 @@ int Forest_Build(TerrainMesh *mesh, unsigned seed, int ground_y)
     TerrainMesh_EndObject(mesh);
 
     /* On the mat: the band between the two sides, over the columns, where the
-     * mat is flat (FOREST_FLAT_HALF_X): its rail, beyond, slopes down. */
+     * mat is flat (BOARD_FLAT_HALF_X): its rail, beyond, slopes down. */
     for (x = -140; x <= 140; x += 35) {
         if (!low_thing(mesh, &state, x + pick(&state, -6, 6), pick(&state, -40, -12)) ||
             !low_thing(mesh, &state, x + pick(&state, -6, 6), pick(&state, 12, 40))) {

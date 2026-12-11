@@ -1,14 +1,18 @@
 {
     "name": "Campos 3D",
-    "description": "O terreno do campo de duelo em 3D: na Floresta, grama até o horizonte, árvores em volta do tabuleiro e tufos e pedras entre as cartas, nunca em cima de uma. Ele sobe do tabuleiro como um holograma quando o campo muda. Os outros campos continuam planos por enquanto.",
+    "description": "O campo de duelo em 3D: cada campo fica num cenário próprio, a Floresta no meio das árvores, e o tabuleiro sem campo numa arena de pedra, nunca nada em cima de uma carta. Quando o campo muda, o cenário antigo afunda e o novo sobe como um holograma.",
     "settings": {
+        "arena": {
+            "label": "Campo padrão",
+            "description": "Sem carta de campo em jogo (ou num campo sem cenário próprio), o tabuleiro fica numa arena de pedra. Desligado: fica no escuro, como o jogo desenha."
+        },
         "frames": {
             "label": "Quadros do holograma",
-            "description": "Quanto o terreno leva para subir ou sumir quando o campo muda, em quadros (60 por segundo)."
+            "description": "Quanto um cenário leva para subir ou afundar quando o campo muda, em quadros (60 por segundo)."
         },
         "seed": {
-            "label": "Semente da floresta",
-            "description": "Outro número espalha as árvores e pedras de outro jeito."
+            "label": "Semente do cenário",
+            "description": "Outro número espalha as árvores, pedras e pilares de outro jeito."
         },
         "pitch": {
             "label": "Esconder a partir da inclinação",

@@ -1,5 +1,5 @@
 /* Host test of forest.c:
- * cc -std=c99 -Wall -Wextra -Werror -I mods/3d-fields mods/3d-fields/terrain_mesh.c mods/3d-fields/forest.c \
+ * cc -std=c99 -Wall -Wextra -Werror -I mods/3d-fields mods/3d-fields/terrain_mesh.c mods/3d-fields/board.c mods/3d-fields/forest.c \
  *    mods/3d-fields/tests/test_forest.c -o tmp/fields3d/test_forest && tmp/fields3d/test_forest */
 #include "forest.h"
 #include <stdio.h>
@@ -11,7 +11,7 @@ static int failures;
 
 static int on_mat(int x, int z)
 {
-    return abs(x) < FOREST_MAT_HALF_X && abs(z) < FOREST_MAT_HALF_Z;
+    return abs(x) < BOARD_MAT_HALF_X && abs(z) < BOARD_MAT_HALF_Z;
 }
 
 int main(void)
@@ -21,12 +21,12 @@ int main(void)
     int made, i, k, on_mat_objects = 0, trees = 0;
 
     /* Zones: the middle of each is in, the gap between two columns is not. */
-    CHECK(Forest_InZone(-140, -95, 0));
-    CHECK(Forest_InZone(70, 161, 0));
-    CHECK(Forest_InZone(0 + FOREST_ZONE_HALF_X - 1, 95, 0));
-    CHECK(!Forest_InZone(35, 95, 0));
-    CHECK(!Forest_InZone(0, 0, 4));
-    CHECK(!Forest_InZone(300, 0, 4));
+    CHECK(Board_InZone(-140, -95, 0));
+    CHECK(Board_InZone(70, 161, 0));
+    CHECK(Board_InZone(0 + BOARD_ZONE_HALF_X - 1, 95, 0));
+    CHECK(!Board_InZone(35, 95, 0));
+    CHECK(!Board_InZone(0, 0, 4));
+    CHECK(!Board_InZone(300, 0, 4));
 
     TerrainMesh_Init(&ma, a, 2048);
     made = Forest_Build(&ma, 1, 0);
@@ -35,7 +35,7 @@ int main(void)
     printf("forest: %d quads, %d objects\n", made, ma.objects);
 
     for (k = 1; k <= ma.objects; k++) {
-        CHECK(!Forest_InZone(ma.ox[k], ma.oz[k], 4));
+        CHECK(!Board_InZone(ma.ox[k], ma.oz[k], 4));
         if (on_mat(ma.ox[k], ma.oz[k])) {
             on_mat_objects++;
         } else {
@@ -59,8 +59,8 @@ int main(void)
         /* On the mat: low, no corner over a card, and none on the rail. */
         for (j = 0; j < 4; j++) {
             CHECK(q->p[j].y >= -FOREST_TUFT_MAX_HEIGHT);
-            CHECK(!Forest_InZone(q->p[j].x, q->p[j].z, 0));
-            CHECK(abs(q->p[j].x) < FOREST_FLAT_HALF_X);
+            CHECK(!Board_InZone(q->p[j].x, q->p[j].z, 0));
+            CHECK(abs(q->p[j].x) < BOARD_FLAT_HALF_X);
         }
     }
 

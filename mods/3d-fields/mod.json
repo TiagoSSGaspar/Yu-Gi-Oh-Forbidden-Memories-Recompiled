@@ -3,10 +3,17 @@
     "name": "3D Fields",
     "version": "0.1",
     "author": "DecompRecomp",
-    "description": "The duel field's terrain in 3D: on the Forest, grass to the horizon, trees round the board and tufts and stones between the cards, never over one. It rises out of the board like a hologram when the field changes. The other fields stay flat for now.",
+    "description": "The duel field in 3D: each field stands in a scenery of its own, the Forest among trees, and the plain board in a stone arena, nothing ever over a card. When the field changes, the old scenery sinks away and the new one rises like a hologram.",
     "library": "3d-fields",
     "enabled": false,
     "settings": [
+        {
+            "key": "arena",
+            "label": "Default field",
+            "type": "bool",
+            "default": 1,
+            "description": "With no field card in play (or a field with no scenery of its own), the board stands in a stone arena. Off: it stays in the dark, as the game draws it."
+        },
         {
             "key": "frames",
             "label": "Hologram frames",
@@ -15,17 +22,17 @@
             "min": 1,
             "max": 300,
             "step": 5,
-            "description": "How long the terrain takes to rise or fade when the field changes, in frames (60 a second)."
+            "description": "How long a scenery takes to rise or to sink away when the field changes, in frames (60 a second)."
         },
         {
             "key": "seed",
-            "label": "Forest seed",
+            "label": "Scenery seed",
             "type": "int",
             "default": 1,
             "min": 1,
             "max": 999,
             "step": 1,
-            "description": "Another number places the trees and stones another way."
+            "description": "Another number places the trees, stones and pillars another way."
         },
         {
             "key": "pitch",
