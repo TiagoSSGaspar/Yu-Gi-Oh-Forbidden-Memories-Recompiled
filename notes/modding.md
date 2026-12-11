@@ -3452,7 +3452,7 @@ To add a scenery:
 
 1. Write its `.h`/`.c` and a `tests/test_NAME.c`, the way `arena.c` is written.
 2. Give it a free page in its header.
-3. Add `tools/pc/fields_3d_pages/NAME.py` and run the atlas tool with `--page NAME`.
+3. Add its page module under `tools/pc/fields_3d_pages/`, named after it, and run the atlas tool with `--page NAME`.
 4. Put its `Build` in `SCENERIES`.
 
 ## Testing a mod
