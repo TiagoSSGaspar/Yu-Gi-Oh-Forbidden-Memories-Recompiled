@@ -482,6 +482,11 @@ static int in_view(int x, int y, int z, int r)
     return 1;
 }
 
+static long long abs64(long long v)
+{
+    return v < 0 ? -v : v;
+}
+
 /* Whether mesh quad i, standing at its full height, turns its back on the eye
  * by more than about four degrees: the screen test would leave it out, so it is
  * left out unprojected. Nearer edge-on, the screen test decides. */
@@ -492,7 +497,7 @@ static int faces_away(int i)
                                                                                                     : &q->p[0];
     long long dx = eye_x - a->x, dy = eye_y - a->y, dz = eye_z - a->z;
     long long dot = dx * facing[i][0] + dy * facing[i][1] + dz * facing[i][2];
-    long long size = (llabs(facing[i][0]) + llabs(facing[i][1]) + llabs(facing[i][2])) * (llabs(dx) + llabs(dy) + llabs(dz));
+    long long size = (abs64(facing[i][0]) + abs64(facing[i][1]) + abs64(facing[i][2])) * (abs64(dx) + abs64(dy) + abs64(dz));
     return dot * 16 > size;
 }
 
