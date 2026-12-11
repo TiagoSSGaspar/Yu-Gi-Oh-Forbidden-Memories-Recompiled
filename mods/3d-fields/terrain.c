@@ -93,6 +93,18 @@ static const Scenery SCENERIES[] = {
 #define TURN_FROM_Z 400
 #define TURN_SHIFT 300
 #define TURN_ROOM 250
+/* What cannot be seen is left out before it is projected: an object, or a
+ * ground tile, whose bounding sphere lies wholly behind the eye (nearer than
+ * NEAR_Z) or wholly outside the picture, the picture's sides taken MARGIN_X
+ * further out for widescreen and MARGIN_Y below and above; and a quad whose
+ * four corners all land past one of those edges. */
+#define NEAR_Z 8
+#define MARGIN_X 128
+#define MARGIN_Y 16
+#define SCREEN_W 320
+#define SCREEN_H 240
+#define CENTRE_X 0xA0
+#define CENTRE_Y 0x6C
 #define TALL (-50)              /* an object reaching above this is a tree, which may stand in the way */
 #define SIGHT_CLEAR 230         /* a tree this near the line from the eye to the board's middle fades */
 #define SIGHT_SOLID 110         /* ...and this near, fades all the way to SIGHT_FADE */
@@ -110,6 +122,9 @@ static int drawn_before;
 static int level;                /* 0..FULL */
 static unsigned char tall[TERRAIN_MAX_OBJECTS + 1];
 static unsigned char in_sight[TERRAIN_MAX_OBJECTS + 1]; /* this frame's fade for standing in the way */
+static short bound_x[TERRAIN_MAX_OBJECTS + 1], bound_y[TERRAIN_MAX_OBJECTS + 1], bound_z[TERRAIN_MAX_OBJECTS + 1];
+static int bound_r[TERRAIN_MAX_OBJECTS + 1];       /* each object's bounding sphere, rising from y 0 included */
+static unsigned char seen[TERRAIN_MAX_OBJECTS + 1]; /* this frame: the object may show */
 static struct {
     const char *name;            /* the atlas read into it, NULL none yet */
     u16 *texels;
@@ -196,6 +211,28 @@ static int build(void)
             mesh.quads[i].shade[j] = (unsigned char)(mesh.quads[i].shade[j] * fog(mesh.quads[i].p[j].x,
                                                                                    mesh.quads[i].p[j].z) / FULL);
         }
+    }
+    for (i = 1; i <= mesh.objects; i++) {
+        int lo[3] = {32767, 0, 32767}, hi[3] = {-32768, 0, -32768}, k, found = 0;
+        for (k = 0; k < mesh.count; k++) {
+            const TerrainQuad *q = &mesh.quads[k];
+            if (q->object != i) continue;
+            found = 1;
+            for (j = 0; j < 4; j++) {
+                const short c[3] = {q->p[j].x, q->p[j].y, q->p[j].z};
+                int a;
+                for (a = 0; a < 3; a++) {
+                    if (c[a] < lo[a]) lo[a] = c[a];
+                    if (c[a] > hi[a]) hi[a] = c[a];
+                }
+            }
+        }
+        if (!found) lo[0] = hi[0] = lo[2] = hi[2] = 0;
+        bound_x[i] = (short)((lo[0] + hi[0]) / 2);
+        bound_y[i] = (short)((lo[1] + hi[1]) / 2);
+        bound_z[i] = (short)((lo[2] + hi[2]) / 2);
+        bound_r[i] = isqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) / 4 + (hi[1] - lo[1]) * (hi[1] - lo[1]) / 4 +
+                           (hi[2] - lo[2]) * (hi[2] - lo[2]) / 4) + 2;
     }
     built = key;
     say("%s of %d quads, %d objects (%d quads turned round)\n", SCENERIES[shown].name, mesh.count, mesh.objects,
@@ -395,6 +432,38 @@ static void widen(POLY_GT4 *prim)
 /* Quad q as a primitive, projected and coloured: 1 made, 0 not to be drawn
  * (a back, an object not risen yet, ground the ring has not reached), -1 a
  * corner could not be projected (behind or too near the camera). */
+/* This frame's view: the planes of the picture's edges, as in_view tests them. */
+static long long view_h, edge_side, edge_top, edge_bottom;
+
+static void view_begin(void)
+{
+    int h = D_800F2848.projection, w = CENTRE_X + MARGIN_X, t = CENTRE_Y + MARGIN_Y, b = SCREEN_H - CENTRE_Y + MARGIN_Y;
+    view_h = h;
+    edge_side = isqrt(h * h + w * w);
+    edge_top = isqrt(h * h + t * t);
+    edge_bottom = isqrt(h * h + b * b);
+}
+
+/* Whether a sphere round x, y, z of radius r may show: not wholly behind the
+ * eye nor wholly past one of the picture's edges (with their margins). */
+static int in_view(int x, int y, int z, int r)
+{
+    const MATRIX *m = &D_800FE148;
+    long long vx = ((m->m[0][0] * (long long)x + m->m[0][1] * y + m->m[0][2] * z) >> 12) + m->t[0];
+    long long vy = ((m->m[1][0] * (long long)x + m->m[1][1] * y + m->m[1][2] * z) >> 12) + m->t[1];
+    long long vz = ((m->m[2][0] * (long long)x + m->m[2][1] * y + m->m[2][2] * z) >> 12) + m->t[2];
+    long long w = CENTRE_X + MARGIN_X, t = CENTRE_Y + MARGIN_Y, b = SCREEN_H - CENTRE_Y + MARGIN_Y;
+    if (vz + r < NEAR_Z) return 0;
+    if (view_h * vx + w * vz < -r * edge_side) return 0;
+    if (-view_h * vx + w * vz < -r * edge_side) return 0;
+    if (view_h * vy + t * vz < -r * edge_top) return 0;
+    if (-view_h * vy + b * vz < -r * edge_bottom) return 0;
+    return 1;
+}
+
+/* This frame's counts, for the log: quads tried, left out unprojectable, from behind, off the screen; drawn. */
+static int n_tried, n_unprojected, n_back, n_off, n_objects, n_ground, n_culled;
+
 static int make_prim(const TerrainQuad *q, int sign, POLY_GT4 *prim, int *depth)
 {
     Projected s[4];
@@ -402,17 +471,27 @@ static int make_prim(const TerrainQuad *q, int sign, POLY_GT4 *prim, int *depth)
     int fade = 0, j;
 
     if (k && g == 0) return 0;
+    n_tried++;
     *depth = 0;
     for (j = 0; j < 4; j++) {
         s[j] = project(q->p[j].x, q->p[j].y * height / FULL, q->p[j].z);
-        if (!s[j].ok) return -1;
+        if (!s[j].ok) { n_unprojected++; return -1; }
         *depth += s[j].depth;
+    }
+    if ((s[0].sx < -MARGIN_X && s[1].sx < -MARGIN_X && s[2].sx < -MARGIN_X && s[3].sx < -MARGIN_X) ||
+        (s[0].sx > SCREEN_W + MARGIN_X && s[1].sx > SCREEN_W + MARGIN_X && s[2].sx > SCREEN_W + MARGIN_X &&
+         s[3].sx > SCREEN_W + MARGIN_X) ||
+        (s[0].sy < -MARGIN_Y && s[1].sy < -MARGIN_Y && s[2].sy < -MARGIN_Y && s[3].sy < -MARGIN_Y) ||
+        (s[0].sy > SCREEN_H + MARGIN_Y && s[1].sy > SCREEN_H + MARGIN_Y && s[2].sy > SCREEN_H + MARGIN_Y &&
+         s[3].sy > SCREEN_H + MARGIN_Y)) {
+        n_off++;
+        return 0;
     }
     if (q->cull) {
         int c = (q->p[0].x == q->p[1].x && q->p[0].y == q->p[1].y && q->p[0].z == q->p[1].z)
                     ? cross(&s[1], &s[3], &s[2])
                     : cross(&s[0], &s[1], &s[2]);
-        if (c == 0 || (c > 0 ? 1 : -1) != sign) return 0;
+        if (c == 0 || (c > 0 ? 1 : -1) != sign) { n_back++; return 0; }
     }
 
     /* Zeroed first: the port reads pad2 as the bank fade (SOFT_GPU_FADE). */
@@ -472,7 +551,22 @@ static void sub_corner(const TerrainQuad *q, TerrainQuad *out, int c, int fu, in
 static void emit_ground(const TerrainQuad *q, int sign, int splits)
 {
     POLY_GT4 prim;
-    int depth, made = make_prim(q, sign, &prim, &depth), i, j;
+    int depth, made, i, j, cx = 0, cz = 0, r = 0;
+    for (i = 0; i < 4; i++) {
+        cx += q->p[i].x;
+        cz += q->p[i].z;
+    }
+    cx /= 4;
+    cz /= 4;
+    for (i = 0; i < 4; i++) {
+        int d = isqrt((q->p[i].x - cx) * (q->p[i].x - cx) + (q->p[i].z - cz) * (q->p[i].z - cz)) + 2;
+        if (d > r) r = d;
+    }
+    if (!in_view(cx, q->p[0].y, cz, r)) {
+        n_culled++;
+        return;
+    }
+    made = make_prim(q, sign, &prim, &depth);
     if (made > 0) {
         widen(&prim);
         if (grounds < (int)(sizeof(ground_list) / sizeof(ground_list[0]))) {
@@ -503,14 +597,22 @@ static void draw_mesh(int sign)
 
     ring = level > 0 && level < FULL ? level * RING_REACH / FULL : -1;
     grounds = 0;
+    n_tried = n_unprojected = n_back = n_off = n_objects = n_ground = n_culled = 0;
+    view_begin();
+    for (i = 1; i <= mesh.objects; i++) {
+        seen[i] = (unsigned char)in_view(bound_x[i], bound_y[i], bound_z[i], bound_r[i]);
+    }
     for (i = 0; i < mesh.count; i++) {
         const TerrainQuad *q = &mesh.quads[i];
         POLY_GT4 prim;
         int depth;
         if (q->layer == TERRAIN_GROUND) {
             emit_ground(q, sign, SPLITS);
+        } else if (!seen[q->object]) {
+            n_culled++;
         } else if (make_prim(q, sign, &prim, &depth) > 0) {
             GsSortPoly(&prim, middle, (u16)clampi(depth / 16, 0, middle_last));
+            n_objects++;
         }
     }
 
@@ -524,6 +626,7 @@ static void draw_mesh(int sign)
     }
     for (i = 0; i < grounds; i++) {
         GsSortPoly(&ground_list[i].prim, back, (u16)back_entry);
+        n_ground++;
     }
 }
 
@@ -659,6 +762,8 @@ void Terrain_Draw(void)
     }
     SetGeomOffset(0, 0);
     if (said++ % 600 == 0) {
-        say("drawing the %s, level %d, pitch %d\n", SCENERIES[shown].name, level, D_800F2848.field_04);
+        say("drawing the %s, level %d, pitch %d: %d quads tried, %d unprojected, %d from behind, %d off screen; "
+            "%d objects and %d ground drawn, %d left out unseen\n", SCENERIES[shown].name, level,
+            D_800F2848.field_04, n_tried, n_unprojected, n_back, n_off, n_objects, n_ground, n_culled);
     }
 }
