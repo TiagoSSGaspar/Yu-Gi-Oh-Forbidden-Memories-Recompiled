@@ -1,0 +1,585 @@
+/* The 3D Fields mod's drawing: the field's terrain (forest.c on
+ * terrain_mesh.c) projected with the duel board's own camera and sorted into
+ * the game's ordering tables, right after Duel_DrawFieldCards has sorted the
+ * board, as the 3D Monsters mod's card-art cutouts are (field_art.c).
+ *
+ * Layers. The ground goes in ordering table 3's last entry, which is drawn
+ * before the mat that table also holds: the mat covers the ground under it.
+ * Inserting at an entry's head draws first, so the ground is inserted near to
+ * far and drawn far to near. Trees, tufts and stones go in table 2 by their
+ * distance, with the cards, so a card in front of a tree covers it and a
+ * tree in front of a card covers that. The GTE clips nothing: a quad with a
+ * corner behind the camera is left out.
+ *
+ * The hologram. `level` runs 0 (nothing) to 4096 (all there) over the
+ * "frames" setting whenever the field becomes or stops being the Forest.
+ * Each object rises out of the ground, tinted cyan and fading in, later the
+ * farther it stands from the middle; the ground lights up behind a cyan scan
+ * ring sweeping out from the board. A duel that starts on the Forest shows
+ * it whole from its first frame.
+ *
+ * Textures: forest/atlas.texels (tools/pc/fields_3d_atlas.py, original art)
+ * in soft-GPU bank 20 as 16-bit texels, and forest/atlas.png over it above
+ * 1x. Without the file the terrain is not drawn. */
+#include "types.h"
+#include "psyq/libgte.h"
+#include "psyq/libgpu.h"
+#include "psyq/libgs.h"
+#include "game/view_state.h"
+#include "game/ordering_tables.h"
+#include "game/model.h"
+#include "pc/mods/modapi.h"
+#include "pc/render/soft_gpu.h"
+#include "pc/render/texture_pack.h"
+#include "terrain.h"
+#include "terrain_mesh.h"
+#include "forest.h"
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+extern MATRIX D_800FE148; /* GsWSMATRIX: GsSetRefView2's world-screen matrix */
+extern u8 gDuel_bTerrain;  /* 0 the plain board, 1 the Forest, ... */
+
+#define TERRAIN_FOREST 1
+#define BANK 20
+#define ATLAS_OWNER 0x33444601u /* '3' 'D' 'F': none of texture_pack.h's owners */
+#define FULL 4096
+#define SPREAD 2458             /* how much later the farthest object starts: 0.6 of the run */
+#define REACH 900               /* objects this far from the middle start last */
+#define RING_REACH 1700         /* the scan ring's radius at the end of the run */
+#define RING_WIDTH 60
+#define RING_SEGMENTS 32
+#define GAP_FRAMES 20           /* no board this long: a new duel or screen, so no animation */
+#define FOG_NEAR 900
+#define GROUND_Y 64             /* the ground's height under the mat's top: the mat's own walls stand on it */
+#define FOG_SPAN 1400
+#define TALL (-50)              /* an object reaching above this is a tree, which may stand in the way */
+#define SIGHT_CLEAR 230         /* a tree this near the line from the eye to the board's middle fades */
+#define SIGHT_SOLID 110         /* ...and this near, fades all the way to SIGHT_FADE */
+#define SIGHT_FADE 235          /* how far it fades at most (255 gone) */
+#define RING_MAX_PIXELS 480     /* a ring piece drawn bigger than this runs past the camera: left out */
+
+static const MemoriesModHost *host;
+static TerrainQuad storage[1024];
+static TerrainMesh mesh;
+static int built = -1;           /* the seed and ground the mesh was built for, -1 none */
+static unsigned clock_frames;    /* Terrain_Tick's count */
+static unsigned last_drawn;      /* the count at the last Terrain_Draw */
+static int drawn_before;
+static int level;                /* 0..FULL */
+static unsigned char tall[TERRAIN_MAX_OBJECTS + 1];
+static unsigned char in_sight[TERRAIN_MAX_OBJECTS + 1]; /* this frame's fade for standing in the way */
+static u16 *atlas;
+static int atlas_state;          /* 0 not read, 1 read, -1 missing */
+static int atlas_hd;             /* -1 when the picture above 1x cannot be had */
+static unsigned said;
+
+static void say(const char *format, ...)
+{
+    char message[256];
+    va_list arguments;
+    if (!host->log_enabled(host)) return;
+    va_start(arguments, format);
+    vsnprintf(message, sizeof(message), format, arguments);
+    va_end(arguments);
+    host->log(host, "%s", message);
+}
+
+static int tunable(const char *key, int fallback)
+{
+    return host->setting(host, key, fallback);
+}
+
+void Terrain_Init(const MemoriesModHost *from)
+{
+    host = from;
+}
+
+void Terrain_Tick(void)
+{
+    clock_frames++;
+}
+
+void Terrain_Reset(void)
+{
+    level = 0;
+    drawn_before = 0;
+}
+
+static int isqrt(int v)
+{
+    int r = 0, bit = 1 << 30;
+    if (v <= 0) return 0;
+    while (bit > v) bit >>= 2;
+    while (bit) {
+        if (v >= r + bit) {
+            v -= r + bit;
+            r = (r >> 1) + bit;
+        } else {
+            r >>= 1;
+        }
+        bit >>= 2;
+    }
+    return r;
+}
+
+/* Darker toward the horizon, into the black around the board. */
+static int fog(int x, int z)
+{
+    int d = isqrt(x * x + z * z);
+    if (d <= FOG_NEAR) return FULL;
+    if (d >= FOG_NEAR + FOG_SPAN) return 0;
+    return FULL - (d - FOG_NEAR) * FULL / FOG_SPAN;
+}
+
+static int build(void)
+{
+    int seed = tunable("seed", 1), ground = tunable("ground_y", GROUND_Y), key = (seed & 0xFFFF) << 12 ^ (ground & 0xFFF);
+    int i, j;
+    if (built == key) return mesh.count > 0;
+    TerrainMesh_Init(&mesh, storage, (int)(sizeof(storage) / sizeof(storage[0])));
+    if (!Forest_Build(&mesh, (unsigned)seed, ground)) {
+        say("the forest does not fit\n");
+    }
+    memset(tall, 0, sizeof(tall));
+    for (i = 0; i < mesh.count; i++) {
+        for (j = 0; j < 4; j++) {
+            if (mesh.quads[i].p[j].y < TALL) tall[mesh.quads[i].object] = 1;
+            mesh.quads[i].shade[j] = (unsigned char)(mesh.quads[i].shade[j] * fog(mesh.quads[i].p[j].x,
+                                                                                   mesh.quads[i].p[j].z) / FULL);
+        }
+    }
+    built = key;
+    say("forest of %d quads, %d objects\n", mesh.count, mesh.objects);
+    return mesh.count > 0;
+}
+
+/* The atlas in its bank, read once and put back whenever the bank no longer
+ * holds it; 1 when the terrain can be drawn. */
+static int atlas_in_bank(void)
+{
+    u16 *bank;
+    int row;
+    if (atlas_state == 0) {
+        FILE *file = host->open_asset(host, "forest/atlas.texels");
+        atlas_state = -1;
+        if (file) {
+            atlas = (u16 *)malloc(FOREST_ATLAS_SIDE * FOREST_ATLAS_SIDE * 2);
+            if (atlas && fread(atlas, 2, FOREST_ATLAS_SIDE * FOREST_ATLAS_SIDE, file) ==
+                             FOREST_ATLAS_SIDE * FOREST_ATLAS_SIDE) {
+                atlas_state = 1;
+            }
+            fclose(file);
+        }
+        say(atlas_state > 0 ? "atlas read\n" : "forest/atlas.texels missing\n");
+    }
+    if (atlas_state < 0 || !(bank = SoftGpu_Bank(BANK))) {
+        return 0;
+    }
+    if (bank[0] != atlas[0] ||
+        bank[(FOREST_ATLAS_SIDE - 1) * SOFT_GPU_WIDTH + FOREST_ATLAS_SIDE - 1] !=
+            atlas[FOREST_ATLAS_SIDE * FOREST_ATLAS_SIDE - 1] ||
+        bank[128 * SOFT_GPU_WIDTH + 128] != atlas[128 * FOREST_ATLAS_SIDE + 128]) {
+        for (row = 0; row < FOREST_ATLAS_SIDE; row++) {
+            memcpy(bank + (size_t)row * SOFT_GPU_WIDTH, atlas + (size_t)row * FOREST_ATLAS_SIDE,
+                   FOREST_ATLAS_SIDE * 2);
+        }
+    }
+    /* The picture above 1x, under an owner of its own, so no other user of
+     * bank sprites clears it with theirs; added again if it has gone. */
+    if (atlas_hd >= 0 && !TexturePack_BankEntryFor(BANK, 0, 0, 2, 0, 0, 0, 0)) {
+        char path[1024];
+        snprintf(path, sizeof(path), "%s/forest/atlas.png", host->directory);
+        TexturePack_BankSpritesUseOwner(ATLAS_OWNER);
+        if (!TexturePack_AddBankSprite(BANK, 0, 0, 2, 0, 0, 0, 0, FOREST_ATLAS_SIDE, FOREST_ATLAS_SIDE, path)) {
+            atlas_hd = -1;
+            say("forest/atlas.png: no picture above 1x\n");
+        } else if (atlas_hd++ % 50 == 0) {
+            say("forest/atlas.png registered (%d)\n", atlas_hd);
+        }
+    }
+    return 1;
+}
+
+typedef struct {
+    int sx, sy, depth, ok;
+} Projected;
+
+/* A world point to screen under the frame's own world-screen matrix (set up
+ * once in Terrain_Draw): RotTransPers' own depth, a model's quarter scale. */
+static Projected project(int x, int y, int z)
+{
+    SVECTOR v;
+    PSXLONG sxy, p, flag, depth; /* the Psy-Q long: 32 bits on every target */
+    Projected out;
+    v.vx = (short)x;
+    v.vy = (short)y;
+    v.vz = (short)z;
+    v.pad = 0;
+    depth = RotTransPers(&v, &sxy, &p, &flag);
+    out.sx = (short)((u32)sxy & 0xFFFF);
+    out.sy = (short)(((u32)sxy >> 16) & 0xFFFF);
+    out.depth = (int)depth;
+    /* bit 18: z behind the screen or saturated; bit 17: too near (divide
+     * overflow) */
+    out.ok = !((u32)flag & 0x00060000u) && depth > 0;
+    return out;
+}
+
+static int cross(const Projected *a, const Projected *b, const Projected *c)
+{
+    return (b->sx - a->sx) * (c->sy - a->sy) - (b->sy - a->sy) * (c->sx - a->sx);
+}
+
+/* The sign a quad facing the camera turns with on screen: that of the mat's
+ * own middle, which faces up at a camera above it. */
+static int front_sign(void)
+{
+    Projected a = project(-50, 0, 50), b = project(50, 0, 50), c = project(-50, 0, -50);
+    int s = cross(&a, &b, &c);
+    return s > 0 ? 1 : s < 0 ? -1 : 0;
+}
+
+static int clampi(int v, int lo, int hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+/* Object k's own share of the run, 0..FULL: later the farther it stands. */
+static int grown(int k)
+{
+    int d, t;
+    if (level >= FULL) return FULL;
+    d = isqrt(mesh.ox[k] * mesh.ox[k] + mesh.oz[k] * mesh.oz[k]);
+    t = level * (FULL + SPREAD) / FULL - SPREAD * (d < REACH ? d : REACH) / REACH;
+    return clampi(t, 0, FULL);
+}
+
+/* The trees standing between the eye and the middle of the board, faded by
+ * how near they stand to that line: the camera swings round the mat at the
+ * turn switch and would otherwise look through a trunk. */
+static void sight(void)
+{
+    long long ex = D_800F2848.view.vpx, ez = D_800F2848.view.vpz, dx = D_800F2848.view.vrx - ex,
+              dz = D_800F2848.view.vrz - ez, length2 = dx * dx + dz * dz;
+    int k;
+    for (k = 1; k <= mesh.objects; k++) {
+        long long ox = mesh.ox[k] - ex, oz = mesh.oz[k] - ez, t, px, pz, d;
+        in_sight[k] = 0;
+        if (!tall[k] || length2 == 0) continue;
+        t = (ox * dx + oz * dz) * FULL / length2; /* along the line, 0 at the eye, FULL at the middle */
+        if (t <= 0 || t >= FULL) continue;
+        px = ox - dx * t / FULL;
+        pz = oz - dz * t / FULL;
+        d = isqrt((int)(px * px + pz * pz));
+        if (d < SIGHT_SOLID) {
+            in_sight[k] = SIGHT_FADE;
+        } else if (d < SIGHT_CLEAR) {
+            in_sight[k] = (unsigned char)(SIGHT_FADE * (SIGHT_CLEAR - d) / (SIGHT_CLEAR - SIGHT_SOLID));
+        }
+    }
+}
+
+static void set_tex(POLY_GT4 *prim, const TerrainQuad *q, int abr)
+{
+    prim->tpage = (u16)(GetTPage(2, abr, 0, 0) | SOFT_GPU_BANK_TPAGE(BANK));
+    prim->clut = 0;
+    prim->u0 = q->uv[0][0];
+    prim->v0 = q->uv[0][1];
+    prim->u1 = q->uv[1][0];
+    prim->v1 = q->uv[1][1];
+    prim->u2 = q->uv[2][0];
+    prim->v2 = q->uv[2][1];
+    prim->u3 = q->uv[3][0];
+    prim->v3 = q->uv[3][1];
+}
+
+/* A vertex's colour: its shade, dimmed and tinted cyan while the hologram
+ * comes in (g below FULL). */
+static void colour(u8 *r, u8 *g, u8 *b, int shade, int grown_by)
+{
+    int lit = shade * (FULL * 35 / 100 + grown_by * 65 / 100) / FULL, cold = FULL - grown_by;
+    *r = (u8)clampi(lit * (FULL - cold * 60 / 100) / FULL, 0, 255);
+    *g = (u8)clampi(lit + 40 * cold / FULL, 0, 255);
+    *b = (u8)clampi(lit + 90 * cold / FULL, 0, 255);
+}
+
+typedef struct {
+    POLY_GT4 prim;
+    int depth;
+} Sorted;
+
+static Sorted ground_list[768];
+static int grounds;
+static int ring;   /* the scan ring's radius this frame, -1 when there is none */
+
+#define SPLITS 3   /* a ground tile across the camera is split this many times over, into 64 at most */
+
+/* One unit further from the quad's middle on screen: where a split tile
+ * meets a whole one, or a fine tile a coarse one, their shared edges round
+ * apart by a pixel and would show the black under them. */
+static void widen(POLY_GT4 *prim)
+{
+    int cx = (prim->x0 + prim->x1 + prim->x2 + prim->x3) / 4, cy = (prim->y0 + prim->y1 + prim->y2 + prim->y3) / 4;
+    prim->x0 = (short)(prim->x0 + (prim->x0 < cx ? -1 : prim->x0 > cx));
+    prim->x1 = (short)(prim->x1 + (prim->x1 < cx ? -1 : prim->x1 > cx));
+    prim->x2 = (short)(prim->x2 + (prim->x2 < cx ? -1 : prim->x2 > cx));
+    prim->x3 = (short)(prim->x3 + (prim->x3 < cx ? -1 : prim->x3 > cx));
+    prim->y0 = (short)(prim->y0 + (prim->y0 < cy ? -1 : prim->y0 > cy));
+    prim->y1 = (short)(prim->y1 + (prim->y1 < cy ? -1 : prim->y1 > cy));
+    prim->y2 = (short)(prim->y2 + (prim->y2 < cy ? -1 : prim->y2 > cy));
+    prim->y3 = (short)(prim->y3 + (prim->y3 < cy ? -1 : prim->y3 > cy));
+}
+
+/* Quad q as a primitive, projected and coloured: 1 made, 0 not to be drawn
+ * (a back, an object not risen yet, ground the ring has not reached), -1 a
+ * corner could not be projected (behind or too near the camera). */
+static int make_prim(const TerrainQuad *q, int sign, POLY_GT4 *prim, int *depth)
+{
+    Projected s[4];
+    int k = q->object, g = k ? grown(k) : FULL, height = FULL - (FULL - g) * (FULL - g) / FULL;
+    int fade = 0, j;
+
+    if (k && g == 0) return 0;
+    *depth = 0;
+    for (j = 0; j < 4; j++) {
+        s[j] = project(q->p[j].x, q->p[j].y * height / FULL, q->p[j].z);
+        if (!s[j].ok) return -1;
+        *depth += s[j].depth;
+    }
+    if (q->cull) {
+        int c = (q->p[0].x == q->p[1].x && q->p[0].y == q->p[1].y && q->p[0].z == q->p[1].z)
+                    ? cross(&s[1], &s[3], &s[2])
+                    : cross(&s[0], &s[1], &s[2]);
+        if (c == 0 || (c > 0 ? 1 : -1) != sign) return 0;
+    }
+
+    /* Zeroed first: the port reads pad2 as the bank fade (SOFT_GPU_FADE). */
+    memset(prim, 0, sizeof(*prim));
+    setPolyGT4(prim);
+    set_tex(prim, q, 0);
+    if (k) {
+        colour(&prim->r0, &prim->g0, &prim->b0, q->shade[0], g);
+        colour(&prim->r1, &prim->g1, &prim->b1, q->shade[1], g);
+        colour(&prim->r2, &prim->g2, &prim->b2, q->shade[2], g);
+        colour(&prim->r3, &prim->g3, &prim->b3, q->shade[3], g);
+        fade = (FULL - g) * 200 / FULL;
+        if (in_sight[k] > fade) fade = in_sight[k];
+    } else {
+        /* the ground lights up behind the ring */
+        int lit[4];
+        for (j = 0; j < 4; j++) {
+            int d = isqrt(q->p[j].x * q->p[j].x + q->p[j].z * q->p[j].z);
+            lit[j] = ring < 0 ? FULL : clampi((ring - d) * FULL / 250, 0, FULL);
+        }
+        if (ring >= 0 && !lit[0] && !lit[1] && !lit[2] && !lit[3]) return 0;
+        colour(&prim->r0, &prim->g0, &prim->b0, q->shade[0] * lit[0] / FULL, ring < 0 ? FULL : lit[0]);
+        colour(&prim->r1, &prim->g1, &prim->b1, q->shade[1] * lit[1] / FULL, ring < 0 ? FULL : lit[1]);
+        colour(&prim->r2, &prim->g2, &prim->b2, q->shade[2] * lit[2] / FULL, ring < 0 ? FULL : lit[2]);
+        colour(&prim->r3, &prim->g3, &prim->b3, q->shade[3] * lit[3] / FULL, ring < 0 ? FULL : lit[3]);
+    }
+    if (fade > 0) prim->pad2 = (u16)(SOFT_GPU_FADE | (u32)fade);
+    prim->x0 = (short)s[0].sx;
+    prim->y0 = (short)s[0].sy;
+    prim->x1 = (short)s[1].sx;
+    prim->y1 = (short)s[1].sy;
+    prim->x2 = (short)s[2].sx;
+    prim->y2 = (short)s[2].sy;
+    prim->x3 = (short)s[3].sx;
+    prim->y3 = (short)s[3].sy;
+    return 1;
+}
+
+/* Corner c of quad q's sub-quad (i, j) of n x n: positions, shades and
+ * texture coordinates all bilinear (a ground tile is flat, so this is
+ * exact). */
+static void sub_corner(const TerrainQuad *q, TerrainQuad *out, int c, int fu, int fv, int n)
+{
+    /* fu along p0 -> p1 (and p2 -> p3), fv along p0 -> p2, out of n */
+    int a = (n - fu) * (n - fv), b = fu * (n - fv), d = (n - fu) * fv, e = fu * fv, all = n * n;
+    out->p[c].x = (short)((q->p[0].x * a + q->p[1].x * b + q->p[2].x * d + q->p[3].x * e) / all);
+    out->p[c].y = (short)((q->p[0].y * a + q->p[1].y * b + q->p[2].y * d + q->p[3].y * e) / all);
+    out->p[c].z = (short)((q->p[0].z * a + q->p[1].z * b + q->p[2].z * d + q->p[3].z * e) / all);
+    out->shade[c] = (unsigned char)((q->shade[0] * a + q->shade[1] * b + q->shade[2] * d + q->shade[3] * e) / all);
+    out->uv[c][0] = (unsigned char)((q->uv[0][0] * a + q->uv[1][0] * b + q->uv[2][0] * d + q->uv[3][0] * e) / all);
+    out->uv[c][1] = (unsigned char)((q->uv[0][1] * a + q->uv[1][1] * b + q->uv[2][1] * d + q->uv[3][1] * e) / all);
+}
+
+/* A ground tile, split in four (and again) where a corner will not project,
+ * so the ground under and beside the camera has no hole: only the pieces
+ * really behind it are left out. */
+static void emit_ground(const TerrainQuad *q, int sign, int splits)
+{
+    POLY_GT4 prim;
+    int depth, made = make_prim(q, sign, &prim, &depth), i, j;
+    if (made > 0) {
+        widen(&prim);
+        if (grounds < (int)(sizeof(ground_list) / sizeof(ground_list[0]))) {
+            ground_list[grounds].prim = prim;
+            ground_list[grounds].depth = depth;
+            grounds++;
+        }
+        return;
+    }
+    if (made == 0 || splits == 0) return;
+    for (j = 0; j < 2; j++) {
+        for (i = 0; i < 2; i++) {
+            TerrainQuad part = *q;
+            sub_corner(q, &part, 0, i, j, 2);
+            sub_corner(q, &part, 1, i + 1, j, 2);
+            sub_corner(q, &part, 2, i, j + 1, 2);
+            sub_corner(q, &part, 3, i + 1, j + 1, 2);
+            emit_ground(&part, sign, splits - 1);
+        }
+    }
+}
+
+static void draw_mesh(int sign)
+{
+    GsOT *back = D_800E9D90[3], *middle = D_800E9D90[2];
+    int back_entry = (1 << back->length) - 1, middle_last = (1 << middle->length) - 1;
+    int i, j;
+
+    ring = level > 0 && level < FULL ? level * RING_REACH / FULL : -1;
+    grounds = 0;
+    for (i = 0; i < mesh.count; i++) {
+        const TerrainQuad *q = &mesh.quads[i];
+        POLY_GT4 prim;
+        int depth;
+        if (q->layer == TERRAIN_GROUND) {
+            emit_ground(q, sign, SPLITS);
+        } else if (make_prim(q, sign, &prim, &depth) > 0) {
+            GsSortPoly(&prim, middle, (u16)clampi(depth / 16, 0, middle_last));
+        }
+    }
+
+    /* The ground, near to far, so that it is drawn far to near. */
+    for (i = 1; i < grounds; i++) {
+        Sorted item = ground_list[i];
+        for (j = i; j > 0 && ground_list[j - 1].depth > item.depth; j--) {
+            ground_list[j] = ground_list[j - 1];
+        }
+        ground_list[j] = item;
+    }
+    for (i = 0; i < grounds; i++) {
+        GsSortPoly(&ground_list[i].prim, back, (u16)back_entry);
+    }
+}
+
+/* The scan ring: an additive cyan band on the ground at radius `ring`,
+ * sorted with the cards, so it sweeps over the board too. */
+static void draw_ring(int radius, int ground_y)
+{
+    GsOT *middle = D_800E9D90[2];
+    int middle_last = (1 << middle->length) - 1, i, j;
+    int strength = clampi(level < 400 ? level * FULL / 400 : (FULL - level) * FULL / 700, 0, FULL);
+    TerrainQuad q;
+    q.uv[0][0] = q.uv[2][0] = FOREST_TEX_GLOW.u;
+    q.uv[1][0] = q.uv[3][0] = (unsigned char)(FOREST_TEX_GLOW.u + FOREST_TEX_GLOW.w - 1);
+    q.uv[0][1] = q.uv[1][1] = FOREST_TEX_GLOW.v;
+    q.uv[2][1] = q.uv[3][1] = (unsigned char)(FOREST_TEX_GLOW.v + FOREST_TEX_GLOW.h - 1);
+    for (i = 0; i < RING_SEGMENTS; i++) {
+        int a = i * 4096 / RING_SEGMENTS, b = (i + 1) * 4096 / RING_SEGMENTS, depth = 0, ok = 1, outer, inner;
+        Projected s[4];
+        POLY_GT4 prim;
+        outer = radius + RING_WIDTH / 2;
+        inner = radius > RING_WIDTH / 2 ? radius - RING_WIDTH / 2 : 0;
+        s[0] = project(outer * rcos(a) / 4096, ground_y - 1, outer * rsin(a) / 4096);
+        s[1] = project(outer * rcos(b) / 4096, ground_y - 1, outer * rsin(b) / 4096);
+        s[2] = project(inner * rcos(a) / 4096, ground_y - 1, inner * rsin(a) / 4096);
+        s[3] = project(inner * rcos(b) / 4096, ground_y - 1, inner * rsin(b) / 4096);
+        for (j = 0; j < 4; j++) {
+            ok = ok && s[j].ok && abs(s[j].sx - s[0].sx) < RING_MAX_PIXELS && abs(s[j].sy - s[0].sy) < RING_MAX_PIXELS;
+            depth += s[j].depth;
+        }
+        if (!ok) continue;
+        memset(&prim, 0, sizeof(prim));
+        setPolyGT4(&prim);
+        setSemiTrans(&prim, 1);
+        set_tex(&prim, &q, 1); /* abr 1: added to what is under */
+        prim.r0 = prim.r1 = prim.r2 = prim.r3 = (u8)(128 * strength / FULL);
+        prim.g0 = prim.g1 = prim.g2 = prim.g3 = (u8)(128 * strength / FULL);
+        prim.b0 = prim.b1 = prim.b2 = prim.b3 = (u8)(128 * strength / FULL);
+        prim.x0 = (short)s[0].sx;
+        prim.y0 = (short)s[0].sy;
+        prim.x1 = (short)s[1].sx;
+        prim.y1 = (short)s[1].sy;
+        prim.x2 = (short)s[2].sx;
+        prim.y2 = (short)s[2].sy;
+        prim.x3 = (short)s[3].sx;
+        prim.y3 = (short)s[3].sy;
+        GsSortPoly(&prim, middle, (u16)clampi(depth / 16 - 2, 0, middle_last));
+    }
+}
+
+/* Calibration ("debug" setting): a post every 50 units over the board,
+ * taller every 100, so a picture shows where the mat's edges and the zones
+ * fall in world units. */
+static void draw_posts(int sign)
+{
+    int x, z;
+    (void)sign;
+    for (z = -300; z <= 300; z += 50) {
+        for (x = -300; x <= 300; x += 50) {
+            int tall = (x % 100 == 0 && z % 100 == 0) ? 40 : 16;
+            Projected a = project(x - 2, -tall, z), b = project(x + 2, -tall, z), c = project(x - 2, 0, z),
+                      d = project(x + 2, 0, z);
+            POLY_F4 prim;
+            if (!a.ok || !b.ok || !c.ok || !d.ok) continue;
+            memset(&prim, 0, sizeof(prim));
+            setPolyF4(&prim);
+            prim.r0 = (u8)(x == 0 ? 255 : x > 0 ? 255 : 40);
+            prim.g0 = (u8)(z == 0 ? 255 : 40);
+            prim.b0 = (u8)(z > 0 ? 255 : 40);
+            setXY4(&prim, a.sx, a.sy, b.sx, b.sy, c.sx, c.sy, d.sx, d.sy);
+            GsSortPoly(&prim, D_800E9D90[2], 1);
+        }
+    }
+}
+
+void Terrain_Draw(void)
+{
+    int want = gDuel_bTerrain == TERRAIN_FOREST, frames = tunable("frames", 50), sign;
+    unsigned gap = clock_frames - last_drawn;
+
+    if (frames < 1) frames = 1;
+    if (!drawn_before || gap > GAP_FRAMES) {
+        level = want ? FULL : 0; /* a new duel or screen: no animation */
+    } else if (want && level < FULL) {
+        level = level + FULL / frames > FULL ? FULL : level + FULL / frames;
+    } else if (!want && level > 0) {
+        level = level - FULL / frames < 0 ? 0 : level - FULL / frames;
+    }
+    drawn_before = 1;
+    last_drawn = clock_frames;
+
+    if ((level == 0 && !tunable("debug", 0)) || D_800F2C40[2].field_E1F == 0 ||
+        D_800F2848.field_04 >= tunable("pitch", 4096)) {
+        return;
+    }
+    if (!atlas_in_bank() || !build()) return;
+
+    GsSetRefView2(&D_800F2848.view);
+    SetGeomScreen(D_800F2848.projection);
+    SetGeomOffset(0xA0, 0x6C);
+    GsSetLsMatrix(&D_800FE148);
+    sign = front_sign();
+    if (sign) {
+        if (level > 0) {
+            sight();
+            draw_mesh(sign);
+        }
+        if (level > 0 && level < FULL) {
+            int radius = level * RING_REACH / FULL;
+            draw_ring(radius, radius < FOREST_MAT_HALF_Z ? 0 : tunable("ground_y", GROUND_Y));
+        }
+        if (tunable("debug", 0)) draw_posts(sign);
+    }
+    SetGeomOffset(0, 0);
+    if (said++ % 600 == 0) {
+        say("drawing, level %d, pitch %d\n", level, D_800F2848.field_04);
+    }
+}

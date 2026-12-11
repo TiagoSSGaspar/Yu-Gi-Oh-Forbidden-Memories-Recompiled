@@ -1,0 +1,41 @@
+{
+    "id": "3d-fields",
+    "name": "3D Fields",
+    "version": "0.1",
+    "author": "DecompRecomp",
+    "description": "The duel field's terrain in 3D: on the Forest, grass to the horizon, trees round the board and tufts and stones between the cards, never over one. It rises out of the board like a hologram when the field changes. The other fields stay flat for now.",
+    "library": "3d-fields",
+    "enabled": false,
+    "settings": [
+        {
+            "key": "frames",
+            "label": "Hologram frames",
+            "type": "int",
+            "default": 50,
+            "min": 1,
+            "max": 300,
+            "step": 5,
+            "description": "How long the terrain takes to rise or fade when the field changes, in frames (60 a second)."
+        },
+        {
+            "key": "seed",
+            "label": "Forest seed",
+            "type": "int",
+            "default": 1,
+            "min": 1,
+            "max": 999,
+            "step": 1,
+            "description": "Another number places the trees and stones another way."
+        },
+        {
+            "key": "pitch",
+            "label": "Hide above pitch",
+            "type": "int",
+            "default": 4096,
+            "min": 0,
+            "max": 4096,
+            "step": 64,
+            "description": "The terrain is left out when the camera tilts this far or more (1024 straight down); 4096 never."
+        }
+    ]
+}

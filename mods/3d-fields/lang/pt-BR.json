@@ -1,0 +1,18 @@
+{
+    "name": "Campos 3D",
+    "description": "O terreno do campo de duelo em 3D: na Floresta, grama até o horizonte, árvores em volta do tabuleiro e tufos e pedras entre as cartas, nunca em cima de uma. Ele sobe do tabuleiro como um holograma quando o campo muda. Os outros campos continuam planos por enquanto.",
+    "settings": {
+        "frames": {
+            "label": "Quadros do holograma",
+            "description": "Quanto o terreno leva para subir ou sumir quando o campo muda, em quadros (60 por segundo)."
+        },
+        "seed": {
+            "label": "Semente da floresta",
+            "description": "Outro número espalha as árvores e pedras de outro jeito."
+        },
+        "pitch": {
+            "label": "Esconder a partir da inclinação",
+            "description": "O terreno some quando a câmera inclina isso ou mais (1024 é olhar reto pra baixo); 4096 nunca."
+        }
+    }
+}

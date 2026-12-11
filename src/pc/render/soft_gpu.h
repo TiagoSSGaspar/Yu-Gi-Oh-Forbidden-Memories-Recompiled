@@ -173,7 +173,8 @@ unsigned long long SoftGpu_UndoSaves(void);
  * frames (card_layout_art.c); 14 the star, attribute and type icons and the
  * duel UI's pictures (duel_ui.c), at places of their own; 15 the added
  * glyphs (glyphs.h); 17 and 18 a bigger battle model's own texture pages,
- * slot 0's and slot 1's (battle_models.c). */
+ * slot 0's and slot 1's (battle_models.c); 20 the 3D Fields mod's terrain
+ * atlas (mods/3d-fields/terrain.c). */
 #define SOFT_GPU_BANKS 32
 /* A polygon's page word's bank bits for `bank` (0-31). */
 #define SOFT_GPU_BANK_TPAGE(bank) ((((unsigned)(bank) & 15u) << 11) | (((unsigned)(bank) >> 4 & 1u) << 10))
