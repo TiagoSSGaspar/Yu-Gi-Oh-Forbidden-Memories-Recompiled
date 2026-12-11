@@ -3394,7 +3394,7 @@ platform and at every internal scale:
 * `terrain_mesh.c` builds the quads, integer math only, so x87 and ARM agree: ground
   tiles with a hole for the mat, and prisms and cones for trunks, crowns and stones.
 * `forest.c` places the forest from a seed. The card zones stay clear, and nothing on
-  the mat is taller than 14 units. The total stays under 800 quads.
+  the mat is taller than 14 units or stands on its sloping rail. The total stays under 800 quads.
 * `terrain.c` draws the quads.
   * The ground goes into the back table's last entry, sorted far to near, so it sits
     under the mat. A ground tile with a corner the camera cannot project is split in

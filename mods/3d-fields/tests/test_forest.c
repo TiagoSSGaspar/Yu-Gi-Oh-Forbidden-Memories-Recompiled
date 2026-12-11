@@ -56,10 +56,11 @@ int main(void)
         if (!on_mat(ma.ox[q->object], ma.oz[q->object])) {
             continue;
         }
-        /* On the mat: low, and no corner over a card. */
+        /* On the mat: low, no corner over a card, and none on the rail. */
         for (j = 0; j < 4; j++) {
             CHECK(q->p[j].y >= -FOREST_TUFT_MAX_HEIGHT);
             CHECK(!Forest_InZone(q->p[j].x, q->p[j].z, 0));
+            CHECK(abs(q->p[j].x) < FOREST_FLAT_HALF_X);
         }
     }
 

@@ -2,8 +2,8 @@
  * seed is a forest. The trees stand off the mat, on both sides and beyond the
  * opponent's end; the player's end is left open, because the duel's own
  * camera sits above it. On the mat itself only tufts and stones stand, in the
- * free band between the two sides and in the strips beside the outer
- * columns, all lower than a card and none over one. */
+ * free band between the two sides, all lower than a card, none over one and
+ * none on the mat's sloping rail. */
 #include "forest.h"
 #include <stdlib.h>
 
@@ -104,17 +104,12 @@ int Forest_Build(TerrainMesh *mesh, unsigned seed, int ground_y)
     }
     TerrainMesh_EndObject(mesh);
 
-    /* On the mat: the band between the two sides, and the strips beside the
-     * outer columns. */
-    for (x = -175; x <= 175; x += 70) {
-        if (!low_thing(mesh, &state, x + pick(&state, -8, 8), pick(&state, -40, -12)) ||
-            !low_thing(mesh, &state, x + pick(&state, -8, 8), pick(&state, 12, 40))) {
+    /* On the mat: the band between the two sides, over the columns, where the
+     * mat is flat (FOREST_FLAT_HALF_X): its rail, beyond, slopes down. */
+    for (x = -140; x <= 140; x += 35) {
+        if (!low_thing(mesh, &state, x + pick(&state, -6, 6), pick(&state, -40, -12)) ||
+            !low_thing(mesh, &state, x + pick(&state, -6, 6), pick(&state, 12, 40))) {
             goto full;
-        }
-    }
-    for (side = -1; side <= 1; side += 2) {
-        for (z = -150; z <= 150; z += 100) {
-            if (!low_thing(mesh, &state, side * pick(&state, 184, 192), z + pick(&state, -15, 15))) goto full;
         }
     }
     TerrainMesh_EndObject(mesh);

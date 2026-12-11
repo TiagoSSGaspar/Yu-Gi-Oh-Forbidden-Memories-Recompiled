@@ -27,6 +27,9 @@
 #define FOREST_MAT_HALF_Z 215
 #define FOREST_ZONE_HALF_X 30
 #define FOREST_ZONE_HALF_Z 32
+/* The mat is flat only out to its outer columns' edge: beyond, its rail
+ * slopes down, and nothing can stand there. */
+#define FOREST_FLAT_HALF_X (140 + FOREST_ZONE_HALF_X)
 #define FOREST_TUFT_MAX_HEIGHT 14
 #define FOREST_MAX_QUADS 800
 
