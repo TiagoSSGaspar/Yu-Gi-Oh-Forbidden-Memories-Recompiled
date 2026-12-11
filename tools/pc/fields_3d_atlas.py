@@ -134,8 +134,9 @@ def glow(rng, w, h):
 
 
 def paving(rng, w, h):
-    """Flagstones, three courses of two or three slabs, pale and worn."""
-    return stones(rng, w, h, 3, [3, 2, 3], (128, 122, 112), (176, 168, 152), (52, 49, 46), max(1, w // 64))
+    """Flagstones, three courses of two or three slabs, worn, a shade darker
+    than the pillars so the board stands out on them."""
+    return stones(rng, w, h, 3, [3, 2, 3], (92, 88, 82), (130, 124, 114), (40, 38, 36), max(1, w // 64))
 
 
 def pillar(rng, w, h):
