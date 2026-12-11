@@ -3,7 +3,7 @@
     "name": "3D Fields",
     "version": "0.1",
     "author": "DecompRecomp",
-    "description": "The duel field in 3D: each field stands in a scenery of its own, the Forest among trees, and the plain board in a stone arena, nothing ever over a card. When the field changes, the old scenery sinks away and the new one rises like a hologram.",
+    "description": "The duel field in 3D: each field stands in a scenery of its own (trees for the Forest, sandstone spires for the Wasteland, snowy peaks for the Mountain, open grassland for the Sogen, the open sea for the Umi, dark crystals for the Yami) and the plain board in a stone arena, nothing ever over a card. When the field changes, the old scenery sinks away and the new one rises like a hologram.",
     "library": "3d-fields",
     "enabled": false,
     "settings": [

@@ -1,6 +1,6 @@
 {
     "name": "Campos 3D",
-    "description": "O campo de duelo em 3D: cada campo fica num cenário próprio, a Floresta no meio das árvores, e o tabuleiro sem campo numa arena de pedra, nunca nada em cima de uma carta. Quando o campo muda, o cenário antigo afunda e o novo sobe como um holograma.",
+    "description": "O campo de duelo em 3D: cada campo fica num cenário próprio (árvores na Floresta, torres de arenito na Terra Devastada, picos nevados na Montanha, campina aberta no Sogen, mar aberto no Umi, cristais escuros no Yami) e o tabuleiro sem campo numa arena de pedra, nunca nada em cima de uma carta. Quando o campo muda, o cenário antigo afunda e o novo sobe como um holograma.",
     "settings": {
         "arena": {
             "label": "Campo padrão",
