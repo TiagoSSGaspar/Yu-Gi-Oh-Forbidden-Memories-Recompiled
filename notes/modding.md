@@ -11,7 +11,7 @@ that is off or does not load any more ([Mod manager](mods-window.md)).
 
 | Directory | What is in it |
 |---|---|
-| `mods/` beside the executable | the mods the release ships (`3d-monsters`, `hand-camera`, `ai-hard-mode`, `extra-hand-plays`, `modern-rules`, `yamyi-mods`, `drop-missing-cards`, `card-game-colors`) |
+| `mods/` beside the executable | the mods the release ships (`3d-monsters`, `hand-camera`, `ai-hard-mode`, `extra-hand-plays`, `modern-rules`, `yamyi-mods`, `drop-missing-cards`, `card-game-colors`, `3d-fields`) |
 | `mods/` beside the executable | the mods the release ships (`3d-monsters`, `hand-camera`, `ai-hard-mode`, `yamyi-mods`, `drop-missing-cards`) |
 | a mods folder the player chose (below) | mods the player keeps wherever they like |
 | `mods/` in the user directory | mods the player installed |
@@ -3322,6 +3322,7 @@ the reason beside any that failed to load.
 | `mods/drop-missing-cards` | off by default: gives the 82 cards no duelist drops a duelist to win them from, as the old static recomp's option did; a data-only `drops` table |
 | `mods/card-game-colors` | on by default: each card's frame in its card game color, from the two frames the disc has and never uses (orange for an effect monster, purple for a fusion) and blue moved from the ritual spell to the ritual monster; a data-only `cards` table of `frame`s ([Frame color](more-cards.md#frame-color)) |
 | `mods/anime-normal-monsters` | off by default: 100 official Normal Monsters the disc does not have, seen in the anime or of the card game's same years, whose pictures the game downloads on the player's device from YGOPRODeck ([Pictures the game downloads](more-cards.md#pictures-the-game-downloads)); not with `3d-monsters` (`conflicts`: the disc has no models of them, so each would show its base's); data only, written by `tools/pc/anime_cards.py` |
+| `mods/3d-fields` | off by default: the duel board stands in a 3D scenery for the field in play (the Forest among trees, the plain board in a stone arena, one scenery a field), which sinks away and rises again as a hologram when the field changes; [3D Fields](#3d-fields) |
 
 The first two were part of the executable until they became mods; they are the worked
 examples of a code mod that reaches deep into the game. 3D Monsters' knobs
@@ -3380,6 +3381,79 @@ stop working entirely and the player had to know to press the other one. A
 `choice` is a closed, named set the way a `key` setting's pad buttons are, not
 a range with a meaningful limit, so it now wraps around instead, the same way
 `key` already did.
+
+## 3D Fields
+
+`mods/3d-fields` stands the duel board in a 3D scenery for the field in play
+(`gDuel_bTerrain`). The plain board (Normal) stands in a stone arena. The arena
+also stands in for a field that has no scenery of its own, such as one a mod adds.
+It hooks `Duel_DrawFieldCards` and, after the original, projects its quads with the
+board's own camera (`GsSetRefView2` on the duel's view, the board's light matrix,
+`RotTransPers`) into the duel's ordering tables. So it works the same on every
+platform and at every internal scale.
+
+* `terrain_mesh.c` builds the quads, integer math only, so x87 and ARM agree:
+  * ground tiles with a hole for the mat;
+  * prisms and cones for trunks, crowns, pillars and stones.
+* Each scenery is a pair of files with a `Build(mesh, seed, ground_y)` function:
+  `arena.c`, `forest.c`, `wasteland.c`, `mountain.c`, `sogen.c`, `umi.c` and
+  `yami.c`. `terrain.c`'s `SCENERIES` table lists them by terrain.
+  * `board.h` has the mat's and the zones' geometry, which every scenery keeps clear.
+  * The card zones stay empty. Nothing on the mat is taller than 14 units or stands
+    on its sloping rail.
+  * Nothing tall stands at the player's end, where the camera sits.
+  * A scenery stays under 800 quads.
+  * `terrain.c` then turns a copy of the far end's objects (z 400 and beyond)
+    half round, 300 farther out, behind the hand view's camera: the opponent's
+    turn, which looks back at the player's end, sees the same horizon. Up to 250
+    quads of them, the ones nearest the middle line first.
+* `terrain.c` draws the quads.
+  * The ground goes into the back table's last entry, sorted far to near, so it sits
+    under the mat. A ground tile with a corner the camera cannot project is split in
+    four, up to three times, so the ground under the camera has no hole.
+  * The objects go into the cards' table by depth.
+  * Tall objects between the camera and the board fade out while the turn's camera
+    swing goes by.
+  * The ground sits `GROUND_Y` (64) below the mat's top, where the mat's own walls
+    end.
+* The textures are atlas pages of 256x256 texels in soft GPU bank 20, eight places,
+  each with a 1024x1024 picture for internal scales above 1x.
+  * Page 0, `textures/base.*` (`atlas.h`), holds the Forest's, the arena's and the
+    scan ring's pictures.
+  * Every other scenery has a page of its own, with its rectangles in its own header.
+  * `tools/pc/fields_3d_atlas.py` paints them procedurally: the base page itself, and
+    one page for each module in `tools/pc/fields_3d_pages/`, with the helpers in
+    `fields_3d_paint.py`. `--page NAME` makes one.
+* When the field changes, the scenery shown sinks away and the new one rises. The
+  change starts when `gDuel_bTerrain` changes, about 100 frames before the game
+  swaps the board's texture.
+  * A cyan scan ring sweeps out from the board, and the ground lights up behind it.
+  * The objects grow out of the ground, tinted and fading in, nearer ones first.
+  * Sinking runs the same backwards.
+
+| Setting | Effect |
+|---|---|
+| `arena` | the stone arena for the plain board and fields without a scenery (default on) |
+| `frames` | how long a rise or a sinking takes (default 50) |
+| `seed` | which trees, stones and pillars |
+| `pitch` | hide the scenery from this camera pitch up (default 4096: never) |
+
+Hidden settings, set through the environment:
+
+* `MEMORIES_MOD_3D_FIELDS_FORCE=N` shows terrain N's scenery whatever the field.
+* `..._DEBUG=1` draws posts at the zones' corners.
+* `..._GROUND_Y=N` moves the ground.
+
+`python3 tools/pc/test_fields_3d.py` builds and runs every host test in
+`mods/3d-fields/tests`, and checks every atlas page against its header and its
+committed files.
+
+To add a scenery:
+
+1. Write its `.h`/`.c` and a `tests/test_NAME.c`, the way `arena.c` is written.
+2. Give it a free page in its header.
+3. Add `tools/pc/fields_3d_pages/NAME.py` and run the atlas tool with `--page NAME`.
+4. Put its `Build` in `SCENERIES`.
 
 ## Testing a mod
 
