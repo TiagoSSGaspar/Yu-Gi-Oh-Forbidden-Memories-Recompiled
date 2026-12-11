@@ -11,7 +11,7 @@ that is off or does not load any more ([Mod manager](mods-window.md)).
 
 | Directory | What is in it |
 |---|---|
-| `mods/` beside the executable | the mods the release ships (`3d-monsters`, `hand-camera`, `ai-hard-mode`, `extra-hand-plays`, `modern-rules`, `yamyi-mods`, `drop-missing-cards`, `card-game-colors`) |
+| `mods/` beside the executable | the mods the release ships (`3d-monsters`, `hand-camera`, `ai-hard-mode`, `extra-hand-plays`, `modern-rules`, `yamyi-mods`, `drop-missing-cards`, `card-game-colors`, `3d-fields`) |
 | `mods/` beside the executable | the mods the release ships (`3d-monsters`, `hand-camera`, `ai-hard-mode`, `yamyi-mods`, `drop-missing-cards`) |
 | a mods folder the player chose (below) | mods the player keeps wherever they like |
 | `mods/` in the user directory | mods the player installed |
@@ -3322,6 +3322,7 @@ the reason beside any that failed to load.
 | `mods/drop-missing-cards` | off by default: gives the 82 cards no duelist drops a duelist to win them from, as the old static recomp's option did; a data-only `drops` table |
 | `mods/card-game-colors` | on by default: each card's frame in its card game color, from the two frames the disc has and never uses (orange for an effect monster, purple for a fusion) and blue moved from the ritual spell to the ritual monster; a data-only `cards` table of `frame`s ([Frame color](more-cards.md#frame-color)) |
 | `mods/anime-normal-monsters` | off by default: 100 official Normal Monsters the disc does not have, seen in the anime or of the card game's same years, whose pictures the game downloads on the player's device from YGOPRODeck ([Pictures the game downloads](more-cards.md#pictures-the-game-downloads)); not with `3d-monsters` (`conflicts`: the disc has no models of them, so each would show its base's); data only, written by `tools/pc/anime_cards.py` |
+| `mods/3d-fields` | off by default, a proof of concept: when the Forest is the field, a low-poly forest stands round the board (grass to the horizon, a ring of pines and broadleaf trees, tufts and stones between the card zones) and rises as a hologram with the game's own field-change effect; [3D Fields](#3d-fields) |
 
 The first two were part of the executable until they became mods; they are the worked
 examples of a code mod that reaches deep into the game. 3D Monsters' knobs
@@ -3380,6 +3381,46 @@ stop working entirely and the player had to know to press the other one. A
 `choice` is a closed, named set the way a `key` setting's pad buttons are, not
 a range with a meaningful limit, so it now wraps around instead, the same way
 `key` already did.
+
+## 3D Fields
+
+`mods/3d-fields` draws terrain for the field type in play. The proof of concept has
+only the Forest (`gDuel_bTerrain` 1); every other field leaves the board as it is.
+It hooks `Duel_DrawFieldCards` and, after the original, projects its quads with the
+board's own camera (`GsSetRefView2` on the duel's view, the board's light matrix,
+`RotTransPers`) into the duel's ordering tables, so it works the same on every
+platform and at every internal scale:
+
+* `terrain_mesh.c` builds the quads, integer math only, so x87 and ARM agree: ground
+  tiles with a hole for the mat, and prisms and cones for trunks, crowns and stones.
+* `forest.c` places the forest from a seed. The card zones stay clear, and nothing on
+  the mat is taller than 14 units. The total stays under 800 quads.
+* `terrain.c` draws the quads.
+  * The ground goes into the back table's last entry, sorted far to near, so it sits
+    under the mat. A ground tile with a corner the camera cannot project is split in
+    four, up to three times, so the ground under the camera has no hole.
+  * The objects go into the cards' table by depth.
+  * Tall objects between the camera and the board fade out while the turn's camera
+    swing goes by.
+  * The ground sits `GROUND_Y` (64) below the mat's top, where the mat's own walls
+    end.
+* The textures are one 256x256 atlas in soft GPU bank 20, with a 1024x1024 picture
+  for internal scales above 1x. `tools/pc/fields_3d_atlas.py` makes both
+  procedurally into `mods/3d-fields/forest/`.
+* The hologram starts when `gDuel_bTerrain` changes, about 100 frames before the
+  game swaps the board's texture. A cyan scan ring sweeps out from the board, the
+  ground lights up behind it, and the trees grow, tinted and fading in, nearer ones
+  first. Turned off, it runs backwards.
+
+| Setting | Effect |
+|---|---|
+| `frames` | how long the rise and the fall take (default 50) |
+| `seed` | which forest |
+| `pitch` | hide the terrain from this camera pitch up (default 4096: never) |
+
+`MEMORIES_MOD_3D_FIELDS_DEBUG=1` draws posts at the zones' corners. `..._GROUND_Y=N`
+moves the ground. `python3 tools/pc/test_fields_3d.py` runs the mesh and forest host
+tests and checks the atlas.
 
 ## Testing a mod
 
