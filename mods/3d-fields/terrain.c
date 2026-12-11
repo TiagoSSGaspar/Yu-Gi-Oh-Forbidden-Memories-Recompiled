@@ -125,6 +125,9 @@ static unsigned char in_sight[TERRAIN_MAX_OBJECTS + 1]; /* this frame's fade for
 static short bound_x[TERRAIN_MAX_OBJECTS + 1], bound_y[TERRAIN_MAX_OBJECTS + 1], bound_z[TERRAIN_MAX_OBJECTS + 1];
 static int bound_r[TERRAIN_MAX_OBJECTS + 1];       /* each object's bounding sphere, rising from y 0 included */
 static unsigned char seen[TERRAIN_MAX_OBJECTS + 1]; /* this frame: the object may show */
+/* Each quad's turn, the normal of the triangle the screen test reads (p0 p1
+ * p2, or p1 p3 p2 for a cone's side), against which side it faces. */
+static int facing[sizeof(storage) / sizeof(storage[0])][3];
 static struct {
     const char *name;            /* the atlas read into it, NULL none yet */
     u16 *texels;
@@ -211,6 +214,20 @@ static int build(void)
             mesh.quads[i].shade[j] = (unsigned char)(mesh.quads[i].shade[j] * fog(mesh.quads[i].p[j].x,
                                                                                    mesh.quads[i].p[j].z) / FULL);
         }
+    }
+    for (i = 0; i < mesh.count; i++) {
+        const TerrainPoint *a = &mesh.quads[i].p[0], *b = &mesh.quads[i].p[1], *c = &mesh.quads[i].p[2];
+        int ux, uy, uz, wx, wy, wz;
+        if (a->x == b->x && a->y == b->y && a->z == b->z) {
+            a = &mesh.quads[i].p[1];
+            b = &mesh.quads[i].p[3];
+            c = &mesh.quads[i].p[2];
+        }
+        ux = b->x - a->x, uy = b->y - a->y, uz = b->z - a->z;
+        wx = c->x - a->x, wy = c->y - a->y, wz = c->z - a->z;
+        facing[i][0] = (uy * wz - uz * wy) >> 4;
+        facing[i][1] = (uz * wx - ux * wz) >> 4;
+        facing[i][2] = (ux * wy - uy * wx) >> 4;
     }
     for (i = 1; i <= mesh.objects; i++) {
         int lo[3] = {32767, 0, 32767}, hi[3] = {-32768, 0, -32768}, k, found = 0;
@@ -433,10 +450,14 @@ static void widen(POLY_GT4 *prim)
  * (a back, an object not risen yet, ground the ring has not reached), -1 a
  * corner could not be projected (behind or too near the camera). */
 /* This frame's view: the planes of the picture's edges, as in_view tests them. */
-static long long view_h, edge_side, edge_top, edge_bottom;
+static long long view_h, edge_side, edge_top, edge_bottom, eye_x, eye_y, eye_z;
 
 static void view_begin(void)
 {
+    const MATRIX *m = &D_800FE148;   /* the eye the picture is projected from: -R^T t */
+    eye_x = -((long long)m->m[0][0] * m->t[0] + (long long)m->m[1][0] * m->t[1] + (long long)m->m[2][0] * m->t[2]) / 4096;
+    eye_y = -((long long)m->m[0][1] * m->t[0] + (long long)m->m[1][1] * m->t[1] + (long long)m->m[2][1] * m->t[2]) / 4096;
+    eye_z = -((long long)m->m[0][2] * m->t[0] + (long long)m->m[1][2] * m->t[1] + (long long)m->m[2][2] * m->t[2]) / 4096;
     int h = D_800F2848.projection, w = CENTRE_X + MARGIN_X, t = CENTRE_Y + MARGIN_Y, b = SCREEN_H - CENTRE_Y + MARGIN_Y;
     view_h = h;
     edge_side = isqrt(h * h + w * w);
@@ -459,6 +480,20 @@ static int in_view(int x, int y, int z, int r)
     if (view_h * vy + t * vz < -r * edge_top) return 0;
     if (-view_h * vy + b * vz < -r * edge_bottom) return 0;
     return 1;
+}
+
+/* Whether mesh quad i, standing at its full height, turns its back on the eye
+ * by more than about four degrees: the screen test would leave it out, so it is
+ * left out unprojected. Nearer edge-on, the screen test decides. */
+static int faces_away(int i)
+{
+    const TerrainQuad *q = &mesh.quads[i];
+    const TerrainPoint *a = q->p[0].x == q->p[1].x && q->p[0].y == q->p[1].y && q->p[0].z == q->p[1].z ? &q->p[1]
+                                                                                                    : &q->p[0];
+    long long dx = eye_x - a->x, dy = eye_y - a->y, dz = eye_z - a->z;
+    long long dot = dx * facing[i][0] + dy * facing[i][1] + dz * facing[i][2];
+    long long size = (llabs(facing[i][0]) + llabs(facing[i][1]) + llabs(facing[i][2])) * (llabs(dx) + llabs(dy) + llabs(dz));
+    return dot * 16 > size;
 }
 
 /* This frame's counts, for the log: quads tried, left out unprojectable, from behind, off the screen; drawn. */
@@ -610,6 +645,8 @@ static void draw_mesh(int sign)
             emit_ground(q, sign, SPLITS);
         } else if (!seen[q->object]) {
             n_culled++;
+        } else if (q->cull && level >= FULL && faces_away(i)) {
+            n_back++;
         } else if (make_prim(q, sign, &prim, &depth) > 0) {
             GsSortPoly(&prim, middle, (u16)clampi(depth / 16, 0, middle_last));
             n_objects++;
