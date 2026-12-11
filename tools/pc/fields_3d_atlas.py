@@ -17,7 +17,7 @@ import argparse
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 SIDE = 256
 HD = 4
@@ -83,14 +83,23 @@ def grass(rng, w, h):
 
 
 def pine(rng, w, h):
+    """Needle sprays: drooping fans of short strokes over a dark body, each
+    tier darker toward its lower edge, where the next tier shades it."""
     base = fbm(rng, w, h, 6, 3)
-    image = mix((16, 52, 38), (40, 98, 62), base)
-    needles = streaks(rng, w, h, w * 3, h // 10, max(1, w // 128))
-    image += needles[..., None] * np.array([10, 34, 20], np.float32)
-    # each tier darker toward its lower edge, where the next tier shades it
+    image = Image.fromarray(np.clip(mix((12, 40, 30), (26, 70, 46), base), 0, 255).astype(np.uint8))
+    draw = ImageDraw.Draw(image)
+    unit = max(1, w // 128)
+    for _ in range(w * h // (40 * unit * unit)):
+        x, y = rng.uniform(0, w), rng.uniform(0, h)
+        light = rng.uniform(0.0, 1.0) * (1.0 - 0.5 * y / h)
+        colour = tuple(int(c) for c in np.array((24, 70, 44)) + light * np.array((34, 78, 40)))
+        spread, length = rng.uniform(0.5, 1.1), rng.uniform(5, 11) * unit
+        for k in range(7):
+            angle = np.pi / 2 + (k - 3) / 3 * spread + rng.uniform(-0.1, 0.1)
+            draw.line((x, y, x + np.cos(angle) * length, y + np.sin(angle) * length * 0.8), fill=colour, width=unit)
+    out = np.asarray(image).astype(np.float32)
     v = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
-    image *= (1.08 - 0.42 * v ** 1.5)[..., None]
-    return image
+    return out * (1.12 - 0.45 * v ** 1.5)[..., None]
 
 
 def bark(rng, w, h):
@@ -102,13 +111,21 @@ def bark(rng, w, h):
 
 
 def leaves(rng, w, h):
+    """Broad leaves: many small rotated ovals, lighter toward the top."""
     base = fbm(rng, w, h, 4, 4)
-    image = mix((36, 88, 30), (96, 158, 58), base)
-    clumps = fbm(rng, w, h, 8, 8, 2)
-    image *= np.where(clumps > 0.52, 1.0, 0.62)[..., None]
-    v = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
-    image *= (1.1 - 0.3 * v)[..., None]
-    return image
+    image = Image.fromarray(np.clip(mix((18, 46, 16), (34, 74, 26), base), 0, 255).astype(np.uint8))
+    draw = ImageDraw.Draw(image)
+    unit = max(1, w // 64)
+    for _ in range(w * h // (18 * unit * unit)):
+        x, y = rng.uniform(-4, w + 4), rng.uniform(-4, h + 4)
+        rx, ry, turn = rng.uniform(3.0, 5.5) * unit, rng.uniform(1.6, 2.8) * unit, rng.uniform(0, np.pi)
+        light = rng.uniform(0.15, 1.0) * (1.0 - 0.55 * y / h)
+        colour = tuple(int(c) for c in np.array((40, 92, 30)) + light * np.array((70, 86, 34)))
+        points = [(x + np.cos(a) * rx * np.cos(turn) - np.sin(a) * ry * np.sin(turn),
+                   y + np.cos(a) * rx * np.sin(turn) + np.sin(a) * ry * np.cos(turn))
+                  for a in np.linspace(0, 2 * np.pi, 10, endpoint=False)]
+        draw.polygon(points, fill=colour)
+    return np.asarray(image).astype(np.float32)
 
 
 def tuft(rng, w, h):
