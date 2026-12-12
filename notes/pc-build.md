@@ -6944,6 +6944,11 @@ Paused on 2026-09-29 until the 64-bit (relocatable guest) work is done.
   `build/files/` listed in `build/files.txt` (`package_android.py`);
   `android.c` unpacks them into the program directory with the rest of the
   build's files, removing an earlier build's `mods/` and `languages/` first.
+  It unpacks when the APK's `build/buildid` differs from the one in the
+  program directory, or its `build/filesid` does (a hash of those files'
+  names and contents): the build id is the game's symbol table's hash, so
+  an APK whose only change is a mod has the same one, and before the files
+  id that APK kept the mods the earlier one had unpacked.
   Checked on the API 30 x86 emulator: 15 files unpacked
   (`program/mods/<mod>/`, `program/languages/*.txt`).
 - **Found:** the i386 mod objects are the same code for Android x86: the

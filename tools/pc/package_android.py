@@ -25,7 +25,7 @@ assets/build/files/ with their list in build/files.txt
 (src/pc/platform/android.c unpacks them).
 
 Output: <build>/memories-<abi>.apk. notes/pc-build.md, "Android"."""
-import glob, os, re, shutil, subprocess, sys, zipfile
+import glob, hashlib, os, re, shutil, subprocess, sys, zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_android_deps
@@ -441,18 +441,30 @@ def program_files(build, folders):
     """The files under <build>/<folder> for each of `folders`, as assets
     under build/files/, and build/files.txt listing them (one relative path
     a line): an app cannot list its own assets, and android.c unpacks each
-    one listed into the program directory."""
+    one listed into the program directory. build/filesid is their hash
+    (names and contents): android.c unpacks them again when it differs from
+    the one it unpacked, as when only a mod changed and the build id (the
+    game's symbol table) is the same."""
     assets, names = {}, []
+    digest = hashlib.sha256()
     for folder in folders:
         for path in sorted(glob.glob(os.path.join(build, folder, "**", "*"), recursive=True)):
             if os.path.isfile(path):
                 relative = os.path.relpath(path, build).replace(os.sep, "/")
                 assets[f"build/files/{relative}"] = path
                 names.append(relative)
+                with open(path, "rb") as handle:
+                    content = handle.read()
+                digest.update(f"{relative}\0{len(content)}\0".encode())
+                digest.update(content)
     index = os.path.join(build, "files.txt")
     with open(index, "w", encoding="utf-8", newline="\n") as handle:
         handle.writelines(name + "\n" for name in names)
     assets["build/files.txt"] = index
+    stamp = os.path.join(build, "filesid")
+    with open(stamp, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(digest.hexdigest()[:16] + "\n")
+    assets["build/filesid"] = stamp
     return assets
 
 
