@@ -51,6 +51,8 @@ int Spells_Hold(void) { return 0; }
 int Spells_Cpu(void) { return 0; }
 /* Magical Hats too (hats_test.c). */
 int Hats_Install(const MemoriesModHost *h) { (void)h; return 1; }
+/* No Guardian Stars too (nostars_test.c). */
+int NoStars_Install(const MemoriesModHost *h) { (void)h; return 1; }
 int Hats_Hold(void) { return 0; }
 /* Card 6 stands for Multiply when multiply_up says the side's wall is up. */
 static int multiply_up;
