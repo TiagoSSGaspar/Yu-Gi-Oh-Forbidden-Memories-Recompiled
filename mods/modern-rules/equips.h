@@ -15,6 +15,9 @@ int Equips_Hold(void);
  * `first` (a monster, or 0): the ones that equip the card made so far,
  * since the last fusion. */
 int Equips_Kept(int first, const int *ids, int count);
+/* 1 while the placement being landed has a Multiply among the equips it put
+ * onto its monster: the Kuriboh goes to defense by that rule. */
+int Equips_MultiplyPending(void);
 /* The free magic and trap zones of `side`. */
 int Equips_FreeZones(int side);
 /* Whether the magic and trap zone `col` of `side` holds an equip in use. */

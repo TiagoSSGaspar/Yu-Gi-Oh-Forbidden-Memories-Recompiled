@@ -28,6 +28,8 @@ void DisplayObject_InterpolatePositionCosine(DisplayObjectPosition *o, s32 x, s3
 { (void)o; (void)x; (void)y; (void)t; }
 int NoStars_On(void) { return no_stars; }
 int Moth_Defends(int card_id) { return card_id == COCOON; }
+static int multiply_pending;
+int Equips_MultiplyPending(void) { return multiply_pending; }
 
 /* The game's landing, as far as these tests go: on entry the way the test
  * asks (1 the star box, 4 straight down); step 3 answered, 4; step 4, the
@@ -41,6 +43,7 @@ void func_8001B170(void)
         D_8009B174 = (u8)entry_step;
         return;
     }
+    if ((D_8009B174 & 0xF) == 2) { D_8009B174 = 3; return; }
     if ((D_8009B174 & 0xF) == 1) { D_8009B174 = 3; return; }
     if ((D_8009B174 & 0xF) == 3) { D_8009B174 = 4; return; }
     if ((D_8009B174 & 0xF) == 4) gDuel_wSceneStateFlags = 5;
@@ -185,6 +188,38 @@ int main(void)
     position_setting = 1;
     entry_step = 4;
 
+    /* A card already in the middle (one star, or the star choice the mods
+     * pick: the entry's step 4): no rise, the turn at once. */
+    place(0, MONSTER, 0, 1, 0);
+    card_object.field_30.h.field_30 = MIDDLE_X;
+    card_object.field_30.h.field_32 = MIDDLE_Y;
+    saved = 0;
+    landing();
+    assert(step() == STEP_TURN && !defends() && saved == 0);
+
+    /* The game's step 2 (a single card from the hand, already in the middle
+     * at its box), in both star modes: no stars, the turn at once; with the
+     * stars, the box is answered first, and the turn after it. */
+    entry_step = 2;
+    no_stars = 1;
+    place(0, MONSTER, 0, 1, 0);
+    landing();
+    assert(step() == STEP_TURN && !defends());
+    press(PAD_BUTTON_CROSS);
+    assert(step() == 4);
+    no_stars = 0;
+    place(0, MONSTER, 0, 1, 0);
+    landing();
+    assert(step() == 2);
+    landing();
+    assert(step() == 3);
+    landing();
+    assert(step() == STEP_TURN);
+    press(PAD_BUTTON_CROSS);
+    assert(step() == 4);
+    no_stars = 1;
+    entry_step = 4;
+
     /* Never turned: the CPU's monster, a magic card (kind 0x14 and up),
      * the monster that only took equips (0x4000), the rule's cocoon. */
     place(1, MONSTER, 0, 1, 0);
@@ -199,6 +234,12 @@ int main(void)
     place(0, COCOON, 0, 1, 0);
     landing();
     assert(step() == 4);
+    /* The Kuriboh the Multiply it was played with puts in defense. */
+    multiply_pending = 1;
+    place(0, MONSTER, 0, 1, 0);
+    landing();
+    assert(step() == 4);
+    multiply_pending = 0;
     /* The setting off, or the mod not applied: straight down. */
     position_setting = 0;
     place(0, MONSTER, 0, 1, 0);

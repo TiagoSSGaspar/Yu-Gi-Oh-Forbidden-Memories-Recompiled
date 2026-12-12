@@ -212,6 +212,15 @@ static int free_zone(int side, int col)
     return -1;
 }
 
+int Equips_MultiplyPending(void)
+{
+    int i;
+    if (!Equips_On()) return 0;
+    for (i = 0; i < E.pending_count; i++)
+        if (Multiply_Is(E.pending[i].card)) return 1;
+    return 0;
+}
+
 static void land_pending(void)
 {
     int side = D_8009B1D5 & 1, r = D_8009B19C, mcol = r - MONSTER_RECORD(side, 0), pass, i;

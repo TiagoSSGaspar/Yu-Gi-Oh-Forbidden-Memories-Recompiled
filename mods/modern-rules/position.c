@@ -16,8 +16,9 @@
  * no stars (nostars.c) the box is left out, the card keeping its first star.
  *
  * Not asked, as the disc asks no star of them: the CPU's monster (its script
- * chose), a magic card, a monster that only took equips (0x4000); and the
- * cocoon the moth's rule puts down in defense (moth.c). */
+ * chose), a magic card, a monster that only took equips (0x4000); and what
+ * a rule of the mod puts down in defense itself: the cocoon (moth.c) and the
+ * Kuriboh played with its Multiply (multiply.c). */
 #include "types.h"
 #include "game/display_object.h"
 #include "game/display_object_interpolation.h"
@@ -32,10 +33,10 @@
 #include "game/input.h"
 #include "game/sound.h"
 #include "unmatched.h"
+#include "equips.h"
 #include "moth.h"
 #include "nostars.h"
 #include "position.h"
-#include <stdio.h>
 
 #define SCENE_MASK 0xF
 #define SCENE_LANDING 8
@@ -45,6 +46,10 @@
 #define STEP_DOWN 4             /* down to the zone */
 #define STEP_RISE 0xA           /* this file's: rising to the middle, */
 #define STEP_TURN 0xB           /* the player turning it */
+/* 0xA and 0xB are also 3D Monsters' BATTLE_STEP_DESTROY and BATTLE_STEP_END
+ * (D_8009B174 in the battle scene), which its draw_battle() reads with no
+ * scene check; harmless while these two run only in the landing (state 8), a
+ * scene that mod does not draw as a battle. Keep them there. */
 #define MIDDLE_X 0x86
 #define MIDDLE_Y 0x2A
 #define RISE_SPEED 0x80         /* field_60 a frame, to 0x800: 16 frames, as the game's rise */
@@ -79,7 +84,10 @@ static int players_monster(void)
     return D_8009B360[D_8009B1D5] < 0 && staged()->field_68 < KIND_MAGIC &&
         !(gDuel_wSceneStateFlags & SCENE_EQUIPPED);
 }
-static int turns(void) { return Position_On() && !Moth_Defends(staged_record()->card_id); }
+static int turns(void)
+{
+    return Position_On() && !Moth_Defends(staged_record()->card_id) && !Equips_MultiplyPending();
+}
 
 /* Drawn turned only while it is (the card's drawing projects a turned
  * object, func_80016784, as func_8001D3C4 sets it). */
@@ -141,7 +149,8 @@ static void entered(void)
         staged_record()->flags &= ~DUEL_CARD_FLAG_USE_GUARDIAN_STAR_2;
         if (!turns()) D_8009B174 = STEP_DOWN;
         else if (step == STEP_BOX) begin_turn();
-        else D_8009B174 = STEP_RISE;   /* the game saved the position, field_60 = 0 */
+        else D_8009B174 = STEP_RISE;   /* the game saved the position; one frame of its case 1
+                                        * has run, so field_60 = 0x80 and the rise is 15 frames */
         return;
     }
     if (!turns()) return;
@@ -150,6 +159,10 @@ static void entered(void)
         return;
     }
     if (D_8009B174 == STEP_DOWN) {
+        if (o->field_30.h.field_30 == MIDDLE_X && o->field_30.h.field_32 == MIDDLE_Y) {
+            begin_turn();   /* already in the middle (one star): nothing to rise */
+            return;
+        }
         DisplayObject_SavePosition(SNAPSHOT_VIEW(o));
         o->field_60 = 0;
         D_8009B174 = STEP_RISE;
