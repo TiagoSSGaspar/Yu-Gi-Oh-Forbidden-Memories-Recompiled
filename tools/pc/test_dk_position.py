@@ -5,7 +5,8 @@ The player's monster turns to the position asked and lands in it, face up
 or down, from a fusion too; the turn's frames are kept for a look at the
 card lying (MEMORIES_DUMP_OVERLAY puts the mod's line in them); with 3D
 Monsters the defense stance's model loads; with the Guardian Stars on, the
-star box comes before the turn. Run with the game build and its mods:
+star box comes before the turn. Not asked: a monster that only took an
+equip, a ritual's monster. Run with the game build and its mods:
   python3 tools/pc/test_dk_position.py --binary tmp/pc/macos-test/memories-arm64 \
       --mods tmp/pc/macos-test/mods --disc game/<disc>.bin
 """
@@ -78,6 +79,67 @@ def hand_ids(game: Game) -> list[int | None]:
     return [card["id"] if card else None for card in game.duel()[0]["hand"]]
 
 
+def watch(game: Game, action) -> set[int]:
+    """Run `action`; the steps of the landing (D_8009B174 & 0xF in the
+    position phase) seen on the way, one look after each VBlank step."""
+    seen: set[int] = set()
+    original = game.step
+
+    def step(vblanks: int = 1):
+        stopped = original(vblanks)
+        if game.phase() == DUEL_PHASES["position"]:
+            seen.add(game.u8("D_8009B174") & 0xF)
+        return stopped
+
+    game.step = step
+    try:
+        action()
+    finally:
+        del game.step
+    return seen
+
+
+def not_asked(args: argparse.Namespace, env: dict[str, str]) -> None:
+    """What is landed without the turn (flat, the Guardian Stars off): a
+    monster that only took an equip (fused with it from the hand), and a
+    ritual's monster. The rise (0xA), the turn (0xB) and the star box (3)
+    never show for them."""
+    # The equip: card 41 (a monster, a warrior) put down face up, and on the
+    # next turn card 301 (Legendary Sword) played onto it.
+    folder = args.output / "equip"
+    with MacGame(args.binary, out=folder, mods_dir=args.mods, settings=settings(False), env=env) as game:
+        game.wait_until(lambda g: g.resident("main_menu"), 3000)
+        game.goto("duel", opponent=1, deck="41,301")
+        game.duel_ready(before_deal=lambda g: g.arrange_deck(0, [41, 301]))
+        assert hand_ids(game)[:2] == [41, 301], hand_ids(game)
+        game.play_card(hand_ids(game).index(41), face_up=True)
+        end_turn(game)
+        before = players_monsters(game)
+        assert len(before) == 1, before
+        seen = watch(game, lambda: game.play_card(hand_ids(game).index(301), face_up=True))
+        print("equip steps", sorted(seen))
+        assert not seen & {3, 0xA, 0xB}, f"the equipped monster was asked: steps {sorted(seen)}"
+        after = players_monsters(game)
+        assert len(after) == 1 and after[0]["defense_position"] == before[0]["defense_position"], (before, after)
+        game.shot("landed-equipped.png")
+    # The ritual: three tributes (card 1) face up over three turns, then the ritual card.
+    folder = args.output / "ritual"
+    with MacGame(args.binary, out=folder, mods_dir=args.mods, settings=settings(False), env=env) as game:
+        game.wait_until(lambda g: g.resident("main_menu"), 3000)
+        game.goto("duel", opponent=1, deck="1,1,1,675")
+        game.duel_ready(before_deal=lambda g: g.arrange_deck(0, [1, 1, 1, 675]))
+        for _ in range(3):
+            game.play_card(hand_ids(game).index(1), face_up=True)
+            end_turn(game)
+        assert len(players_monsters(game)) == 3, players_monsters(game)
+        seen = watch(game, lambda: game.play_card(hand_ids(game).index(675)))
+        assert 3 not in seen, f"the ritual's monster was asked its star: steps {sorted(seen)}"
+        assert 0xB not in seen, f"the ritual's monster was asked its position: steps {sorted(seen)}"
+        monsters = players_monsters(game)
+        assert any(card["id"] != 1 for card in monsters), monsters   # the ritual monster landed
+        game.shot("landed-ritual.png")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
@@ -146,6 +208,7 @@ def main() -> None:
             fused = new_monster(before, zones(game))
             assert fused["id"] not in (425, 1) and fused["defense_position"] and not fused["face_down"], fused
             game.shot("landed-fusion-defense.png")
+    not_asked(args, env)
     print(f"Position when placing: turned, landed as asked; frames in {args.output}")
 
 
