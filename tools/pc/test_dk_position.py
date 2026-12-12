@@ -58,6 +58,17 @@ def settings(three_d: bool) -> dict[str, object]:
     return chosen
 
 
+def zones(game: Game) -> list[dict | None]:
+    return list(game.duel()[0]["monsters"])
+
+
+def new_monster(before: list[dict | None], after: list[dict | None]) -> dict:
+    """The one monster in a zone that was empty before: the card just put down."""
+    fresh = [card for was, card in zip(before, after) if card and not was]
+    assert len(fresh) == 1, (before, after)
+    return fresh[0]
+
+
 def players_monsters(game: Game) -> list[dict]:
     return [card for card in game.duel()[0]["monsters"] if card]
 
@@ -103,18 +114,19 @@ def main() -> None:
                 continue
             end_turn(game)
             # Face down, asked into attack (the second Blue-Eyes).
+            before = zones(game)
             game.play_card(hand_ids(game).index(1), face_up=False, position="atk")
-            down = [m for m in players_monsters(game) if m["face_down"]]
-            assert down and not down[0]["defense_position"], players_monsters(game)
+            put = new_monster(before, zones(game))
+            assert put["face_down"] and not put["defense_position"], put
             game.shot("landed-facedown-attack.png")
             end_turn(game)
             # A fusion of the two 425s, face up in defense.
             slots = [i for i, card in enumerate(hand_ids(game)) if card == 425][:2]
             assert len(slots) == 2, hand_ids(game)
-            before = len(players_monsters(game))
+            before = zones(game)
             game.fuse(slots, face_up=True, position="def")
-            fused = players_monsters(game)
-            assert len(fused) == before + 1 and any(m["defense_position"] and not m["face_down"] for m in fused), fused
+            fused = new_monster(before, zones(game))
+            assert fused["id"] not in (425, 1) and fused["defense_position"] and not fused["face_down"], fused
             game.shot("landed-fusion-defense.png")
     print(f"Position when placing: turned, landed as asked; frames in {args.output}")
 
