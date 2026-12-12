@@ -809,13 +809,21 @@ class Game:
                          timeout=1200, what="the zone choice")
         self.press_until(lambda g: g.phase() != DUEL_PHASES["placement"] or g.duel_over(), "cross", every=40,
                          timeout=1200, what="the zone")
-        if self.phase() == DUEL_PHASES["position"] and star:
+        position_phase = DUEL_PHASES["position"]
+        if self.phase() == position_phase:
+            # The star's box (step 3) comes first when the Guardian Stars are
+            # on; with them off the card goes straight to its turn (step 0xB).
+            self.wait_until(lambda g: g.phase() != position_phase or g.duel_over() or
+                            g.u8("D_8009B174") & 0xF in (3, 0xB), 240, what="the star's box or the turn")
+        if self.phase() == position_phase and self.u8("D_8009B174") & 0xF == 3:
             for _ in range(star):
                 self.press("down", hold=4, after=12)
-        if position is not None and self.phase() == DUEL_PHASES["position"]:
-            self.wait_until(lambda g: g.phase() != DUEL_PHASES["position"] or g.u8("D_8009B174") & 0xF == 0xB,
+            if position is not None:   # the box answered, the turn comes after it
+                self.press("cross", hold=4, after=16)
+        if position is not None and self.phase() == position_phase:
+            self.wait_until(lambda g: g.phase() != position_phase or g.u8("D_8009B174") & 0xF == 0xB,
                             120, what="the card turned to its position")
-            if self.phase() == DUEL_PHASES["position"] and position != ("atk" if face_up else "def"):
+            if self.phase() == position_phase and position != ("atk" if face_up else "def"):
                 self.press("right", hold=4, after=16)
         if self.phase() == DUEL_PHASES["position"]:
             self.press_until(lambda g: g.phase() != DUEL_PHASES["position"] or g.duel_over(), "cross", every=40,
