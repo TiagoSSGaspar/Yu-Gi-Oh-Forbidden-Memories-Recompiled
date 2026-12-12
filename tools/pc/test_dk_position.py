@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Retail-disc check: Duelist Kingdom rules' position when placing.
+
+The player's monster turns to the position asked and lands in it, face up
+or down, from a fusion too; the turn's frames are kept for a look at the
+card lying (game.shot is the game's picture: the mod's line, an overlay, is
+not in it). Run with the game build and its mods:
+  python3 tools/pc/test_dk_position.py --binary tmp/pc/macos-test/memories-arm64 \
+      --mods tmp/pc/macos-test/mods --disc game/<disc>.bin
+"""
+import argparse
+from pathlib import Path
+
+from yfm_control import DUEL_PHASES, ControlError, Game
+
+ROOT = Path(__file__).resolve().parents[2]
+OFF = ("3d-monsters", "hand-camera", "ai-hard-mode", "yamyi-mods", "drop-missing-cards",
+       "3d-fields", "anime-normal-monsters", "card-game-colors", "cards-pt-br")
+DECK = "425,425,337,330,339,1,1,1"   # 425+425 fuse (test_arm64_3d_monsters.py); 1 Blue-Eyes
+# The opening hand: a Blue-Eyes to put down face up, one to put down face down
+# (the second turn), the two 425s to fuse (the third).
+HAND = [1, 1, 425, 425, 330]
+
+
+class MacGame(Game):
+    """The macOS build ships no variable table (symbols/<id>.vars.txt), so a
+    name is read at its retail guest address (config/pc/guest_addresses.txt):
+    right for the duel's tables and the duel state, which live in guest RAM."""
+
+    def locate(self, where):
+        try:
+            return super().locate(where)
+        except ControlError as error:
+            if "no variable table" not in str(error) or where not in self.symbols:
+                raise
+            self._located[where] = self.symbols[where]
+            return self._located[where]
+
+
+def end_turn(game: Game) -> None:
+    """Duelist Kingdom rules' phases: Start opens a menu (Attack or Play more
+    cards, then End turn); Down and Cross take End turn. Back in the hand
+    when the opponent's turn is over."""
+    game.wait_turn(("hand", "field"))
+    game.press("start", hold=4, after=30)
+    game.press("down", hold=4, after=10)
+    game.press("cross", hold=4, after=30)
+    game.wait_until(lambda g: g.phase() == DUEL_PHASES["turn_switch"] or g.duel_over(), 600, what="the end of the turn")
+    game.wait_turn(("hand",), 30000)
+
+
+def settings(three_d: bool) -> dict[str, object]:
+    chosen: dict[str, object] = {f"mod.{name}": 0 for name in OFF}
+    chosen.update({"mod.modern-rules": 1, "mod.extra-hand-plays": 1,   # the rules need it
+                   "mod.modern-rules.choose_position": 1, "mod.modern-rules.no_guardian_stars": 1})
+    if three_d:
+        chosen["mod.3d-monsters"] = 1
+    return chosen
+
+
+def players_monsters(game: Game) -> list[dict]:
+    return [card for card in game.duel()[0]["monsters"] if card]
+
+
+def hand_ids(game: Game) -> list[int | None]:
+    return [card["id"] if card else None for card in game.duel()[0]["hand"]]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--mods", type=Path, required=True)
+    parser.add_argument("--disc", type=Path, required=True)
+    parser.add_argument("--output", type=Path, default=ROOT / "tmp/dk-position")
+    args = parser.parse_args()
+    env = {"MEMORIES_DISC": str(args.disc.resolve()), "MEMORIES_SPEED": "-1"}
+    for three_d in (False, True):
+        folder = args.output / ("3d" if three_d else "flat")
+        with MacGame(args.binary, out=folder, mods_dir=args.mods, settings=settings(three_d), env=env) as game:
+            game.wait_until(lambda g: g.resident("main_menu"), 3000)
+            game.goto("duel", opponent=1, deck=DECK)
+            game.duel_ready(before_deal=lambda g: g.arrange_deck(0, HAND))
+            assert hand_ids(game) == HAND, hand_ids(game)
+            # Face up, turned to defense: a shot while it waits turned.
+            game._hand_to(0)
+            game.press("cross", hold=4, after=30)
+            game.press("right", hold=4, after=12)
+            game.press_until(lambda g: g.phase() != DUEL_PHASES["hand"], "cross", every=40, timeout=1200,
+                             what="the zone choice")
+            game.press_until(lambda g: g.phase() != DUEL_PHASES["placement"], "cross", every=40, timeout=1200,
+                             what="the zone")
+            game.wait_until(lambda g: g.u8("D_8009B174") & 0xF == 0xB, 120, what="the turn")
+            game.shot("turn-attack.png")
+            game.press("right", hold=4, after=16)
+            game.shot("turn-defense.png")
+            game.press_until(lambda g: g.phase() != DUEL_PHASES["position"], "cross", every=40, timeout=1200,
+                             what="the landing")
+            game._settle()
+            monsters = players_monsters(game)
+            assert len(monsters) == 1 and monsters[0]["defense_position"] and not monsters[0]["face_down"], monsters
+            game.shot("landed-defense.png")
+            if three_d:
+                continue
+            end_turn(game)
+            # Face down, asked into attack (the second Blue-Eyes).
+            game.play_card(hand_ids(game).index(1), face_up=False, position="atk")
+            down = [m for m in players_monsters(game) if m["face_down"]]
+            assert down and not down[0]["defense_position"], players_monsters(game)
+            game.shot("landed-facedown-attack.png")
+            end_turn(game)
+            # A fusion of the two 425s, face up in defense.
+            slots = [i for i, card in enumerate(hand_ids(game)) if card == 425][:2]
+            assert len(slots) == 2, hand_ids(game)
+            before = len(players_monsters(game))
+            game.fuse(slots, face_up=True, position="def")
+            fused = players_monsters(game)
+            assert len(fused) == before + 1 and any(m["defense_position"] and not m["face_down"] for m in fused), fused
+            game.shot("landed-fusion-defense.png")
+    print(f"Position when placing: turned, landed as asked; frames in {args.output}")
+
+
+if __name__ == "__main__":
+    main()

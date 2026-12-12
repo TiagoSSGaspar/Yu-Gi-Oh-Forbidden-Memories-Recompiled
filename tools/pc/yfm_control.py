@@ -794,10 +794,15 @@ class Game:
             self.press("right" if at < slot else "left", hold=4, after=8)
         raise ControlError(f"the hand's cursor did not reach slot {slot}")
 
-    def _place(self, face_up: bool, star: int) -> None:
+    def _place(self, face_up: bool, star: int, position: str | None = None) -> None:
         """Past the raised card: the side it is put down on (the card shows
         its back; Left or Right turns it), the zone (the game's first free
-        one), then for a monster its guardian star."""
+        one), then for a monster its guardian star, or with Duelist Kingdom
+        rules' "choose_position" its position: the card waits turned to
+        attack face up, defense face down, and Right turns it (`position`
+        "atk" or "def"; None takes what it waits in)."""
+        if position not in (None, "atk", "def"):
+            raise ValueError(f"position is 'atk', 'def' or None, not {position!r}")
         if face_up:
             self.press("right", hold=4, after=12)
         self.press_until(lambda g: g.phase() != DUEL_PHASES["hand"] or g.duel_over(), "cross", every=40,
@@ -807,28 +812,35 @@ class Game:
         if self.phase() == DUEL_PHASES["position"] and star:
             for _ in range(star):
                 self.press("down", hold=4, after=12)
+        if position is not None and self.phase() == DUEL_PHASES["position"]:
+            self.wait_until(lambda g: g.phase() != DUEL_PHASES["position"] or g.u8("D_8009B174") & 0xF == 0xB,
+                            120, what="the card turned to its position")
+            if self.phase() == DUEL_PHASES["position"] and position != ("atk" if face_up else "def"):
+                self.press("right", hold=4, after=16)
         if self.phase() == DUEL_PHASES["position"]:
             self.press_until(lambda g: g.phase() != DUEL_PHASES["position"] or g.duel_over(), "cross", every=40,
-                             timeout=1200, what="the guardian star")
+                             timeout=1200, what="the guardian star or the position")
         self._settle()
 
-    def play_card(self, slot: int, face_up: bool = False, star: int = 0) -> None:
+    def play_card(self, slot: int, face_up: bool = False, star: int = 0, position: str | None = None) -> None:
         """Play the card in hand slot `slot` (0-4): face down unless asked,
         to the first free zone, with its first guardian star (or the
-        `star`th after it). A magic card played face up is activated."""
+        `star`th after it), in `position` ("atk"/"def") when Duelist Kingdom
+        rules ask it. A magic card played face up is activated."""
         self.wait_turn(("hand",))
         self._hand_to(slot)
         self.press("cross", hold=4, after=30)
-        self._place(face_up, star)
+        self._place(face_up, star, position)
 
-    def fuse(self, slots: Iterable[int], face_up: bool = False, star: int = 0) -> None:
+    def fuse(self, slots: Iterable[int], face_up: bool = False, star: int = 0,
+             position: str | None = None) -> None:
         """Fuse hand cards in this order: each marked with Up, then Cross."""
         self.wait_turn(("hand",))
         for slot in slots:
             self._hand_to(slot)
             self.press("up", hold=4, after=16)
         self.press("cross", hold=4, after=30)
-        self._place(face_up, star)
+        self._place(face_up, star, position)
 
     def _cursor_to(self, column_address: int, column: int, what: str) -> None:
         for _ in range(12):
