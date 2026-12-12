@@ -137,7 +137,10 @@ int main(void)
      * defense. */
     gDuel_wSceneStateFlags = 7;
     fuse(MOTH_COCOON, MOTH_PETIT);
+    /* Until it lands, the placement knows it goes down in defense. */
+    assert(Moth_Defends(MOTH_COCOON) && !Moth_Defends(MOTH_PETIT));
     monster_event(MEMORIES_MONSTER_SUMMON, MOTH_COCOON, 6);
+    assert(!Moth_Defends(MOTH_COCOON));
     assert(S.turns[6] == 1 && S.card[6] == MOTH_COCOON);
     assert(D_801A7AD8[6].flags & DUEL_CARD_FLAG_DEFENSE_POSITION);
     /* A Cocoon played alone later is none. */

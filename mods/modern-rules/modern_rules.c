@@ -60,6 +60,7 @@
 #include "hats.h"
 #include "cpu.h"
 #include "nostars.h"
+#include "position.h"
 #include "state.h"
 #include <string.h>
 
@@ -556,7 +557,7 @@ int MemoriesModInit(const MemoriesModHost *from, MemoriesMod *mod)
         host->hook(host, (void *)DuelScene_UpdateFieldActions, (void *)field, &original_field) &&
         host->hook(host, (void *)AiScript_Run, (void *)run, &original_run) &&
         Moth_Install(host, mod) && Equips_Install(host, mod) && Swamp_Install(host, mod) && Multiply_Install(host, mod) &&
-        Arrow_Install(host, mod, api) && Harpies_Install(host) && Castle_Install(host, mod) && Mirror_Install(host) && Spells_Install(host, mod, api) && Hats_Install(host) && NoStars_Install(host) && (Cpu_Install(host), 1) &&
+        Arrow_Install(host, mod, api) && Harpies_Install(host) && Castle_Install(host, mod) && Mirror_Install(host) && Spells_Install(host, mod, api) && Hats_Install(host) && NoStars_Install(host) && Position_Install(host, mod) && (Cpu_Install(host), 1) &&
         (host->api < 10 ||
          host->register_state(host, &gModernRules_State, sizeof gModernRules_State, MODERN_RULES_STATE_VERSION));
 }

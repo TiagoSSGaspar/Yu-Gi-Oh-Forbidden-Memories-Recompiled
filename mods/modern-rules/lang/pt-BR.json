@@ -62,9 +62,12 @@
             "label": "Magical Hats",
             "description": "A Magical Hats, armadilha deste mod (senha 81210420), dispara como a Fake Trap quando o oponente ataca: o ataque para. Se um monstro foi atacado, até três cartolas sobem nas zonas livres de monstro do dono e ele se esconde entre elas, virado para baixo em defesa numa sorteada; as outras guardam cartolas vazias (Magical Hat, 0/0) que não fazem nada. Atacar uma cartola vazia a destrói sem dano; as cartolas somem quando o monstro escondido sai do campo. Desligada, a carta é uma Fake Trap."
         },
+        "choose_position": {"label": "Escolher a posição ao colocar", "description": "O monstro jogado da mão sobe ao meio da tela, onde se escolhia a estrela guardiã, e o jogador o gira: esquerda ou direita entre ataque (em pé) e defesa (deitado), X o põe no campo. Virado para baixo começa em defesa. A CPU coloca como antes. Desligado, o monstro entra em ataque, como no disco."},
         "no_guardian_stars": {"label": "Sem estrelas guardiãs", "description": "Como no anime, que não as tinha: as estrelas guardiãs não dão bônus no duelo, para nenhum dos lados, e o jogador nunca escolhe uma (ao colocar um monstro ou num ritual). Desligado, as estrelas contam como no disco."}
     },
     "texts": {
+        "< ATTACK >": "< ATAQUE >",
+        "< DEFENSE >": "< DEFESA >",
         "Cocoon: Perfectly Ultimate Great Moth in %d turns": "Casulo: Perfectly Ultimate Great Moth em %d turnos",
         "Cocoon: Perfectly Ultimate Great Moth next turn; destroyed now, Great Moth comes out": "Casulo: Perfectly Ultimate Great Moth no próximo turno; destruído agora, sai a Great Moth",
         "Equipped to: %s": "Equipado em: %s",

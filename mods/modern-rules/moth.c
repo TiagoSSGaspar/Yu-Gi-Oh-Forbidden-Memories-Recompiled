@@ -225,6 +225,12 @@ static unsigned overlay_signature(void)
     return s;
 }
 
+int Moth_Defends(int card_id)
+{
+    int side = D_8009B1D5 & 1;
+    return on() && card_id == MOTH_COCOON && S.made[side] == (u8)(D_800E9FF0[side].rank.turns_taken + 1);
+}
+
 int Moth_Install(const MemoriesModHost *from, MemoriesMod *mod)
 {
     host = from;

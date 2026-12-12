@@ -238,6 +238,13 @@
       "description": "Magical Hats, a trap of this mod's (password 81210420), springs as Fake Trap does when the opponent attacks: the attack stops. When a monster was attacked, up to three hats go up in its owner's free monster zones and it hides among them, face down in defense in one picked at random; the others hold empty hats (Magical Hat, 0/0) that do nothing. Attacking an empty hat destroys it with no damage; the hats go when the monster hidden among them leaves the field. Off, the card is a Fake Trap."
     },
     {
+      "key": "choose_position",
+      "label": "Choose the position when placing",
+      "type": "bool",
+      "default": 1,
+      "description": "A monster played from the hand rises to the middle of the screen, where the Guardian Star was chosen, and the player turns it: Left or Right between attack (upright) and defense (lying), Cross puts it down. Face down it starts in defense. The CPU places as before. Off, monsters land in attack, as on the disc."
+    },
+    {
       "key": "no_guardian_stars",
       "label": "No Guardian Stars",
       "type": "bool",
