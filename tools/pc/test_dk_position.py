@@ -84,7 +84,8 @@ def main() -> None:
     parser.add_argument("--disc", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=ROOT / "tmp/dk-position")
     args = parser.parse_args()
-    env = {"MEMORIES_DISC": str(args.disc.resolve()), "MEMORIES_SPEED": "-1"}
+    env = {"MEMORIES_DISC": str(args.disc.resolve()), "MEMORIES_SPEED": "-1",
+           "MEMORIES_DUMP_OVERLAY": "1"}   # the frame dump draws the mods' overlays too
     for three_d in (False, True):
         folder = args.output / ("3d" if three_d else "flat")
         with MacGame(args.binary, out=folder, mods_dir=args.mods, settings=settings(three_d), env=env) as game:
