@@ -3,8 +3,9 @@
 
 The player's monster turns to the position asked and lands in it, face up
 or down, from a fusion too; the turn's frames are kept for a look at the
-card lying (game.shot is the game's picture: the mod's line, an overlay, is
-not in it). Run with the game build and its mods:
+card lying (MEMORIES_DUMP_OVERLAY puts the mod's line in them); with 3D
+Monsters the defense stance's model loads; with the Guardian Stars on, the
+star box comes before the turn. Run with the game build and its mods:
   python3 tools/pc/test_dk_position.py --binary tmp/pc/macos-test/memories-arm64 \
       --mods tmp/pc/macos-test/mods --disc game/<disc>.bin
 """
@@ -49,10 +50,10 @@ def end_turn(game: Game) -> None:
     game.wait_turn(("hand",), 30000)
 
 
-def settings(three_d: bool) -> dict[str, object]:
+def settings(three_d: bool, stars: bool = False) -> dict[str, object]:
     chosen: dict[str, object] = {f"mod.{name}": 0 for name in OFF}
     chosen.update({"mod.modern-rules": 1, "mod.extra-hand-plays": 1,   # the rules need it
-                   "mod.modern-rules.choose_position": 1, "mod.modern-rules.no_guardian_stars": 1})
+                   "mod.modern-rules.choose_position": 1, "mod.modern-rules.no_guardian_stars": 0 if stars else 1})
     if three_d:
         chosen["mod.3d-monsters"] = 1
     return chosen
@@ -85,10 +86,12 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=ROOT / "tmp/dk-position")
     args = parser.parse_args()
     env = {"MEMORIES_DISC": str(args.disc.resolve()), "MEMORIES_SPEED": "-1",
-           "MEMORIES_DUMP_OVERLAY": "1"}   # the frame dump draws the mods' overlays too
-    for three_d in (False, True):
-        folder = args.output / ("3d" if three_d else "flat")
-        with MacGame(args.binary, out=folder, mods_dir=args.mods, settings=settings(three_d), env=env) as game:
+           "MEMORIES_DUMP_OVERLAY": "1", "MEMORIES_TRACE": "mods"}   # the frame dump draws the mods' overlays too
+    # Flat; with 3D Monsters; flat with the Guardian Stars on (the star box
+    # comes before the turn).
+    for name, three_d, stars in (("flat", False, False), ("3d", True, False), ("stars", False, True)):
+        folder = args.output / name
+        with MacGame(args.binary, out=folder, mods_dir=args.mods, settings=settings(three_d, stars), env=env) as game:
             game.wait_until(lambda g: g.resident("main_menu"), 3000)
             game.goto("duel", opponent=1, deck=DECK)
             game.duel_ready(before_deal=lambda g: g.arrange_deck(0, HAND))
@@ -101,6 +104,11 @@ def main() -> None:
                              what="the zone choice")
             game.press_until(lambda g: g.phase() != DUEL_PHASES["placement"], "cross", every=40, timeout=1200,
                              what="the zone")
+            if stars:
+                # The game's star box (D_8009B174 & 0xF is 3) first; Cross answers it.
+                game.wait_until(lambda g: g.u8("D_8009B174") & 0xF == 3, 120, what="the star box")
+                game.shot("star-box.png")
+                game.press("cross", hold=4, after=16)
             game.wait_until(lambda g: g.u8("D_8009B174") & 0xF == 0xB, 120, what="the turn")
             game.shot("turn-attack.png")
             game.press("right", hold=4, after=16)
@@ -112,6 +120,15 @@ def main() -> None:
             assert len(monsters) == 1 and monsters[0]["defense_position"] and not monsters[0]["face_down"], monsters
             game.shot("landed-defense.png")
             if three_d:
+                # The model of the monster that landed in defense is the defense stance's.
+                log = (folder / "game.log").read_text()
+                assert "card 1 stance 1 loaded" in log and "card 1 stance 0 loaded" not in log, "no defense stance model"
+                game.press("start", hold=4, after=30)   # the phases menu: the first entry, the field
+                game.press("cross", hold=4, after=60)
+                game.wait_turn(("field",), 600)
+                game.step(60)
+                game.shot("field-defense.png")
+            if three_d or stars:
                 continue
             end_turn(game)
             # Face down, asked into attack (the second Blue-Eyes).
