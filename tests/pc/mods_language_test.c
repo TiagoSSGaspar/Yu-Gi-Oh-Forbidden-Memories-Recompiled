@@ -49,6 +49,11 @@ int main(void)
     write_text("mods/listed/mod.json", "{\"id\":\"listed\",\"name\":\"Listed\"}");
     make_dir("mods/listed/lang");
     write_text("mods/listed/lang/pt-BR.json", "{\"name\":\"Listado\",\"settings\":[{\"label\":\"x\"}]}");
+    /* One that draws an overlay (a script's), so a change of language has
+     * something to draw again. */
+    make_dir("mods/drawn");
+    write_text("mods/drawn/mod.json", "{\"id\":\"drawn\",\"name\":\"Drawn\",\"enabled\":true,\"script\":\"main.lua\"}");
+    write_text("mods/drawn/main.lua", "function overlay() end\n");
 
     /* The game's own text and the mod's cards in the language: "text" files
      * after the manifest's, and "cards" by an added card's id or by what a

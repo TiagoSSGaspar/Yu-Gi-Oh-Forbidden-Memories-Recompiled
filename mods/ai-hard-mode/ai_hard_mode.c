@@ -395,7 +395,8 @@ int MemoriesModInit(const MemoriesModHost *from, MemoriesMod *mod)
     if (from->api < 4) return 0;
     host = from; mod->api = 4;
     Hm_StarMatchup = star_matchup;
-    host->provide(host, "on", (void *)hard_on);
+    /* Every host of API 4 has provide; a test's stand-in may not. */
+    if (host->provide) host->provide(host, "on", (void *)hard_on);
     return host->hook(host, (void *)AiScript_Init, (void *)initialize, &original_init) &&
         host->hook(host, (void *)AiScript_Run, (void *)run, &original_run) &&
         host->hook(host, (void *)Ai_GetHandSearchCount, (void *)window, &original_window) &&

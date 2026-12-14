@@ -1668,8 +1668,7 @@ int Mods_RedrawOverlayIn(MenuCanvas *canvas, int scale, void (*text)(MenuCanvas 
 
 unsigned Mods_OverlaySignature(unsigned frame)
 {
-    unsigned signature = language_generation * 2654435761u ^ (unsigned)(picture.x * 31 + picture.y) * 40503u ^
-                         (unsigned)(picture.w * 31 + picture.h) * 16777619u ^ (unsigned)picture.game_width;
+    unsigned signature = 0;
     if (shut_down) return 0;
     for (int i = 0; i < mod_count; i++) {
         const MemoriesMod *hooks = &mods[i].hooks;
@@ -1680,6 +1679,14 @@ unsigned Mods_OverlaySignature(unsigned frame)
         signature = signature * 31u + (unsigned)i + 1u;
         signature = signature * 2654435761u + (hooks->overlay_signature ? hooks->overlay_signature() : frame);
     }
+    /* The mods' words (host->text) and where the game's picture is
+     * (host->picture_point) change what an overlay draws. With no overlay
+     * there is nothing to draw again: 0. */
+    if (signature)
+        signature = signature * 31u + (language_generation * 2654435761u ^
+                                       (unsigned)(picture.x * 31 + picture.y) * 40503u ^
+                                       (unsigned)(picture.w * 31 + picture.h) * 16777619u ^
+                                       (unsigned)picture.game_width);
     return signature;
 }
 
