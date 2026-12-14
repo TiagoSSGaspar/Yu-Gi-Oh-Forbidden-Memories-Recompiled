@@ -12,10 +12,16 @@
         turn a community mod's modified game files into a port mod (what
         differs from retail); what cannot be carried over is reported.
         Importing a modified game is experimental and not supported yet
+
+    python tools/pc/fm_editor pictures
+        the picture formats the editor can import here (PNG always; JPEG,
+        BMP, WebP and GIF too with Pillow), and whether Pillow was found
+
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import sys
 
 from . import disc, gamedata, importer, manifest, validate
@@ -101,6 +107,8 @@ def build_parser():
     imp.add_argument("--wa", help="the modified WA_MRG.MRG, when the first argument is SLUS_014.11 alone")
     imp.add_argument("--game", help="the retail game (default: found where the port looks)")
     imp.add_argument("--id", help="the mod id (default: from the file name)")
+    pictures = commands.add_parser("pictures", help="the picture formats this editor imports (JPEG, BMP, WebP and GIF need Pillow)")
+    pictures.add_argument("--list", action="store_true", help="only the extensions, without reading a test picture")
     smoke = commands.add_parser("self-test", help="check the GUI and export using synthetic game files (needs a display)")
     smoke.add_argument("--output", required=True, help="JSON result file, also on Windows without a console")
     return parser
@@ -112,6 +120,21 @@ def main(argv=None) -> int:
     if arguments.version:
         from .build_info import description
         print(description())
+        return 0
+    if arguments.command == "pictures":
+        from . import images
+        print(",".join(e.lstrip(".") for e in images.extensions()))
+        if not images.available():
+            print("Pillow is not installed: PNG only (python -m pip install pillow)", file=sys.stderr)
+        elif not arguments.list:
+            # Read one tiny embedded picture of each format: the packaged
+            # editor has the plugins it needs (build_exe.py keeps only those),
+            # and a missing one would fail here rather than when a modder
+            # chooses such a file.
+            for name, data in images.SAMPLES.items():
+                image = images.decode(base64.b64decode(data))
+                print(f"{name}: {image.width}x{image.height}" if image.size == (2, 2)
+                      else f"{name}: wrong size {image.size}")
         return 0
     if arguments.command == "self-test":
         from .self_test import run

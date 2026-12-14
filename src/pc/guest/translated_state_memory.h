@@ -1,12 +1,14 @@
 #ifndef MEMORIES_TRANSLATED_STATE_MEMORY_H
 #define MEMORIES_TRANSLATED_STATE_MEMORY_H
 #include "state.h"
-/* The last saved region's `identity` in a state of the translated build. Loading replaces or frees every live block
- * whose token a saved one meets, while src/pc statics go on pointing at them, so a state loads only over the blocks of
- * the same kinds of allocation. 1: parsed manifests and the overlap report left the token arena for the host heap, and
- * every token after them moved. 2: so did the fusion rules. 3: and the cards' art records. A replay that starts from a
- * moment saved by a build of another format is refused before the restart that would play it (replay_list.h). */
-#define MEMORIES_STATE_REGIONS_FORMAT 3u
+/* The last saved region's `identity` in a state of the translated build. A state from another session finds its
+ * blocks by token and length, so it loads only over the blocks of the same kinds of allocation. 1: parsed manifests
+ * and the overlap report left the token arena for the host heap, and every token after them moved. 2: so did the fusion rules. 3: and the cards' art records. 4: and the window's
+ * pictures, the menus' and overlays' glyphs, the settings and the crash report (sdl.c, menu.c, overlay_text.c,
+ * settings.c, android_report.c; issue #573), which every session allocates as it starts. 5: and the mods' sounds
+ * (replace.c; issue #590), and a heap block's `identity` says which allocation it is. A replay that starts from
+ * a moment saved by a build of another format is refused before the restart that would play it (replay_list.h). */
+#define MEMORIES_STATE_REGIONS_FORMAT 5u
 typedef struct MemoriesNativeMemoryState MemoriesNativeMemoryState;
 int Memories_NativeMemorySave(MemoriesState *state);
 MemoriesNativeMemoryState *Memories_NativeMemoryPrepare(MemoriesState *state, char *why, size_t size);

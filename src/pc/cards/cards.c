@@ -25,6 +25,7 @@
 #include "pc/platform/ui_config.h"
 #include "pc/free_duel/duelists.h"
 #include "pc/text/glyphs.h"
+#include "card_foil.h"
 #include "pc/text/text.h"
 #include "pc/mods/mods.h"
 #include "battle_models.h"
@@ -36,6 +37,7 @@
 #include "pc/platform/loading.h"
 #include "pc/debug/log.h"
 #include "pc/guest/low_memory.h"
+#include "pc/guest/state.h"
 #include "pc/render/texture_dump.h"
 #include "pc/render/texture_pack.h"
 #include "pc/rng.h"
@@ -128,18 +130,30 @@ int Cards_HasTag(int id, const char *tag)
 }
 /* "monster_effects" (monster_effects.h): an entry's list, shared by its cards. */
 static const MonsterEffect *monster_effects[CARD_TABLE_ID_END];
+static const MonsterEffectEx *monster_effects_ex[CARD_TABLE_ID_END];
 static unsigned char monster_effect_counts[CARD_TABLE_ID_END];
 static const MonsterEffect *card_effects[CARD_TABLE_ID_END];
+static const MonsterEffectEx *card_effects_ex[CARD_TABLE_ID_END];
 static unsigned char card_effect_counts[CARD_TABLE_ID_END], card_effect_replaces[CARD_TABLE_ID_END];
 int Cards_MonsterEffects(int id, const MonsterEffect **effects)
 {
     *effects = Cards_Valid(id) ? monster_effects[id] : NULL;
     return *effects ? monster_effect_counts[id] : 0;
 }
+int Cards_MonsterEffectsEx(int id, const MonsterEffectEx **effects_ex)
+{
+    *effects_ex = Cards_Valid(id) ? monster_effects_ex[id] : NULL;
+    return *effects_ex ? monster_effect_counts[id] : 0;
+}
 int Cards_CardEffects(int id, const MonsterEffect **effects)
 {
     *effects = Cards_Valid(id) ? card_effects[id] : NULL;
     return *effects ? card_effect_counts[id] : 0;
+}
+int Cards_CardEffectsEx(int id, const MonsterEffectEx **effects_ex)
+{
+    *effects_ex = Cards_Valid(id) ? card_effects_ex[id] : NULL;
+    return *effects_ex ? card_effect_counts[id] : 0;
 }
 int Cards_CardEffectsReplace(int id) { return Cards_Valid(id) && card_effect_replaces[id]; }
 /* Explicit secondary fusion groups for modded/replaced cards. Zero means inherit the retail base. */
@@ -348,6 +362,7 @@ static int art_handles[CARD_TABLE_ID_END]; /* card_art_cache.h: read when the ca
 static int art_bigger; /* some PNG is bigger than the console's picture (add_full_picture) */
 static unsigned char art_parts[CARD_TABLE_ID_END];
 static unsigned char *plates[CARD_TABLE_ID_END];
+static unsigned char plate_pictures[CARD_TABLE_ID_END];   /* 1: the plate is a "title" PNG, not a name set here */
 /* Field-only artwork ("field_art"): a card's picture and CLUT (art.h's
  * CARD_ART_PIXELS/CARD_ART_CLUT layout) for its cutout on the duel field
  * alone (mods/3d-monsters/field_art.c). Never patched into a card's own
@@ -362,14 +377,17 @@ static unsigned short variant_start[2][CARD_ID_END + 1];
  * that is the card's alternate version, won in its place by a chance of its
  * own. Per variant: the retail card it is a version of (0: not a variant), its
  * chance in thousandths, whether the CPU's deals roll it too, and its label.
- * The family index lists each base's variants, in card order. */
+ * The family index lists each base's variants, in card order. The base is a retail
+ * card or a card another entry added (a variant's "copy" then is that card's
+ * identity); a variant is never the base of another. */
 #define VARIANT_LABEL_MAX 24
 static unsigned short variant_base[CARD_TABLE_ID_END];
 static unsigned short variant_permille[CARD_TABLE_ID_END];
 static unsigned char variant_opponents[CARD_TABLE_ID_END];
 static char *variant_label[CARD_TABLE_ID_END];
 static unsigned short *family_members;
-static unsigned short family_start[CARD_ID_END + 1];
+static unsigned short family_start[CARD_TABLE_ID_END + 1];
+static unsigned char card_finishes[CARD_TABLE_ID_END];   /* a card's "finish" (card_foil.h), 0: none */
 
 static void say(const char *format, ...)
 {
@@ -1332,6 +1350,7 @@ typedef struct {
     int use_count[2][CARD_ID_END];  /* copies taking a base's place, per use */
     unsigned char use[CARD_TABLE_ID_END];
     int missing_art;  /* the mod's pictures under "downloads" not downloaded yet (add_mod) */
+    int pass;                       /* 0: every entry but the variants; 1: the variants, so that they have the last ids */
 } BuildContext;
 
 /* A mod's "downloads" (mod_downloads.h), by its id: NULL for none. */
@@ -1504,9 +1523,19 @@ static int notes_only(const JsonValue *entry)
     return Json_Member(entry, "notes") != NULL;
 }
 
-/* The entry's "variant_permille": the card `id`, a copy of retail card `base`,
- * is a variant of it. 1 when it is one. A chance outside 1 to 1000, a base of
- * Exodia and a label without a chance are noted and left out. */
+/* A card another entry added, by its identity: "mod-id:key" (the entry's first card) or "mod-id:key:n". 0 for none. */
+static int mod_card_named(const char *text)
+{
+    char full[200];
+    int id = Cards_FindIdentity(text);
+    if (id > CARD_COUNT) return id;
+    if (snprintf(full, sizeof(full), "%s:1", text) < (int)sizeof(full)) id = Cards_FindIdentity(full);
+    return id > CARD_COUNT ? id : 0;
+}
+
+/* The entry's "variant_permille": the card `id`, a copy of card `base` (a retail card, or one a mod added),
+ * is a variant of it. 1 when it is one. A chance outside 1 to 1000, a base of Exodia, a base that is a variant
+ * itself and a label without a chance are noted and left out. */
 static int add_variant(const char *mod, int index, const JsonValue *entry, int id, int base)
 {
     const JsonValue *chance = Json_Member(entry, "variant_permille");
@@ -1522,8 +1551,12 @@ static int add_variant(const char *mod, int index, const JsonValue *entry, int i
         Mods_Note(mod, "cards[%d]: \"variant_permille\" is the chance in thousandths, 1 to 1000 (50 is 5%%)", index);
         return 0;
     }
-    if (base < CARD_ID_FIRST || base > CARD_COUNT || Cards_ExodiaPiece(base)) {
-        Mods_Note(mod, "cards[%d]: a variant must copy a retail card that is not a piece of Exodia", index);
+    if (base < CARD_ID_FIRST || base > gCard_nCount || Cards_ExodiaPiece(Cards_BaseId(base))) {
+        Mods_Note(mod, "cards[%d]: a variant must copy a card that is not a piece of Exodia", index);
+        return 0;
+    }
+    if (variant_base[base]) {
+        Mods_Note(mod, "cards[%d]: a variant cannot copy a variant: copy its card", index);
         return 0;
     }
     free(variant_label[id]);
@@ -1559,15 +1592,21 @@ static void add_entry(const char *mod, const char *directory, int index, const J
     int art_handle = 0;
     unsigned char *title = NULL, *named_plate = NULL, *field_art_record = NULL;
     int parts = 0;
-    int base = 0, count, n, value, has_password;
+    int base = 0, origin, count, n, value, has_password;
+    int variant_of_mod_card = 0;    /* a variant of a card another entry added: it has that card's name and pictures */
     unsigned stats, password = CARD_PASSWORD_NONE, entry_fusion_groups = 0;
     int entry_has_fusion_groups = 0;
+    int entry_finish = 0;   /* -1: as the card has it */
     int was_monster, stars_given = 0, logical_type;
     MonsterEffect read_effects[MONSTER_EFFECTS_MAX];
+    MonsterEffectEx read_effects_ex[MONSTER_EFFECTS_MAX];
     MonsterEffect *own_effects = NULL;
+    MonsterEffectEx *own_effects_ex = NULL;
     int effect_count;
     MonsterEffect read_card_effects[MONSTER_EFFECTS_MAX];
+    MonsterEffectEx read_card_effects_ex[MONSTER_EFFECTS_MAX];
     MonsterEffect *own_card_effects = NULL;
+    MonsterEffectEx *own_card_effects_ex = NULL;
     int card_effect_count, card_effect_replace = 0, card_effect_mode_given = 0;
     int ai_effect = 0, ai_effect_given = 0, spell_or_trap;
     unsigned int trap_threshold;
@@ -1579,18 +1618,24 @@ static void add_entry(const char *mod, const char *directory, int index, const J
         Mods_Note(mod, "cards[%d] is not an object", index);
         return;
     }
-    if (Json_TypeOf(copy) == JSON_STRING && !isdigit((unsigned char)*Json_String(copy, "")) ) {
-        base = retail_by_name(Json_String(copy, ""));
+    if (Json_TypeOf(copy) == JSON_STRING &&
+        (!isdigit((unsigned char)*Json_String(copy, "")) || strchr(Json_String(copy, ""), ':'))) {   /* a mod's id may start with a digit */
+        const char *text = Json_String(copy, "");
+        /* A variant may be of a card another entry added, named by its identity. */
+        base = !replace && Json_Member(entry, "variant_permille") && strchr(text, ':') ? mod_card_named(text)
+                                                                                     : retail_by_name(text);
     } else {
         /* narrow(): a "copy"/"replace" far past int range would otherwise
          * wrap into 1..CARD_COUNT and pass the check just below. */
         base = narrow(Json_Number(copy, 0));
     }
-    if (base < 1 || base > CARD_COUNT) {
-        Mods_Note(mod, "cards[%d]: \"%s\" must name a card of the disc, 1 to %d", index, replace ? "replace" : "copy",
-                  CARD_COUNT);
+    variant_of_mod_card = base > CARD_COUNT && base <= gCard_nCount && !replace && Json_Member(entry, "variant_permille");
+    if ((base < 1 || base > CARD_COUNT) && !variant_of_mod_card) {
+        Mods_Note(mod, "cards[%d]: \"%s\" must name a card of the disc, 1 to %d%s", index, replace ? "replace" : "copy",
+                  CARD_COUNT, Json_Member(entry, "variant_permille") ? ", or a card a mod added (\"mod-id:key\")" : "");
         return;
     }
+    origin = Cards_BaseId(base);   /* the card of the disc that base is, or is a copy of */
     if (replace && notes_only(entry)) {
         add_notes(mod, index, base, Json_Member(entry, "notes"));
         return;
@@ -1612,22 +1657,39 @@ static void add_entry(const char *mod, const char *directory, int index, const J
     }
     /* Left out, a copy has its base's monster effects and a replace keeps
      * the earlier one's; [] or null takes them away. */
-    effect_count = MonsterEffects_Read(mod, index, Json_Member(entry, "monster_effects"), read_effects);
+    effect_count = MonsterEffects_ReadEx(mod, index, Json_Member(entry, "monster_effects"), read_effects, read_effects_ex);
     if (effect_count > 0) {
         own_effects = malloc((size_t)effect_count * sizeof(*own_effects));
-        if (own_effects) memcpy(own_effects, read_effects, (size_t)effect_count * sizeof(*own_effects));
-        else effect_count = 0;
+        own_effects_ex = malloc((size_t)effect_count * sizeof(*own_effects_ex));
+        if (own_effects && own_effects_ex) {
+            memcpy(own_effects, read_effects, (size_t)effect_count * sizeof(*own_effects));
+            memcpy(own_effects_ex, read_effects_ex, (size_t)effect_count * sizeof(*own_effects_ex));
+        } else {
+            free(own_effects);
+            free(own_effects_ex);
+            own_effects = NULL;
+            own_effects_ex = NULL;
+            effect_count = 0;
+        }
     }
     /* A spell/trap's data-defined actions use the monster-effect action
      * vocabulary, but occur as the card is played or springs.  By default
      * they run after its normal (possibly aliased) retail effect; `replace`
      * suppresses that effect. */
-    card_effect_count = CardEffects_Read(mod, index, Json_Member(entry, "card_effects"), read_card_effects);
+    card_effect_count = CardEffects_ReadEx(mod, index, Json_Member(entry, "card_effects"), read_card_effects, read_card_effects_ex);
     if (card_effect_count > 0) {
         own_card_effects = malloc((size_t)card_effect_count * sizeof(*own_card_effects));
-        if (own_card_effects) memcpy(own_card_effects, read_card_effects,
-                                     (size_t)card_effect_count * sizeof(*own_card_effects));
-        else card_effect_count = 0;
+        own_card_effects_ex = malloc((size_t)card_effect_count * sizeof(*own_card_effects_ex));
+        if (own_card_effects && own_card_effects_ex) {
+            memcpy(own_card_effects, read_card_effects, (size_t)card_effect_count * sizeof(*own_card_effects));
+            memcpy(own_card_effects_ex, read_card_effects_ex, (size_t)card_effect_count * sizeof(*own_card_effects_ex));
+        } else {
+            free(own_card_effects);
+            free(own_card_effects_ex);
+            own_card_effects = NULL;
+            own_card_effects_ex = NULL;
+            card_effect_count = 0;
+        }
     }
     if (Json_Member(entry, "card_effects_mode")) {
         const char *mode = Json_String(Json_Member(entry, "card_effects_mode"), NULL);
@@ -1791,6 +1853,10 @@ static void add_entry(const char *mod, const char *directory, int index, const J
             }
         }
     }
+    if (variant_of_mod_card && !entry_has_fusion_groups) {
+        entry_fusion_groups = fusion_groups[base];
+        entry_has_fusion_groups = has_fusion_groups[base];
+    }
     /* Left out, the frame is the base's (its type's unless an earlier entry
      * chose one); "type" goes back to the type's. */
     frame = frames[base];
@@ -1839,6 +1905,15 @@ static void add_entry(const char *mod, const char *directory, int index, const J
     /* What View > Card passwords shows (passwords.h): a copy has none
      * unless it says, a replaced card keeps the disc's. */
     has_password = password_value && read_password(mod, index, password_value, &password);
+    /* The foil over the card in its view (card_foil.h): none unless the entry says; a replace that does not
+     * say leaves the card's. */
+    if (Json_Member(entry, "finish")) {
+        const char *finish = Json_String(Json_Member(entry, "finish"), "");
+        entry_finish = !strcmp(finish, "glossy") ? CARD_FINISH_GLOSSY : !strcmp(finish, "royal") ? CARD_FINISH_ROYAL : 0;
+        if (!entry_finish && *finish) Mods_Note(mod, "cards[%d]: \"finish\" is \"glossy\" or \"royal\"", index);
+    } else if (replace) {
+        entry_finish = -1;
+    }
     /* Artwork: PNGs relative to the mod's directory, shared by the entry's
      * cards; a card with a name of its own gets a title plate that says it.
      * One the mod's folder does not have may be a picture the game
@@ -1959,14 +2034,16 @@ static void add_entry(const char *mod, const char *directory, int index, const J
         if (n == 1 && (value < 0 || value > CARD_COUNT))
             Mods_Note(mod, "cards[%d]: \"effect\" must name a card of the disc", index);
         effect_ids[id] = (unsigned short)(value >= 1 && value <= CARD_COUNT ? value : Cards_EffectId(base));
-        gCard_awBaseId[id] = (unsigned short)base;
+        gCard_awBaseId[id] = (unsigned short)origin;
         gCard_asNameSortKey[id - 1] = gCard_asNameSortKey[base - 1];
     own:
         if (effect_count >= 0) {
             monster_effects[id] = own_effects;
+            monster_effects_ex[id] = own_effects_ex;
             monster_effect_counts[id] = (unsigned char)effect_count;
         } else if (!replace) {
             monster_effects[id] = monster_effects[base];
+            monster_effects_ex[id] = monster_effects_ex[base];
             monster_effect_counts[id] = monster_effect_counts[base];
         }
         /* Only a Magic or Trap card is played or springs: on any other
@@ -1979,17 +2056,21 @@ static void add_entry(const char *mod, const char *directory, int index, const J
                 Mods_Note(mod, "cards[%d]: \"card_effects\", \"card_effects_mode\" and \"ai_effect\" "
                           "only work for a Magic or Trap card", index);
             free(own_card_effects);
+            free(own_card_effects_ex);
             own_card_effects = NULL;
+            own_card_effects_ex = NULL;
             card_effect_count = 0;
             card_effect_replace = card_effect_mode_given = ai_effect_given = 0;
             ai_effect_ids[id] = 0;
         }
         if (card_effect_count >= 0) {
             card_effects[id] = own_card_effects;
+            card_effects_ex[id] = own_card_effects_ex;
             card_effect_counts[id] = (unsigned char)card_effect_count;
             card_effect_replaces[id] = (unsigned char)card_effect_replace;
         } else if (!replace && spell_or_trap) {
             card_effects[id] = card_effects[base];
+            card_effects_ex[id] = card_effects_ex[base];
             card_effect_counts[id] = card_effect_counts[base];
             card_effect_replaces[id] = card_effect_replaces[base];
         }
@@ -2016,16 +2097,19 @@ static void add_entry(const char *mod, const char *directory, int index, const J
         frames[id] = frame;
         snprintf(frame_style_names[id], sizeof(frame_style_names[id]), "%s", frame_style);
         tag_masks[id] = tags;
-        names[id] = name && *name ? encode_name(mod, name, n, id) : NULL;
-        descriptions[id] = description && *description ? encode_description(mod, description, id) : NULL;
+        if (entry_finish >= 0) card_finishes[id] = (unsigned char)entry_finish;
+        names[id] = name && *name ? encode_name(mod, name, n, id) : variant_of_mod_card ? names[base] : NULL;
+        descriptions[id] = description && *description ? encode_description(mod, description, id)
+                           : variant_of_mod_card ? descriptions[base] : NULL;
         add_notes(mod, index, id, Json_Member(entry, "notes"));
         /* Reset as names and descriptions are, so a later mod's entry for
          * the same card without one does not keep an earlier mod's. */
         own_password[id] = (unsigned char)(has_password != 0);
         if (has_password) passwords[id] = password;
-        art_handles[id] = parts ? art_handle : 0;
-        art_parts[id] = (unsigned char)parts;
-        field_art_records[id] = field_art_record;
+        art_handles[id] = parts ? art_handle : variant_of_mod_card ? art_handles[base] : 0;
+        art_parts[id] = (unsigned char)(parts ? parts : variant_of_mod_card ? art_parts[base] : 0);
+        field_art_records[id] = field_art_record ? field_art_record : variant_of_mod_card ? field_art_records[base] : NULL;
+        plate_pictures[id] = title ? 1 : variant_of_mod_card && !(name && *name) ? plate_pictures[base] : 0;
         if (title) {
             plates[id] = title;
         } else if (name && *name && (!named_plate || strstr(name, "{n}") || strstr(name, "{id}"))) {
@@ -2050,8 +2134,8 @@ static void add_entry(const char *mod, const char *directory, int index, const J
         } else {
             /* Neither: the plate goes with the name, so a later mod's
              * replace that gives none shows the card's own name on the
-             * picture too, not an earlier mod's plate. */
-            plates[id] = NULL;
+             * picture too, not an earlier mod's plate. A variant of a card a mod added has its plate. */
+            plates[id] = variant_of_mod_card ? plates[base] : NULL;
         }
         if (replace) {
             if (Json_Member(entry, "variant_permille") || Json_Member(entry, "variant_label"))
@@ -2063,6 +2147,12 @@ static void add_entry(const char *mod, const char *directory, int index, const J
             context->use[id] = 0;
             continue;
         }
+        if (variant_of_mod_card) {
+            /* A mistake (noted) in a variant of a card a mod added: the card is there, with that card's look, but it
+             * is won by no share (the shares are of the disc's cards). */
+            context->use[id] = 0;
+            continue;
+        }
         context->use[id] = (unsigned char)((Json_Bool(Json_Member(entry, "drops"), 1) ? 1 : 0) |
                                            (Json_Bool(Json_Member(entry, "opponents"), 0) ? 2 : 0));
         if (context->use[id] & 1) context->use_count[CARDS_USE_DROP][base]++;
@@ -2070,11 +2160,11 @@ static void add_entry(const char *mod, const char *directory, int index, const J
     }
     if (replace) {
         char text[128];
-        retail_name(base, text, sizeof(text));
+        retail_name(origin, text, sizeof(text));
         say("%s: card %d %s replaced", mod, base, text);
     } else if (count) {
         char text[128];
-        retail_name(base, text, sizeof(text));
+        retail_name(origin, text, sizeof(text));
         say("%s: cards %d-%d are copies of %d %s", mod, gCard_nCount - count + 1, gCard_nCount, base, text);
     }
 }
@@ -2089,6 +2179,15 @@ static void count_mod(const char *mod, const char *directory, const struct JsonV
     entries_total += (unsigned)Json_Count(cards);
 }
 
+/* The pass an entry is made in: a variant (a copy with "variant_permille") in the second, after every other card
+ * of every mod, so that the cards the mods add follow the disc's without a gap and a variant can be of any of
+ * them; the rest in the first. */
+static int entry_pass(const struct JsonValue *entry)
+{
+    return Json_TypeOf(entry) == JSON_OBJECT && !Json_Member(entry, "replace") && Json_Member(entry, "variant_permille")
+               ? 1 : 0;
+}
+
 static void add_mod(const char *mod, const char *directory, const struct JsonValue *cards, void *context)
 {
     BuildContext *build = context;
@@ -2096,6 +2195,7 @@ static void add_mod(const char *mod, const char *directory, const struct JsonVal
     int i;
     build->missing_art = 0;
     for (i = 0, entry = Json_At(cards, 0); entry; i++, entry = Json_Next(entry)) {
+        if (entry_pass(entry) != build->pass) continue;
         add_entry(mod, directory, i, entry, build);
         Loading_Step("Cards", ++entries_done, entries_total);
     }
@@ -2112,27 +2212,33 @@ static void add_mod(const char *mod, const char *directory, const struct JsonVal
  * family queries. */
 static void build_family_index(void)
 {
-    int id, base, total = 0, fill[CARD_ID_END];
+    int id, base, total = 0;
+    int *fill;
     for (id = CARD_ID_END; id <= gCard_nCount; id++) {
         if (variant_base[id]) total++;
     }
     memset(family_start, 0, sizeof(family_start));
     if (!total) return;
-    for (id = CARD_ID_END; id <= gCard_nCount; id++) {
-        if (variant_base[id]) family_start[variant_base[id] + 1]++;
-    }
-    for (base = 1; base <= CARD_COUNT; base++) {
-        family_start[base + 1] = (unsigned short)(family_start[base + 1] + family_start[base]);
-        fill[base] = family_start[base];
-    }
+    fill = malloc(((size_t)gCard_nCount + 2) * sizeof(*fill));
     family_members = malloc((size_t)total * sizeof(unsigned short));
-    if (!family_members) {
+    if (!fill || !family_members) {
+        free(fill);
+        free(family_members);
+        family_members = NULL;
         memset(family_start, 0, sizeof(family_start));   /* no variants: every card stays itself */
         return;
     }
     for (id = CARD_ID_END; id <= gCard_nCount; id++) {
+        if (variant_base[id]) family_start[variant_base[id] + 1]++;
+    }
+    for (base = 1; base <= gCard_nCount; base++) {
+        family_start[base + 1] = (unsigned short)(family_start[base + 1] + family_start[base]);
+        fill[base] = family_start[base];
+    }
+    for (id = CARD_ID_END; id <= gCard_nCount; id++) {
         if (variant_base[id]) family_members[fill[variant_base[id]]++] = (unsigned short)id;
     }
+    free(fill);
 }
 
 void Cards_Build(void)
@@ -2155,6 +2261,9 @@ void Cards_Build(void)
     context = calloc(1, sizeof(*context));
     if (!context) return;
     Mods_VisitCards(count_mod, NULL);
+    context->pass = 0;
+    Mods_VisitCards(add_mod, context);
+    context->pass = 1;
     Mods_VisitCards(add_mod, context);
     Mods_SetCardResolver(Cards_FindIdentity);
     Mods_SetOverlapCards(overlap_card, Cards_NameUtf8, overlap_card_info);
@@ -2421,7 +2530,14 @@ static int row_full(int id, unsigned char *out, int *labelled)
     return units;
 }
 
-static int row_scroll_id, row_scroll_offset, row_scroll_wait;
+/* The cursor row's scroll (cards.h): which card's name scrolls, the letter it
+ * starts at and the frames waited since the last step. Kept in a state
+ * ("row-scroll"), so that a load in Build Deck goes on from the letter the
+ * saving game showed, not from the start of the name. */
+typedef struct RowScroll {
+    int id, offset, wait;
+} RowScroll;
+static RowScroll row_scroll;
 
 const unsigned char *Cards_RowNameText(int id)
 {
@@ -2435,7 +2551,7 @@ const unsigned char *Cards_RowNameText(int id)
     /* A name no longer than the row is the game's own, unless a label goes with it; a longer name of the cursor
        row is a window of it. */
     if (!units || (!labelled && !(row_names == 2 && units > ROW_LETTERS))) return NULL;
-    skip = row_names == 2 && id == row_scroll_id && units > ROW_LETTERS ? row_scroll_offset : 0;
+    skip = row_names == 2 && id == row_scroll.id && units > ROW_LETTERS ? row_scroll.offset : 0;
     if (skip > units - ROW_LETTERS) skip = units - ROW_LETTERS;
     out = buffers[next++ % ROW_NAME_BUFFERS];
     for (p = full; skip > 0 && *p != 0xFF; skip--) p += *p >= 0xF1 && *p <= 0xF5 ? 2 : 1;
@@ -2451,22 +2567,32 @@ const unsigned char *Cards_RowNameText(int id)
 int Cards_RowScroll(int id)
 {
     unsigned char full[ROW_FULL_SIZE];
-    int labelled, last, was = row_scroll_offset;
-    if (id != row_scroll_id) {
-        row_scroll_id = id;
-        row_scroll_offset = 0;
-        row_scroll_wait = 0;
+    int labelled, last, was = row_scroll.offset;
+    if (id != row_scroll.id) {
+        row_scroll.id = id;
+        row_scroll.offset = 0;
+        row_scroll.wait = 0;
         return was != 0;   /* the row that scrolled is made plain again */
     }
     last = (id ? row_full(id, full, &labelled) : 0) - ROW_LETTERS;
     if (last <= 0) return 0;
-    row_scroll_wait++;
-    if (row_scroll_wait < (row_scroll_offset == 0 ? ROW_PAUSE_START : row_scroll_offset >= last ? ROW_PAUSE_END : ROW_STEP)) {
+    row_scroll.wait++;
+    if (row_scroll.wait < (row_scroll.offset == 0 ? ROW_PAUSE_START : row_scroll.offset >= last ? ROW_PAUSE_END : ROW_STEP)) {
         return 0;
     }
-    row_scroll_wait = 0;
-    row_scroll_offset = row_scroll_offset >= last ? 0 : row_scroll_offset + 1;
+    row_scroll.wait = 0;
+    row_scroll.offset = row_scroll.offset >= last ? 0 : row_scroll.offset + 1;
     return 1;
+}
+
+/* The scroll in a state: an older state has no chunk, and the scroll starts
+ * over, as it did before this was kept. */
+void Cards_RowScrollState(MemoriesState *state)
+{
+    MemoriesStateField field = {&row_scroll, sizeof(row_scroll)};
+    if (!Memories_StateChunk(state, "row-scroll", &field, 1) && Memories_StateLoading(state)) {
+        row_scroll.id = row_scroll.offset = row_scroll.wait = 0;
+    }
 }
 
 void Cards_MarkSeen(int id)
@@ -2642,6 +2768,8 @@ static int art_of(int id, int part)
 {
     if (!Cards_Valid(id)) return 0;
     if (art_parts[id] & part) return id;
+    /* A variant of a card a mod added that gives only the other picture. */
+    if (variant_base[id] && art_parts[variant_base[id]] & part) return variant_base[id];
     return art_parts[Cards_BaseId(id)] & part ? Cards_BaseId(id) : 0;
 }
 
@@ -2732,6 +2860,18 @@ void Cards_OverrideArt(int id, const unsigned char *record, const unsigned char 
     override_plate = plate;
 }
 
+int Cards_ArtOverrideFired(void)
+{
+    return override_fired;
+}
+
+int Cards_HasTitlePicture(int id)
+{
+    if (!Cards_Valid(id)) return 0;
+    if (!plates[id]) id = Cards_BaseId(id);
+    return plates[id] && plate_pictures[id];
+}
+
 int Cards_ArtOverridden(void)
 {
     int fired = override_fired;
@@ -2798,7 +2938,7 @@ int Cards_VariantOf(int id)
 
 int Cards_VariantCount(int base)
 {
-    if (!family_members || base < CARD_ID_FIRST || base > CARD_COUNT) return 0;
+    if (!family_members || base < CARD_ID_FIRST || base > gCard_nCount) return 0;
     return family_start[base + 1] - family_start[base];
 }
 
@@ -2834,10 +2974,15 @@ int Cards_FamilyCopies(const unsigned char *quantities, int id)
     return copies;
 }
 
+int Cards_Finish(int id)
+{
+    return Cards_Valid(id) ? card_finishes[id] : 0;
+}
+
 int Cards_PickVariant(int id, int use)
 {
     int first, count, pick;
-    if (use < 0 || use > 1 || id < CARD_ID_FIRST || id > CARD_COUNT) return id;
+    if (use < 0 || use > 1 || id < CARD_ID_FIRST || id > gCard_nCount) return id;
     /* The card's own variants first, each by its chance: one random number
      * apiece, and none for a card without any. */
     count = Cards_VariantCount(id);
@@ -2846,7 +2991,7 @@ int Cards_PickVariant(int id, int use)
         if (use == CARDS_USE_OPPONENT && !variant_opponents[variant]) continue;
         if ((unsigned)Memories_Rand() % 1000u < variant_permille[variant]) return variant;
     }
-    if (!variants[use]) return id;
+    if (!variants[use] || id > CARD_COUNT) return id;   /* the copies that take a card's place are of the disc's */
     first = variant_start[use][id];
     count = variant_start[use][id + 1] - first;
     if (!count) return id;

@@ -14,6 +14,12 @@ typedef struct {
     uint16_t bits;
     int x, y; /* where it is now */
 } Finger;
+/* A finger while the layout is edited: what it went down on, and where. */
+typedef struct {
+    int used, control, button; /* the edit's control, the button it drags: -1 none */
+    uint64_t id;
+    int x, y, grab_x, grab_y; /* where it is, and from it to the piece's middle */
+} EditFinger;
 
 /* PS1 pad bits, as Platform_Pad reports them. */
 static const uint16_t bits_of[TOUCH_BUTTONS] = {
@@ -26,13 +32,73 @@ static int mode, style, touched, blocked, width, height, top;
 static float density; /* window pixels per dp, 0 unknown (TouchPad_SetDensity) */
 static int rects[TOUCH_BUTTONS][4]; /* all 0: not in this style */
 /* A button's width, and how far from their middles the D-pad and the face
- * buttons take a touch. */
-static int unit, reach, dpad_x, dpad_y, face_x, face_y;
+ * buttons take a touch; the percent of it each has in the player's layout. */
+static int unit, reach, dpad_x, dpad_y, face_x, face_y, dpad_size, face_size;
 static Finger fingers[FINGERS];
 static uint16_t held, tapped, presses;
 /* MENU, STATES and SPEED (TOUCH_MENU on): held now, and taps not yet taken. */
 #define TOP_ROW(button) ((button) >= TOUCH_MENU)
 static int row_down[TOUCH_BUTTONS], row_taps[TOUCH_BUTTONS];
+
+/* The player's own layout (touch_pad.h, TouchPad_LayoutWord): one int for
+ * each button, style and orientation, 0 untouched, else 1 + cx (10 bits),
+ * cy (10 bits) and size (9 bits), cx and cy the middle in thousandths of the
+ * window's width and height and size the percent of the button's own size.
+ * The D-pad is one piece, kept under TOUCH_UP's word (its ring is centred on
+ * the four arrows), and so is the face buttons' (under TOUCH_TRIANGLE's): the
+ * art draws them round their middle, and a slide goes by the angle from it. */
+#define LAYOUT_STYLES 2
+#define LAYOUT_ORIENTATIONS 2
+static int layout_words[LAYOUT_STYLES][LAYOUT_ORIENTATIONS][TOUCH_BUTTONS];
+#define LAYOUT_COORD_BITS 10
+#define LAYOUT_SIZE_BITS 9
+#define LAYOUT_COORD_MAX ((1 << LAYOUT_COORD_BITS) - 1)
+#define LAYOUT_SIZE_MIN 50
+#define LAYOUT_SIZE_MAX 250
+
+static int orientation(int w, int h) { return h > w; }
+static int editing;
+static void lay_out(void);
+static void apply_layout(void);
+
+/* A word's fields, or -1 each when it is out of range (0 is untouched). */
+static void layout_fields(int word, int *cx, int *cy, int *size)
+{
+    *cx = *cy = *size = -1;
+    if (word <= 0) return;
+    {
+        int fields = word - 1, most = (fields >> 2 * LAYOUT_COORD_BITS) + LAYOUT_SIZE_MIN;
+        if (most < LAYOUT_SIZE_MIN || most > LAYOUT_SIZE_MAX) return;
+        *cx = fields & LAYOUT_COORD_MAX;
+        *cy = fields >> LAYOUT_COORD_BITS & LAYOUT_COORD_MAX;
+        *size = most;
+    }
+}
+
+static int layout_word(int cx, int cy, int size)
+{
+    if (size < LAYOUT_SIZE_MIN) size = LAYOUT_SIZE_MIN;
+    if (size > LAYOUT_SIZE_MAX) size = LAYOUT_SIZE_MAX;
+    return TOUCH_LAYOUT_WORD(cx < 0 ? 0 : cx > LAYOUT_COORD_MAX ? LAYOUT_COORD_MAX : cx,
+                            cy < 0 ? 0 : cy > LAYOUT_COORD_MAX ? LAYOUT_COORD_MAX : cy, size);
+}
+
+int TouchPad_LayoutWord(int style, int portrait, TouchButton button)
+{
+    if (button >= TOUCH_BUTTONS || style < 0 || style >= LAYOUT_STYLES || portrait < 0 || portrait >= LAYOUT_ORIENTATIONS)
+        return 0;
+    return layout_words[style][portrait][button];
+}
+
+void TouchPad_SetLayoutWord(int style, int portrait, TouchButton button, int word)
+{
+    int cx, cy, size;
+    if (button >= TOUCH_BUTTONS || style < 0 || style >= LAYOUT_STYLES || portrait < 0 || portrait >= LAYOUT_ORIENTATIONS)
+        return;
+    layout_fields(word, &cx, &cy, &size);
+    layout_words[style][portrait][button] = cx < 0 ? 0 : layout_word(cx, cy, size);
+    lay_out();
+}
 
 uint16_t TouchPad_Bit(TouchButton button) { return button < TOUCH_BUTTONS ? bits_of[button] : 0; }
 
@@ -157,7 +223,136 @@ static void lay_out(void)
     memset(rects, 0, sizeof(rects));
     if (style == TOUCH_STYLE_SIMPLE) lay_out_simple(button_size());
     else lay_out_game(button_size());
+    apply_layout();
 }
+
+static void lay_out(void);
+
+static TouchButton piece_of(TouchButton button);
+static void piece_centre(TouchButton piece, int *x, int *y);
+
+/* How far a piece moves for its middle to come to x, y, or as near as keeps
+ * every button of it whole in the window below the bar. 0 when the piece is
+ * larger than the window. */
+static int piece_shift(TouchButton piece, int x, int y, int *dx, int *dy)
+{
+    int i, lowest = top > 0 ? top : 0, ox, oy, x0 = 1 << 30, y0 = 1 << 30, x1 = -(1 << 30), y1 = -(1 << 30);
+    piece_centre(piece, &ox, &oy);
+    for (i = 0; i < TOUCH_BUTTONS; i++) {
+        const int *r = rects[i];
+        if (piece_of((TouchButton)i) != piece || !r[2]) continue;
+        if (r[0] < x0) x0 = r[0];
+        if (r[1] < y0) y0 = r[1];
+        if (r[0] + r[2] > x1) x1 = r[0] + r[2];
+        if (r[1] + r[3] > y1) y1 = r[1] + r[3];
+    }
+    if (x1 < x0 || x1 - x0 > width || y1 - y0 > height - lowest) return 0;
+    *dx = x - ox;
+    *dy = y - oy;
+    if (x1 + *dx > width) *dx = width - x1;
+    if (x0 + *dx < 0) *dx = -x0;
+    if (y1 + *dy > height) *dy = height - y1;
+    if (y0 + *dy < lowest) *dy = lowest - y0;
+    return 1;
+}
+
+/* The pieces the layout is edited as: the D-pad (its four arrows and its
+ * ring, under TOUCH_UP's word), the face buttons' (under TOUCH_TRIANGLE's),
+ * and every other button alone. */
+static TouchButton piece_of(TouchButton button)
+{
+    if (button <= TOUCH_RIGHT) return TOUCH_UP;
+    if (button >= TOUCH_TRIANGLE && button <= TOUCH_SQUARE) return TOUCH_TRIANGLE;
+    return button;
+}
+
+/* The middle of a piece: the average of its buttons' middles, which is the
+ * D-pad's and the face buttons' ring centres (the ring is drawn round them,
+ * and a slide goes by the angle from them), or a lone button's own. */
+static void piece_centre(TouchButton piece, int *x, int *y)
+{
+    int i, n = 0, sx = 0, sy = 0;
+    for (i = 0; i < TOUCH_BUTTONS; i++) {
+        if (piece_of((TouchButton)i) != piece || !rects[i][2]) continue;
+        sx += rects[i][0] + rects[i][2] / 2;
+        sy += rects[i][1] + rects[i][3] / 2;
+        n++;
+    }
+    *x = n ? sx / n : 0;
+    *y = n ? sy / n : 0;
+}
+
+/* A piece scaled about its middle by a percent: every button of it, but a
+ * button at least a finger's across (half a button: its hit box is larger),
+ * so a piece cannot shrink to nothing. */
+static void scale_piece(TouchButton piece, int percent)
+{
+    int i, least = button_size() / 2, ox, oy;
+    if (percent < LAYOUT_SIZE_MIN) percent = LAYOUT_SIZE_MIN;
+    if (percent > LAYOUT_SIZE_MAX) percent = LAYOUT_SIZE_MAX;
+    piece_centre(piece, &ox, &oy);
+    for (i = 0; i < TOUCH_BUTTONS; i++) {
+        int *r = rects[i];
+        if (piece_of((TouchButton)i) != piece || !r[2]) continue;
+        r[0] = ox + (r[0] - ox) * percent / 100;
+        r[1] = oy + (r[1] - oy) * percent / 100;
+        r[2] = r[2] * percent / 100 > least ? r[2] * percent / 100 : least;
+        r[3] = r[3] * percent / 100 > least ? r[3] * percent / 100 : least;
+    }
+}
+
+/* The player's layout put over the style's own (the one function that lays
+ * the pad out): each piece with a word is scaled about its middle and moved
+ * to the word's place, or as near as keeps it whole in the window (a word
+ * made on another screen), and no larger than fits there. One without a word
+ * is exactly as the style laid it. */
+static void apply_layout(void)
+{
+    int portrait = orientation(width, height), b, i;
+    dpad_size = face_size = 100;
+    for (b = 0; b < TOUCH_BUTTONS; b++) {
+        int cx, cy, size, dx, dy, fits, was[TOUCH_BUTTONS][4];
+        if (piece_of((TouchButton)b) != (TouchButton)b || !rects[b][2]) continue;
+        layout_fields(TouchPad_LayoutWord(style, portrait, (TouchButton)b), &cx, &cy, &size);
+        if (cx < 0) continue;
+        memcpy(was, rects, sizeof(was));
+        for (;; size -= 10) {
+            scale_piece((TouchButton)b, size);
+            fits = piece_shift((TouchButton)b, (cx * width + 500) / 1000, (cy * height + 500) / 1000, &dx, &dy);
+            if (fits || size <= LAYOUT_SIZE_MIN) break;
+            memcpy(rects, was, sizeof(was));
+        }
+        if (!fits) {
+            memcpy(rects, was, sizeof(was));
+            continue;
+        }
+        for (i = 0; i < TOUCH_BUTTONS; i++) {
+            if (piece_of((TouchButton)i) != (TouchButton)b || !rects[i][2]) continue;
+            rects[i][0] += dx;
+            rects[i][1] += dy;
+        }
+        if (b == TOUCH_UP) {
+            piece_centre(TOUCH_UP, &dpad_x, &dpad_y);
+            dpad_size = size;
+        } else if (b == TOUCH_TRIANGLE) {
+            piece_centre(TOUCH_TRIANGLE, &face_x, &face_y);
+            face_size = size;
+        }
+    }
+}
+
+/* Whether the player made a layout for the style and the way the window is
+ * held: what only such a layout needs is done for no other. */
+static int laid_by_player(void)
+{
+    int i;
+    for (i = 0; i < TOUCH_BUTTONS; i++)
+        if (layout_words[style][orientation(width, height)][i]) return 1;
+    return 0;
+}
+
+static void place_edit_row(void);
+static void edit_regrip(void);
 
 int TouchPad_SetDensity(float pixels_per_dp)
 {
@@ -174,6 +369,7 @@ int TouchPad_Layout(int window_w, int window_h, int bar)
     height = window_h;
     top = bar;
     lay_out();
+    if (editing) place_edit_row();
     return TouchPad_Shown();
 }
 
@@ -201,7 +397,7 @@ void TouchPad_Centre(int face, int *x, int *y)
 }
 
 int TouchPad_Unit(void) { return unit; }
-int TouchPad_RingRadius(void) { return reach; }
+int TouchPad_RingRadius(int face) { return reach * (face ? face_size : dpad_size) / 100; }
 int TouchPad_Style(void) { return style; }
 
 static long distance2(int x, int y, int cx, int cy) { return (long)(x - cx) * (x - cx) + (long)(y - cy) * (y - cy); }
@@ -226,9 +422,18 @@ static int in_button(TouchButton button, int x, int y)
 static Zone zone_at(int x, int y, TouchButton *button)
 {
     TouchButton b;
-    long within = (long)reach * reach, best = -1;
-    if (distance2(x, y, dpad_x, dpad_y) <= within) return ZONE_DPAD;
-    if (distance2(x, y, face_x, face_y) <= within) return ZONE_FACE;
+    long dpad = TouchPad_RingRadius(0), face = TouchPad_RingRadius(1), best = -1;
+    /* A button the player put inside a reach is still that button. */
+    for (b = TOUCH_L1; laid_by_player() && b < TOUCH_BUTTONS; b++) {
+        const int *r = rects[b];
+        long d = distance2(x, y, r[0] + r[2] / 2, r[1] + r[3] / 2);
+        if (!r[2] || x < r[0] || y < r[1] || x >= r[0] + r[2] || y >= r[1] + r[3] || (best >= 0 && d >= best)) continue;
+        *button = b;
+        best = d;
+    }
+    if (best >= 0) return ZONE_BUTTON;
+    if (distance2(x, y, dpad_x, dpad_y) <= dpad * dpad) return ZONE_DPAD;
+    if (distance2(x, y, face_x, face_y) <= face * face) return ZONE_FACE;
     for (b = TOUCH_L1; b < TOUCH_BUTTONS; b++) {
         long d;
         if (!rects[b][2] || !in_button(b, x, y)) continue;
@@ -258,7 +463,7 @@ static uint16_t press_at(const Finger *finger, int x, int y)
     switch (finger->zone) {
     case ZONE_DPAD:
         length = sqrt((double)dx * dx + (double)dy * dy);
-        if (length < unit * 0.3) return 0; /* the middle presses nothing */
+        if (length < unit * 0.3 * dpad_size / 100) return 0; /* the middle presses nothing */
         c = dx / length;
         s = dy / length;
         if (c > 0.383) out |= bits_of[TOUCH_RIGHT]; /* 67.5 degrees each way */
@@ -267,7 +472,8 @@ static uint16_t press_at(const Finger *finger, int x, int y)
         if (s < -0.383) out |= bits_of[TOUCH_UP];
         return out;
     case ZONE_FACE:
-        if (distance2(x, y, face_x, face_y) > (long)unit * unit * 9) return 0; /* slid well away */
+        best = (long)unit * 3 * face_size / 100;
+        if (distance2(x, y, face_x, face_y) > best * best) return 0; /* slid well away */
         for (i = 0; i < 4; i++) {
             const int *r = rects[face[i]];
             long d = distance2(x, y, r[0] + r[2] / 2, r[1] + r[3] / 2);
@@ -353,13 +559,14 @@ int TouchPad_TakeSpeed(void) { return take(TOUCH_SPEED); }
 
 /* The inner edges of the D-pad's and the face buttons' reach and of the
  * buttons at the sides; Simple's top row, in the middle, is left to
- * TouchPad_TopRowBottom. */
+ * TouchPad_TopRowBottom. None (0) when the player's own layout leaves less
+ * than a third of the window between them: what is drawn there goes over it. */
 int TouchPad_FreeSpan(int *left, int *right)
 {
     int i, grow = unit * 15 / 100;
     if (!TouchPad_Shown()) return 0;
-    *left = dpad_x + reach; /* zone_at */
-    *right = face_x - reach;
+    *left = dpad_x + TouchPad_RingRadius(0); /* zone_at */
+    *right = face_x - TouchPad_RingRadius(1);
     for (i = 0; i < TOUCH_BUTTONS; i++) {
         const int *r = rects[i];
         if (!r[2] || (style == TOUCH_STYLE_SIMPLE && TOP_ROW(i))) continue;
@@ -369,13 +576,14 @@ int TouchPad_FreeSpan(int *left, int *right)
             *right = r[0] - grow;
         }
     }
-    return 1;
+    return !laid_by_player() || *right - *left >= width / 3;
 }
 
 int TouchPad_TopRowBottom(void)
 {
     int grow = unit * 15 / 100, h = rects[TOUCH_MENU][3];
     if (!TouchPad_Shown() || style != TOUCH_STYLE_SIMPLE) return 0;
+    if (laid_by_player() && rects[TOUCH_MENU][1] > top + (height - top) / 4) return 0; /* the player took it off the top */
     return rects[TOUCH_MENU][1] + h + (h < unit ? (unit - h) / 2 : 0) + grow; /* in_button's reach */
 }
 
@@ -390,7 +598,310 @@ int TouchPad_OtherInput(void)
 int TouchPad_Covers(int x, int y)
 {
     TouchButton button;
+    if (editing) return TouchPad_Shown(); /* every touch in the window is the edit's */
     return TouchPad_Shown() && zone_at(x, y, &button) != ZONE_NONE;
+}
+
+/* --- editing the layout ----------------------------------------------- */
+
+/* The edit's own: the button selected (a piece's first button), whether the
+ * last edit kept the layout, the words as EditBegin found them (Cancel puts
+ * them back), the edit's fingers, and the pinch's base (the two fingers'
+ * distance and the piece's size then). */
+static int edit_selected = -1, edit_kept;
+static int edit_begin_words[LAYOUT_STYLES][LAYOUT_ORIENTATIONS][TOUCH_BUTTONS];
+static EditFinger edit_fingers[FINGERS];
+static int pinch_distance = -1, pinch_size, edit_row_y;
+
+int TouchPad_Editing(void) { return editing; }
+
+int TouchPad_EditBegin(void)
+{
+    if (editing) return 0;
+    release_all(); /* nothing the pad held is pressed by the edit */
+    memset(edit_fingers, 0, sizeof(edit_fingers));
+    memcpy(edit_begin_words, layout_words, sizeof(layout_words));
+    editing = 1;
+    edit_selected = -1;
+    edit_kept = 0;
+    pinch_distance = -1;
+    place_edit_row();
+    return 1;
+}
+
+int TouchPad_EditEnd(int keep)
+{
+    if (!editing) return 0;
+    if (!keep) memcpy(layout_words, edit_begin_words, sizeof(layout_words));
+    editing = 0;
+    edit_kept = keep != 0;
+    edit_selected = -1;
+    pinch_distance = -1;
+    memset(edit_fingers, 0, sizeof(edit_fingers));
+    lay_out();
+    return 1;
+}
+
+int TouchPad_TakeKept(void)
+{
+    int kept = edit_kept;
+    edit_kept = 0;
+    return kept;
+}
+
+int TouchPad_EditSelected(TouchButton button)
+{
+    return editing && edit_selected >= 0 && button < TOUCH_BUTTONS && (int)piece_of(button) == edit_selected;
+}
+
+/* The controls' row and the hint under it go where they cover the least of
+ * the buttons as the edit finds them, the highest such place: one under the
+ * row could not be taken hold of. */
+static void place_edit_row(void)
+{
+    int s = button_size(), x, y, w, h, i, right, tall, step = s / 4 > 0 ? s / 4 : 1;
+    long best = -1;
+    edit_row_y = top + s / 2;
+    TouchPad_EditControlRect(TOUCH_EDIT_LARGER, &x, &y, &w, &h);
+    right = x + w;
+    TouchPad_EditControlRect(TOUCH_EDIT_DONE, &x, &y, &w, &h);
+    tall = h * 9 / 4;
+    for (y = top + s / 2; y + tall <= height; y += step) {
+        long covered = 0;
+        for (i = 0; i < TOUCH_BUTTONS; i++) {
+            const int *r = rects[i];
+            int x0 = r[0] > x ? r[0] : x, x1 = r[0] + r[2] < right ? r[0] + r[2] : right;
+            int y0 = r[1] > y ? r[1] : y, y1 = r[1] + r[3] < y + tall ? r[1] + r[3] : y + tall;
+            if (r[2] && x1 > x0 && y1 > y0) covered += (long)(x1 - x0) * (y1 - y0);
+        }
+        if (best >= 0 && covered >= best) continue;
+        best = covered;
+        edit_row_y = y;
+    }
+    if (best < 0) edit_row_y = height > tall ? height - tall : 0; /* a window hardly taller than the row */
+}
+
+int TouchPad_EditControlRect(TouchEditControl control, int *x, int *y, int *w, int *h)
+{
+    int s = button_size(), gap = s / 5, total, left;
+    if (!editing || control < 0 || control >= TOUCH_EDIT_CONTROLS) return 0;
+    *w = s * 21 / 20 > 1 ? s * 21 / 20 : 1;
+    *h = s * 3 / 5 > 1 ? s * 3 / 5 : 1;
+    total = TOUCH_EDIT_CONTROLS * *w + (TOUCH_EDIT_CONTROLS - 1) * gap;
+    left = width / 2 - total / 2;
+    *x = left + (int)control * (*w + gap);
+    *y = edit_row_y;
+    return 1;
+}
+
+static const char *const edit_names[TOUCH_EDIT_CONTROLS] = {"Done", "Cancel", "Reset", "-", "+"};
+
+const char *TouchPad_EditControlName(TouchEditControl control)
+{
+    return control >= 0 && control < TOUCH_EDIT_CONTROLS ? edit_names[control] : "";
+}
+
+int TouchPad_EditHint(const char **hint)
+{
+    static const char text[] = "Drag a button. Pinch or - + to resize.";
+    *hint = text;
+    return editing;
+}
+
+/* The selected piece's place and size as its word says them, or as the layout
+ * has them when it is untouched: the middle in thousandths, the size in
+ * percent. 0 when nothing is selected. */
+static int edit_piece(int *cx, int *cy, int *size)
+{
+    TouchButton piece;
+    if (edit_selected < 0) return 0;
+    piece = piece_of((TouchButton)edit_selected);
+    layout_fields(TouchPad_LayoutWord(style, orientation(width, height), piece), cx, cy, size);
+    if (*cx < 0) {
+        piece_centre(piece, cx, cy);
+        *cx = width > 0 ? (*cx * 1000 + width / 2) / width : 0;
+        *cy = height > 0 ? (*cy * 1000 + height / 2) / height : 0;
+        *size = 100;
+    }
+    return 1;
+}
+
+static void edit_set_piece(int cx, int cy, int size)
+{
+    if (edit_selected < 0) return;
+    TouchPad_SetLayoutWord(style, orientation(width, height), piece_of((TouchButton)edit_selected),
+                           layout_word(cx, cy, size));
+}
+
+/* A step of the - and + controls: a tenth of the piece's own size, within
+ * 50% and 250% of it. */
+static int edit_resize(int larger)
+{
+    int cx, cy, size, was;
+    if (!edit_piece(&cx, &cy, &was)) return 0;
+    size = was + (larger ? 10 : -10);
+    if (size < LAYOUT_SIZE_MIN) size = LAYOUT_SIZE_MIN;
+    if (size > LAYOUT_SIZE_MAX) size = LAYOUT_SIZE_MAX;
+    if (size == was) return 0;
+    edit_set_piece(cx, cy, size);
+    return 1;
+}
+
+int TouchPad_EditPress(TouchEditControl control)
+{
+    if (!editing) return 0;
+    switch (control) {
+    case TOUCH_EDIT_DONE: return TouchPad_EditEnd(1);
+    case TOUCH_EDIT_CANCEL: return TouchPad_EditEnd(0);
+    case TOUCH_EDIT_RESET: /* this style and orientation's, as before any edit */
+        memset(layout_words[style][orientation(width, height)], 0, sizeof(layout_words[0][0]));
+        lay_out();
+        edit_regrip();
+        return 1;
+    case TOUCH_EDIT_SMALLER:
+    case TOUCH_EDIT_LARGER:
+        if (!edit_resize(control == TOUCH_EDIT_LARGER)) return 0;
+        edit_regrip(); /* a finger may be on a piece as a key asks for this */
+        return 1;
+    default: break;
+    }
+    return 0;
+}
+
+/* The control at x, y (-1 none): the whole row takes the touches first, so no
+ * button under it can take them. */
+static int edit_control_at(int x, int y)
+{
+    int i, cx, cy, cw, ch;
+    for (i = 0; i < TOUCH_EDIT_CONTROLS; i++) {
+        if (!TouchPad_EditControlRect((TouchEditControl)i, &cx, &cy, &cw, &ch)) continue;
+        if (x >= cx && y >= cy && x < cx + cw && y < cy + ch) return i;
+    }
+    return -1;
+}
+
+/* The button whose hit box takes x, y, the nearest of them, else the D-pad or
+ * the face buttons by their reach (their middle is no button's), or -1. */
+static int edit_button_at(int x, int y)
+{
+    int i, found = -1;
+    long best = 0, dpad = TouchPad_RingRadius(0), face = TouchPad_RingRadius(1);
+    for (i = 0; i < TOUCH_BUTTONS; i++) {
+        const int *r = rects[i];
+        long d = distance2(x, y, r[0] + r[2] / 2, r[1] + r[3] / 2);
+        if (!r[2] || !in_button((TouchButton)i, x, y) || (found >= 0 && d >= best)) continue;
+        found = i;
+        best = d;
+    }
+    if (found >= 0) return found;
+    if (distance2(x, y, dpad_x, dpad_y) <= dpad * dpad) return TOUCH_UP;
+    return distance2(x, y, face_x, face_y) <= face * face ? TOUCH_TRIANGLE : -1;
+}
+
+/* The distance between the first two fingers that are not on a control, -1
+ * with fewer than two. */
+static int pinch_span(void)
+{
+    int i;
+    const EditFinger *a = NULL;
+    for (i = 0; i < FINGERS; i++) {
+        const EditFinger *b = &edit_fingers[i];
+        if (!b->used || b->control >= 0) continue;
+        if (a) return (int)sqrt((double)(a->x - b->x) * (a->x - b->x) + (double)(a->y - b->y) * (a->y - b->y));
+        a = b;
+    }
+    return -1;
+}
+
+/* A finger landed, lifted or pressed a control: the pinch, if two are down,
+ * and the drag of each go on from where the pieces and the fingers are now. */
+static void edit_regrip(void)
+{
+    int i, cx, cy;
+    pinch_distance = -1;
+    if (edit_piece(&cx, &cy, &pinch_size)) pinch_distance = pinch_span();
+    if (pinch_distance == 0) pinch_distance = 1;
+    for (i = 0; i < FINGERS; i++) {
+        EditFinger *finger = &edit_fingers[i];
+        if (!finger->used || finger->button < 0) continue;
+        piece_centre(piece_of((TouchButton)finger->button), &cx, &cy);
+        finger->grab_x = cx - finger->x;
+        finger->grab_y = cy - finger->y;
+    }
+}
+
+/* Two fingers: the selected piece's size grows with their distance, from what
+ * it was when they landed. */
+static int edit_pinch(void)
+{
+    int cx, cy, now, size, distance = pinch_span();
+    if (distance < 0 || pinch_distance < 0 || !edit_piece(&cx, &cy, &now)) return 0;
+    size = (int)((long long)pinch_size * distance / pinch_distance);
+    if (size < LAYOUT_SIZE_MIN) size = LAYOUT_SIZE_MIN;
+    if (size > LAYOUT_SIZE_MAX) size = LAYOUT_SIZE_MAX;
+    if (size == now) return 0;
+    edit_set_piece(cx, cy, size);
+    return 1;
+}
+
+/* A piece dragged by a finger: its middle follows the finger, as far as the
+ * piece stays whole in the window. */
+static int edit_drag(const EditFinger *finger)
+{
+    TouchButton piece;
+    int cx, cy, size, dx, dy, x, y, word;
+    if (finger->button < 0 || width <= 0 || height <= 0) return 0;
+    piece = piece_of((TouchButton)finger->button);
+    edit_selected = piece;
+    if (!edit_piece(&cx, &cy, &size) ||
+        !piece_shift(piece, finger->x + finger->grab_x, finger->y + finger->grab_y, &dx, &dy))
+        return 0;
+    piece_centre(piece, &x, &y);
+    word = layout_word(((x + dx) * 1000 + width / 2) / width, ((y + dy) * 1000 + height / 2) / height, size);
+    if ((!dx && !dy) || word == TouchPad_LayoutWord(style, orientation(width, height), piece)) return 0;
+    TouchPad_SetLayoutWord(style, orientation(width, height), piece, word);
+    return 1;
+}
+
+/* A finger in the edit: a drag of the button it landed on, a pinch of the
+ * selected one with two, and the edit's controls pressed as the finger lifts
+ * on them. 1 when what is shown changed. */
+static int edit_finger(int kind, uint64_t id, int x, int y)
+{
+    int i, slot = -1, control, holding = 0;
+    EditFinger *finger;
+    for (i = 0; i < FINGERS; i++) {
+        if (!edit_fingers[i].used) continue;
+        if (edit_fingers[i].id == id) slot = i;
+        else if (edit_fingers[i].button >= 0) holding = 1;
+    }
+    if (kind == TOUCH_FINGER_DOWN) {
+        if (slot >= 0) return 0;
+        for (i = 0; i < FINGERS && slot < 0; i++) if (!edit_fingers[i].used) slot = i;
+        if (slot < 0) return 0;
+        finger = &edit_fingers[slot];
+        finger->used = 1;
+        finger->id = id;
+        finger->x = x;
+        finger->y = y;
+        finger->control = edit_control_at(x, y);
+        /* The second finger of a pinch takes hold of no button it lands on. */
+        finger->button = finger->control >= 0 || holding ? -1 : edit_button_at(x, y);
+        if (finger->button >= 0) edit_selected = piece_of((TouchButton)finger->button);
+        edit_regrip();
+        return 1;
+    }
+    if (slot < 0) return 0;
+    finger = &edit_fingers[slot];
+    finger->x = x;
+    finger->y = y;
+    if (kind == TOUCH_FINGER_MOVE) return pinch_span() >= 0 ? edit_pinch() : edit_drag(finger);
+    control = kind == TOUCH_FINGER_UP && finger->control >= 0 && edit_control_at(x, y) == finger->control
+                  ? finger->control : -1;
+    memset(finger, 0, sizeof(*finger));
+    i = control >= 0 ? TouchPad_EditPress((TouchEditControl)control) : 0;
+    edit_regrip();
+    return i;
 }
 
 int TouchPad_Finger(int kind, uint64_t id, int x, int y)
@@ -400,6 +911,7 @@ int TouchPad_Finger(int kind, uint64_t id, int x, int y)
     for (i = 0; i < FINGERS; i++) {
         if (fingers[i].used && fingers[i].id == id) finger = &fingers[i];
     }
+    if (editing) return edit_finger(kind, id, x, y); /* the fingers are the edit's, not the pad's */
     if (kind == TOUCH_FINGER_DOWN) {
         TouchButton button = TOUCH_UP;
         Zone zone;
@@ -430,6 +942,7 @@ int TouchPad_Finger(int kind, uint64_t id, int x, int y)
         finger->x = x;
         finger->y = y;
         finger->bits = press_at(finger, x, y);
+
     } else {
         /* STATES and SPEED (and Simple's MENU) take a tap as the finger
          * lifts on the button it landed on, so one brushing SPEED changes

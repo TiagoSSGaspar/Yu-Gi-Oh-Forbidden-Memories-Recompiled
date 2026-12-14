@@ -203,7 +203,7 @@ the window does). The language changes only what the window
 shows, never what the game says (that is [a translation](translation.md)).
 
 A code mod's own words, the ones it draws over the game, go in the same
-file under `texts` (host API 31). Each key is the English exactly as the
+file under `texts` (host API 36). Each key is the English exactly as the
 mod's code writes it, `%` conversions and all; each value its translation:
 
 ```json
@@ -221,10 +221,12 @@ the same order; `%%` may go anywhere. One that does not is a warning beside
 the mod, and the English is used. A plural is two texts, one for each form
 the English picks. The words follow the language when the player changes
 it, and the overlays are drawn again in them. A mod that also runs on an
-older game checks `host->api >= 31` first and keeps its English there.
+older game checks `host->api >= 36` first and keeps its English there.
 
 `text` and `picture_point` are this fork's own entries, kept after the
-newest of upstream's: API 31 now, API 27 in the fork's builds of
+newest of upstream's: API 36 now, API 31 from 2026-12-08 to v1.4.0 (at the
+same place: upstream's API 31 to 35 added no entry, so a copy built then
+still works), API 27 in the fork's builds of
 2026-11-23 (where upstream's `text_capture` is today) and API 23 in the
 fork's v1.2.0 (where upstream's mouse is). A copy of Duelist Kingdom rules or
 Extra hand plays built for one of those would ask `host->api >= 27` (or 23),
@@ -237,7 +239,7 @@ versions and that table go up with them.
 The mods the release ships have `lang/pt-BR.json`; Extra hand plays'
 translates its hints, its phase menu and its notices this way.
 
-The game's own text can follow the language too (host API 31). A lang file
+The game's own text can follow the language too (host API 36). A lang file
 may have `text` and `font`, as a manifest's ([translations](translation.md)):
 its files are read after the manifest's, the same way, so a mod can put the
 cards' names in Portuguese only when the player's language is Portuguese.
@@ -289,8 +291,12 @@ checked as well, when it starts.
 | 25 | the release after v0.3.0 | a frame style's `atk_label` or `dfd_label` picture on a style that keeps retail's frame (no `image`, or `"full_bleed": false`): it replaces retail's own "ATK"/"DFD" caption; a `digits` strip on such a style, in place of retail's digits ([Frame styles](#frame-styles-and-the-rules-that-pick-them)) |
 | 26 | the release after v0.3.0 | a card's `variant_permille` and `variant_label`: alternate versions of a retail card ([Variants](more-cards.md#variants-alternate-versions-of-a-card)) |
 | 27 | the release after v0.3.0 | a frame style's `stars` picture, `game_frame` and `parts_over_art`, a `color` on the ATK/DFD labels and digit strips, and a card's `art_transparent` (card_layout, [Frame styles](#frame-styles-and-the-rules-that-pick-them)); a `card_layout` of `frame_styles` alone, which no longer replaces another mod's layout ([Layouts of several mods](#layouts-of-several-mods)) |
-| 31 | the fork, after its v1.2.0 | a lang file's `text`, `font` and `cards` ([A mod in the player's language](#a-mod-in-the-players-language)): the game's own text and the mod's cards in the player's language |
-| 32 | the fork, after its v1.2.0 | `downloads`: pictures the game downloads for the mod into the user folder, read as its cards' `art` ([Pictures the game downloads](more-cards.md#pictures-the-game-downloads)) |
+| 31 | the release after v0.3.0 | a variant of a card another entry added: its `copy` is that card's identity, `"mod-id:key"` ([Variants](more-cards.md#variants-alternate-versions-of-a-card)) |
+| 32 | the release after v0.3.0 | a card's `finish`, a foil shimmer over the card in its big view ([The manifest](more-cards.md#the-manifest)) |
+| 33 | the release after v0.3.0 | a frame style's own font for the card's name: `title`'s `font` and `font_size` ([Card layout](#card-layout-repositioning-or-hiding-the-big-card-display)) |
+| 34 | the release after v0.3.0 | monster effects `battle_immunity` and `piercing`, and a face-up effect's `conditions` ([monster effects](monster-effects.md)) |
+| 36 | the fork, after its v1.2.0 | a lang file's `text`, `font` and `cards` ([A mod in the player's language](#a-mod-in-the-players-language)): the game's own text and the mod's cards in the player's language |
+| 37 | the fork, after its v1.2.0 | `downloads`: pictures the game downloads for the mod into the user folder, read as its cards' `art` ([Pictures the game downloads](more-cards.md#pictures-the-game-downloads)) |
 
 The FM Editor writes `min_api` on save as the lowest one of these that has
 everything the mod uses, never lowering one written higher, and its Mod
@@ -1404,6 +1410,7 @@ relative to the mod's directory, or an object:
 | `file` | the WAV or Ogg Vorbis file, inside the mod (`..` and absolute paths are refused) |
 | `loop` | play again from `loop_start` when the end is reached; `true` by default for music, `false` for `xa` and `sfx` |
 | `loop_start` | where the loop starts, in sample frames at 44.1 kHz (44100 is one second in), whatever the file's own rate |
+| `loop_end` | where the loop ends (API 35), in the same frames: a looping sound that reaches it jumps back to `loop_start` instead of playing to the file's end. 0 (the default), or a frame at or past the file's end or at or before `loop_start`, is the file's end. A mod that needs it on an older game checks `host->api >= 35` (an older game ignores the key and plays to the file's end) |
 | `volume` | percent of the file's own level, 0-400, default 100 |
 
 A mod with only `audio` applies and removes live in **Game > Mods**, with no
@@ -1427,6 +1434,8 @@ audio: xa 0x8020 starts
 Songs known so far: `0x000` is the title screen and both its menus, `0x010`
 name entry after NEW GAME (`NameEntry_Init`).
 A sound effect the game starts every frame is logged every 60th time.
+A save state's load starts the loaded game's song again from its top, on
+every platform, and logs it as a start.
 
 * **music** is the sound driver's song number, `SD_BGMPlay(0x2D0)` is song
   `0x2D0` (the number is a song package times 16 plus a track in it). A
@@ -1709,7 +1718,35 @@ position in the stat band keeps it clear of `art`'s own rect.
 A full-bleed style may retain the card's ordinary, localized name with
 `"title": {"x": 12, "y": 14}` inside that `frame_styles` entry. Its
 coordinates are from the frame's top-left; without this object, full-bleed
-frames leave the retail name sprite out.
+frames leave the retail name sprite out. The name is **white** there unless
+the object has a `color`, so each style picks the one its frame needs:
+
+```json
+"frame_styles": {
+  "xyz":     { "image": "xyz.png",     "title": {"x": 12, "y": 14} },
+  "synchro": { "image": "synchro.png", "title": {"x": 12, "y": 14, "color": {"r": 0, "g": 0, "b": 0}} }
+}
+```
+
+A `color`'s channels go from 0 to **128**, not 255: 128 is the whole of it
+(`{"r": 128, "g": 64, "b": 0}` is orange), and black is three zeros. The
+FM Editor's Frames page has a color box that writes it. `atk`, `def`,
+`stars`, `attribute`, `spell`'s `icon`, `atk_label` and `dfd_label` take a
+`color` too; theirs multiplies the picture's own, so it darkens or tints it.
+On the game's own frame the name is the game's black one, which no color
+lightens.
+
+The same object takes a `font`, a TrueType or OpenType file in the mod's
+folder, for the names of the cards the style draws, and a `font_size` from 6
+to 20 (13 when left out, the height of the game's own):
+
+```json
+"title": {"x": 12, "y": 14, "font": "frames/my-font.ttf", "font_size": 12}
+```
+
+A name too long for the plate is squeezed into it, as the game's are, and a
+letter the font lacks comes from the usual one. A card whose entry gives a
+`title` PNG keeps it. Ship only a font whose license lets you.
 
 Any movable card part can be left out with `"hide": true`: `title`, `art`,
 `attribute` (or a spell style's `spell.icon`), `stars`, `atk` and `def`
@@ -1951,6 +1988,8 @@ disagree. Three keys say it:
   ```
   `library_icon` is a PNG reduced to the Library grid's 12x14
   cell; without it, the grid uses the style's `hand_color` palette row.
+  Up to 64 different icons show at once, and 16 different `hand_image`s, 32
+  `field_image`s and 32 `field_back_image`s.
   `full_bleed` defaults on for a style with an `image`; set it to `false`
   for a palette-only fallback style, so cards that do not select a custom
   image keep the retail full-card frame.
@@ -2036,7 +2075,9 @@ ATTRIBUTE` instead answer from `spell`'s `art`/`icon` for those four classes:
 a different place for the same elements, not different ones --
 func_80028B08.c still draws retail's own art/attribute textures there,
 unchanged, just stretched into `spell`'s box instead of `art`'s/
-`attribute`'s. Retail's elemental-attribute texture is not meaningful for
+`attribute`'s. A style's own `art` places the picture on these cards as well
+(the FM Editor writes `art` in every style), unless the style has a `spell`
+`art`; only the layout's shared `art` is the monsters' alone. Retail's elemental-attribute texture is not meaningful for
 a non-monster card, so what actually shows in `icon`'s box today is
 whatever that read happens to be -- a mod wanting something deliberate
 there (a card-kind badge, say) has nowhere resident to read one from yet;
@@ -2107,9 +2148,9 @@ decorative backdrop is affected, and only in that one screen.
 How it is done: the three retail call sites each ask one place
 (`src/pc/cards/card_layout.c`'s `CardLayout_Get`/`CardLayout_FullBleed`/
 `CardLayout_IsSpell`) for an element's place instead of carrying a mod's
-logic themselves -- `src/game/func_80028B08.c` (title, stats, stars,
-attribute, art, frame), `src/game/func_800283F4.c` (the description box,
-always left visible today) and `src/game/duel_effect_resource_setup.c`'s
+logic themselves -- `src/game/card_preview.c` (`CardLayout_*`: title, stats, stars,
+attribute, art, frame), `src/game/duel_effect_states.c` (`DuelEffect_UpdateCardViewerState`: the description box,
+always left visible today) and `src/game/card_preview.c`'s
 `func_800291E0` (the frame's own list membership). Each of the first two
 call `CardLayout_SetCard` with the card it is about to draw before asking
 for anything else -- its frame kind is `Cards_FrameColor` if a mod gave the
@@ -2297,7 +2338,9 @@ makes every won duel deal 5 cards whatever the player set in Game > Card
 drops ([card drops](card-drops.md#a-mod-that-sets-it)); `limits` also sets how far healing
 goes, each side's and each duelist's LP, the two-player LP choice, the most
 starchips, the chest and the Free Duel record, up to what the game keeps
-them in (32767 for ATK, DEF and LP), and the duel's numbers take a fifth
+them in (65535 for ATK, DEF and LP: the game's headers declare those fields
+unsigned on the PC, so a code mod built against them reads them right), and
+the duel's numbers take a fifth
 digit where they need one. These are the rules a community mod
 such as The Wicked Gods changes in its code; with them it plays close to its
 own rules without C. The Wicked Gods also makes a monster's attribute count on
@@ -2844,6 +2887,7 @@ by `build_mod.py`:
 |---|---|---|
 | `i386` | `<library>.o` | the 32-bit Linux and Windows games |
 | `x86_64-windows` | `<library>.x86_64-windows.o` | the 64-bit Windows game (`-windows-x64.zip`) |
+| `x86_64-linux` | `<library>.x86_64-linux.o` | the 64-bit Linux game (`-linux-x64.tar.gz`) |
 | `aarch64-translated` | `<library>.aarch64-translated.o` | the Android app (the translated arm64 game; see [Android code mods](#android-code-mods-aarch64-translated)) |
 | `aarch64` | `<library>.aarch64.o` | the fixed-memory arm64 Android game (v0.3.0 and before; now only `build_game32.py --android-memory fixed`); built only with `--target aarch64` |
 | `macos` | `<library>.dylib` | the macOS ARM64 game; built only with `--target macos` (see [Native macOS ARM64 code mods](#native-macos-arm64-code-mods)) |
@@ -2853,9 +2897,9 @@ the same calling convention, so the machine code is the same, and the game
 reads the file with its own loader
 ([`src/pc/mods/object_loader.c`](../src/pc/mods/object_loader.c)) rather than
 the system's, so the container is the same too. The 64-bit Windows game
-reads its x86-64 object with the same loader (ELF64, the Windows x64
-calling convention); one that has only the 32-bit object stays off there
-with "needs a 64-bit build of this mod" in the Mods window; the Android app
+and the 64-bit Linux game each read an x86-64 object of their own with the
+same loader (ELF64; the calling conventions differ); one that has only the
+32-bit object stays off there with "needs a 64-bit build of this mod" in the Mods window; the Android app
 reads its `aarch64-translated` object the same way, and one without it
 stays off with "needs an Android build of this mod" (or, when the mod has
 only the old `.aarch64.o` of the fixed-memory game, "was built for the
@@ -2895,7 +2939,10 @@ too, so it gets `reset`, its `register_state` buffer back and the `LOAD/AFTER`
 event, [replays.md](replays.md#jumping-in-a-replay); and before that load the
 mod's own `open_data` folder of the play is put back as it was at the checkpoint:
 a file it wrote since is written back or removed, so a mod that reads its file
-again after `reset` reads what it read then) and `shutdown`.
+again after `reset` reads what it read then) and `shutdown`. Inside `LOAD/AFTER`
+the game's clock stands still: a mod can load there what it had in the saved
+game (3D Monsters' models) without taking a frame of it. One that waits for a
+VBlank there gets it, and the clock goes on from then.
 
 The host table is what a mod is given: `log`/`log_enabled`, `open_asset` (a
 file the mod ships), `open_data` (the mod's own file in the user directory,
@@ -2904,7 +2951,7 @@ the player's settings file as `mod.<id>.<key>`, and read from
 `MEMORIES_MOD_<ID>_<KEY>` first when that is set; a key is letters, digits,
 `_` and `-`, and `order` is the manager's), `disc_file_start`/
 `disc_read`, `pad`, and from mod API 2 `now_us` (a clock) and `map_fixed`
-(memory at an address the mod chooses, as 3D Monsters' model arenas need). API 4 adds `hook`/`unhook`/`symbol`, below; API 5 adds `duelist_id`, which resolves an added duelist's identity to the id it has this run as `card_id` does for a card. API 7 adds `card_notes` and `card_tag`, a card's [notes](more-cards.md#notes-on-a-card) and the `<tag: value>` tags in them. API 8 adds `limit`, the numbers the game caps and its other values as the mods' `limits` set them ([Gameplay tables](gameplay-tables.md#values-atk-def-lp-starchips-and-more)): `host->limit(host, "attack")` is 9999 without such a mod, `host->limit(host, "deck_copies")` 3. API 9 adds `menu_item`, the name of an item of the title's menus, and the event `MEMORIES_EVENT_MENU` ([The title's menus](#the-titles-menus)). API 10 adds the event `MEMORIES_EVENT_MONSTER`: a monster summoned, flipped, at its owner's draw, in a battle, destroyed or destroying the monster it battled, for every monster, with `handled` to skip a card's own `monster_effects` ([Monster effects](more-cards.md#monster-effects)). API 11 adds no entry or event; it marks the mod.json features a game of API 10 leaves out ([Which game a mod needs](#which-game-a-mod-needs)). API 12 adds `sound_add`, `sound_play` and `sound_free`, sounds of the mod's own: `sound_add` copies signed 16-bit PCM at any rate and channel count and returns a handle, and `sound_play(host, sound, volume, pan)` plays it once on the channels the audio replacement mixes the game's replaced sound effects on ([Audio](#audio-songs-voices-and-sounds-from-files)), under the player's sound-effect volume, restarting it if it is still playing, as a game sound effect takes its own voice again. Both work only while the mod is applied, not from `MemoriesModInit`: the host frees a mod's sounds when it is turned off, so a mod adds them when it needs them, or in `applied(1)`. 3D Monsters plays its fighters' arena sounds this way (`fight_sounds.c`). API 14 adds no entry or event either; it marks the [tower](tower-mode.md)'s mod.json features, API 17 a duelist's [bust](more-duelists.md#bust--the-large-character), and API 18 the [card frames](#frame-styles-and-the-rules-that-pick-them)'s keys. API 23 adds the mouse, for a mod that steers with it: `mouse(host, &dx, &dy, &buttons)` gives the motion gathered since the last call, in window pixels, and the buttons held (bit 0 left, 1 right, 2 middle), over the picture only and nothing while a menu is open; `capture_mouse(host, 1)` hides the pointer and holds it in the window so the motion never stops at an edge, and while it is captured the mouse's buttons do nothing in the game itself (the right and middle buttons are otherwise Circle and Triangle). The capture lets go by itself while a menu, a notice or one of the port's windows has the mouse or the window loses focus, comes back after, and ends with `capture_mouse(host, 0)` or the mod being turned off. `capture_mouse(host, 1)` also takes Escape from the port, and `capture_mouse(host, 2)` takes only Escape and leaves the pointer free, for a pause screen where the player has the menu bar and their mouse: while a mod has Escape, pressing it (or whatever key or button the player gave Exit game in Game > Controls) in the game's window, with no menu, notice or port panel up, does not ask to quit; `mouse` sets `MEMORIES_MOUSE_ESCAPE` (0x100) in the buttons once for that press, on the claiming mod's next call. Under 1 the pointer is let go at that press, so the mod can switch to 2 for its pause screen and back to 1 to play on. Escape still leaves fullscreen and closes an open menu first, File > Exit still quits, and `capture_mouse(host, 0)` or the mod being turned off gives Escape back. API 23 also adds `overlay_picture(host, &x, &y, &w, &h, &game_width)`, where the game's picture is on the overlay's canvas and how many game pixels it is across (320, or 426 widened), so an overlay can put something over a point of the game's own picture; `overlay_size` is the whole window, menu bar included. And `draw_text_alpha`, `draw_text` blended in at an alpha (0-255), for text that should not hide what is under it. And `hide_hud(host, mask)`, for a mod that draws a battle of its own over the duel: while the mod is applied the parts of the port's HUD in `mask` are not drawn, `MEMORIES_HUD_FUSION_HELPER` (1) the fusion helper and `MEMORIES_HUD_RANK` (2) the duel rank meter, and `MEMORIES_HUD_FREE_DUEL_PROGRESS` (4) View > Free Duel progress's count over the Free Duel screen. `hide_hud(host, 0)` shows them again, and they come back when the mod is turned off. The player's settings stay as they are. With several mods, a part any of them hides is hidden. And pictures on the overlay: `load_image(host, "path.png", &w, &h)` reads a PNG under the mod's directory into `w` x `h` 0xAARRGGBB pixels (NULL when it cannot; `free_image` frees them), and `draw_image(host, pixels, w, h, x, y, dw, dh, alpha)` stretches such pixels, or any the mod made itself, smoothly over `dw` x `dh` at (`x`, `y`), blended by their own alpha times `alpha`. And `clip(host, x, y, w, h)`, which keeps the overlay's drawing inside a rectangle of the canvas until it is called again with no size or the callback returns (a list scrolling inside its panel). And for speed: `alloc_image(host, w, h)` gives a clear picture of the mod's own to draw into (freed with `free_image`); the host keeps what it made of a picture from `alloc_image` or `load_image` and does not compare its pixels again each time it is drawn, so after writing into one again the mod calls `image_changed(host, pixels)` (a picture made any other way is compared pixel by pixel on every draw). `prefetch_image(host, "path.png")` reads a PNG on another thread so the `load_image` that asks for it soon returns at once. `picture_only_frame(host)`, called from the frame callback, has this frame's full-screen drawing shown only in the GPU's raised-resolution picture and not also rastered by the CPU into VRAM, for a scene nothing reads back from the frame buffer; it lapses when the frame is shown. The frame dumps take the mods' overlays too with `MEMORIES_DUMP_OVERLAY=1`. API 24 adds the mouse as a pointer, for a mod that points with it where API 23's `mouse` steers: `pointer(host, &x, &y, &buttons)` returns 1 with the pointer's place in the game's picture coordinates (320x240; in widescreen x runs from -53 to 372, the 4:3 picture centred in the wider frame, as `rank_art.c` maps them) and the buttons held (bit 0 left, 1 right, 2 middle), whatever else they do in the game (right is Circle and middle Triangle as before; left is still the menu bar's). It returns 0 when the window has no focus, the pointer is a touch's, outside the picture or on the menu bar, or a menu, a notice or a port window has it, or the mod has `capture_mouse(host, 1)`; either pointer may be NULL. And `wheel(host)` returns (and clears) the notches turned since the last call, positive away from the player, with `take_wheel(host, 1)` making the wheel the mod's: until `take_wheel(host, 0)`, the mod being turned off or another mod taking it, notches are kept for it and are no longer D-pad Up or Down presses. Without it each notch is such a press, which a mod cannot tell from the keyboard, and nothing is kept. The control channel's `pointer` and `wheel` commands stand in for the mouse in tests ([Agent control](agent-control.md)). The X11 backend answers no pointer and no notches for now. API 25 adds no entry or event: it marks a frame style's `atk_label`/`dfd_label` picture or `digits` strip on a style that keeps retail's frame ([card frames](#frame-styles-and-the-rules-that-pick-them)). API 26 adds none either: it marks a card's `variant_permille` and `variant_label` ([Variants](more-cards.md#variants-alternate-versions-of-a-card)). API 28 adds typed text, for a mod with a text field of its own (a password, a name): `text_capture(host, 1)` makes the keyboard the mod's until `text_capture(host, 0)`, the mod being turned off or another mod taking it, and `text_key(host)` returns the next key kept, in the order it was typed: 32 to 126 a printable ASCII character (what the player's keyboard layout and input method make of the keys, so the number pad's and the number row's digits are both '0' to '9'; Ctrl+V, Command+V or Shift+Insert gives the clipboard's printable ASCII as if it were typed), `MEMORIES_KEY_BACKSPACE` (8), `MEMORIES_KEY_ENTER` (13) or `MEMORIES_KEY_ESCAPE` (27), 0 when none is waiting. While a mod has it no key does anything in the game (Enter is not Start, Escape asks nothing), keys held when it begins end as they were pressed, and nothing is kept while a menu, a notice or a port window has the keyboard. The pad is not touched. The control channel's `key N` command stands in for the keyboard in tests ([Agent control](agent-control.md)). API 30 adds `draw_text_px(host, x, middle, text, rgb, px, alpha)` and `text_width_px(host, text, px)`, overlay text at any size: `draw_text` and `text_width` take a whole-number `scale` (the menu font at 13 pixels times it, so 13, 26, 39...), these take the size itself in canvas pixels (4 to 512; anything else is held to that), drawn as `draw_text_alpha` draws (`x`, the vertical `middle` of the line, an 0xRRGGBB color, an `alpha` of 0 to 255) and, like it, only in the overlay callback and inside `clip`. The glyphs are rendered at that size, not magnified, and spaced by their own advances, so a text can be fitted to a box exactly (`text_width_px` to measure it). A mod that wants it on a game without it checks `host->api >= 30` and keeps `draw_text`. API 30 also covers text and pictures a mod makes itself for the game's own picture (not the overlay), so they are layered with the game, fade with it and sit under its pop-ups: the port exports `Menu_TextBitmap(text, px, &pixels, &width, &height, &middle_row)`, which renders a string with the menu font at `px` pixels (4 to 512) into white-on-transparent straight-alpha 0xAARRGGBB pixels (`Menu_TextBitmapFree` frees them; `middle_row` is the row of the line's vertical middle, what `draw_text_px`'s `middle` is), and `TexturePack_BankImageFromRgba(id, rgba, width, height)`, which makes a bank sprite image from memory instead of a PNG file, to be named as the `file` of `TexturePack_AddBankSpriteCrop` (the same id is the same picture, so an id has to change with its pixels). A mod looks them up with `host->symbol` (NULL on a game without them). The recipe: write the picture's texels at the console's size (16 bits, 0 transparent) into a free texture bank (`SoftGpu_Bank`, soft_gpu.h lists which are taken), register the same picture at its full size as that rectangle's high-resolution version (`TexturePack_AddBankSpriteCrop`, depth 2), and each frame sort a textured polygon that samples it into a game ordering table (`GsSortPoly`; lower depths are nearer). Above 1x the renderers sample the high-resolution picture a texel to a pixel, so make it exactly the polygon's size in device pixels (its size in game pixels times the internal scale) and put any fraction of a game pixel into the picture's own padding: a picture of another size has texels repeated or skipped, and the polygon itself can only be at whole game pixels. API 31, the fork's own (after upstream's newest), adds `text`, a text the mod draws in the player's language from its `lang/<language>.json`'s `texts` ([A mod in the player's language](#a-mod-in-the-players-language)), and `picture_point`, where a point of the game's picture shows on the overlay's canvas. API 32, the fork's own too, adds no entry or event: it marks a mod's `downloads` ([Pictures the game downloads](more-cards.md#pictures-the-game-downloads)).
+(memory at an address the mod chooses, as 3D Monsters' model arenas need). API 4 adds `hook`/`unhook`/`symbol`, below; API 5 adds `duelist_id`, which resolves an added duelist's identity to the id it has this run as `card_id` does for a card. API 7 adds `card_notes` and `card_tag`, a card's [notes](more-cards.md#notes-on-a-card) and the `<tag: value>` tags in them. API 8 adds `limit`, the numbers the game caps and its other values as the mods' `limits` set them ([Gameplay tables](gameplay-tables.md#values-atk-def-lp-starchips-and-more)): `host->limit(host, "attack")` is 9999 without such a mod, `host->limit(host, "deck_copies")` 3. API 9 adds `menu_item`, the name of an item of the title's menus, and the event `MEMORIES_EVENT_MENU` ([The title's menus](#the-titles-menus)). API 10 adds the event `MEMORIES_EVENT_MONSTER`: a monster summoned, flipped, at its owner's draw, in a battle, destroyed or destroying the monster it battled, for every monster, with `handled` to skip a card's own `monster_effects` ([Monster effects](more-cards.md#monster-effects)). API 11 adds no entry or event; it marks the mod.json features a game of API 10 leaves out ([Which game a mod needs](#which-game-a-mod-needs)). API 12 adds `sound_add`, `sound_play` and `sound_free`, sounds of the mod's own: `sound_add` copies signed 16-bit PCM at any rate and channel count and returns a handle, and `sound_play(host, sound, volume, pan)` plays it once on the channels the audio replacement mixes the game's replaced sound effects on ([Audio](#audio-songs-voices-and-sounds-from-files)), under the player's sound-effect volume, restarting it if it is still playing, as a game sound effect takes its own voice again. Both work only while the mod is applied, not from `MemoriesModInit`: the host frees a mod's sounds when it is turned off, so a mod adds them when it needs them, or in `applied(1)`. 3D Monsters plays its fighters' arena sounds this way (`fight_sounds.c`). API 14 adds no entry or event either; it marks the [tower](tower-mode.md)'s mod.json features, API 17 a duelist's [bust](more-duelists.md#bust--the-large-character), and API 18 the [card frames](#frame-styles-and-the-rules-that-pick-them)'s keys. API 23 adds the mouse, for a mod that steers with it: `mouse(host, &dx, &dy, &buttons)` gives the motion gathered since the last call, in window pixels, and the buttons held (bit 0 left, 1 right, 2 middle), over the picture only and nothing while a menu is open; `capture_mouse(host, 1)` hides the pointer and holds it in the window so the motion never stops at an edge, and while it is captured the mouse's buttons do nothing in the game itself (the right and middle buttons are otherwise Circle and Triangle). The capture lets go by itself while a menu, a notice or one of the port's windows has the mouse or the window loses focus, comes back after, and ends with `capture_mouse(host, 0)` or the mod being turned off. `capture_mouse(host, 1)` also takes Escape from the port, and `capture_mouse(host, 2)` takes only Escape and leaves the pointer free, for a pause screen where the player has the menu bar and their mouse: while a mod has Escape, pressing it (or whatever key or button the player gave Exit game in Game > Controls) in the game's window, with no menu, notice or port panel up, does not ask to quit; `mouse` sets `MEMORIES_MOUSE_ESCAPE` (0x100) in the buttons once for that press, on the claiming mod's next call. Under 1 the pointer is let go at that press, so the mod can switch to 2 for its pause screen and back to 1 to play on. Escape still leaves fullscreen and closes an open menu first, File > Exit still quits, and `capture_mouse(host, 0)` or the mod being turned off gives Escape back. API 23 also adds `overlay_picture(host, &x, &y, &w, &h, &game_width)`, where the game's picture is on the overlay's canvas and how many game pixels it is across (320, or 426 widened), so an overlay can put something over a point of the game's own picture; `overlay_size` is the whole window, menu bar included. And `draw_text_alpha`, `draw_text` blended in at an alpha (0-255), for text that should not hide what is under it. And `hide_hud(host, mask)`, for a mod that draws a battle of its own over the duel: while the mod is applied the parts of the port's HUD in `mask` are not drawn, `MEMORIES_HUD_FUSION_HELPER` (1) the fusion helper and `MEMORIES_HUD_RANK` (2) the duel rank meter, and `MEMORIES_HUD_FREE_DUEL_PROGRESS` (4) View > Free Duel progress's count over the Free Duel screen. `hide_hud(host, 0)` shows them again, and they come back when the mod is turned off. The player's settings stay as they are. With several mods, a part any of them hides is hidden. And pictures on the overlay: `load_image(host, "path.png", &w, &h)` reads a PNG under the mod's directory into `w` x `h` 0xAARRGGBB pixels (NULL when it cannot; `free_image` frees them), and `draw_image(host, pixels, w, h, x, y, dw, dh, alpha)` stretches such pixels, or any the mod made itself, smoothly over `dw` x `dh` at (`x`, `y`), blended by their own alpha times `alpha`. And `clip(host, x, y, w, h)`, which keeps the overlay's drawing inside a rectangle of the canvas until it is called again with no size or the callback returns (a list scrolling inside its panel). And for speed: `alloc_image(host, w, h)` gives a clear picture of the mod's own to draw into (freed with `free_image`); the host keeps what it made of a picture from `alloc_image` or `load_image` and does not compare its pixels again each time it is drawn, so after writing into one again the mod calls `image_changed(host, pixels)` (a picture made any other way is compared pixel by pixel on every draw). `prefetch_image(host, "path.png")` reads a PNG on another thread so the `load_image` that asks for it soon returns at once. `picture_only_frame(host)`, called from the frame callback, has this frame's full-screen drawing shown only in the GPU's raised-resolution picture and not also rastered by the CPU into VRAM, for a scene nothing reads back from the frame buffer; it lapses when the frame is shown. The frame dumps take the mods' overlays too with `MEMORIES_DUMP_OVERLAY=1`. API 24 adds the mouse as a pointer, for a mod that points with it where API 23's `mouse` steers: `pointer(host, &x, &y, &buttons)` returns 1 with the pointer's place in the game's picture coordinates (320x240; in widescreen x runs from -53 to 372, the 4:3 picture centred in the wider frame, as `rank_art.c` maps them) and the buttons held (bit 0 left, 1 right, 2 middle), whatever else they do in the game (right is Circle and middle Triangle as before; left is still the menu bar's). It returns 0 when the window has no focus, the pointer is a touch's, outside the picture or on the menu bar, or a menu, a notice or a port window has it, or the mod has `capture_mouse(host, 1)`; either pointer may be NULL. And `wheel(host)` returns (and clears) the notches turned since the last call, positive away from the player, with `take_wheel(host, 1)` making the wheel the mod's: until `take_wheel(host, 0)`, the mod being turned off or another mod taking it, notches are kept for it and are no longer D-pad Up or Down presses. Without it each notch is such a press, which a mod cannot tell from the keyboard, and nothing is kept. The control channel's `pointer` and `wheel` commands stand in for the mouse in tests ([Agent control](agent-control.md)). The X11 backend answers no pointer and no notches for now. API 25 adds no entry or event: it marks a frame style's `atk_label`/`dfd_label` picture or `digits` strip on a style that keeps retail's frame ([card frames](#frame-styles-and-the-rules-that-pick-them)). API 26 adds none either: it marks a card's `variant_permille` and `variant_label` ([Variants](more-cards.md#variants-alternate-versions-of-a-card)). API 28 adds typed text, for a mod with a text field of its own (a password, a name): `text_capture(host, 1)` makes the keyboard the mod's until `text_capture(host, 0)`, the mod being turned off or another mod taking it, and `text_key(host)` returns the next key kept, in the order it was typed: 32 to 126 a printable ASCII character (what the player's keyboard layout and input method make of the keys, so the number pad's and the number row's digits are both '0' to '9'; Ctrl+V, Command+V or Shift+Insert gives the clipboard's printable ASCII as if it were typed), `MEMORIES_KEY_BACKSPACE` (8), `MEMORIES_KEY_ENTER` (13) or `MEMORIES_KEY_ESCAPE` (27), 0 when none is waiting. While a mod has it no key does anything in the game (Enter is not Start, Escape asks nothing), keys held when it begins end as they were pressed, and nothing is kept while a menu, a notice or a port window has the keyboard. The pad is not touched. The control channel's `key N` command stands in for the keyboard in tests ([Agent control](agent-control.md)). API 30 adds `draw_text_px(host, x, middle, text, rgb, px, alpha)` and `text_width_px(host, text, px)`, overlay text at any size: `draw_text` and `text_width` take a whole-number `scale` (the menu font at 13 pixels times it, so 13, 26, 39...), these take the size itself in canvas pixels (4 to 512; anything else is held to that), drawn as `draw_text_alpha` draws (`x`, the vertical `middle` of the line, an 0xRRGGBB color, an `alpha` of 0 to 255) and, like it, only in the overlay callback and inside `clip`. The glyphs are rendered at that size, not magnified, and spaced by their own advances, so a text can be fitted to a box exactly (`text_width_px` to measure it). A mod that wants it on a game without it checks `host->api >= 30` and keeps `draw_text`. API 30 also covers text and pictures a mod makes itself for the game's own picture (not the overlay), so they are layered with the game, fade with it and sit under its pop-ups: the port exports `Menu_TextBitmap(text, px, &pixels, &width, &height, &middle_row)`, which renders a string with the menu font at `px` pixels (4 to 512) into white-on-transparent straight-alpha 0xAARRGGBB pixels (`Menu_TextBitmapFree` frees them; `middle_row` is the row of the line's vertical middle, what `draw_text_px`'s `middle` is), and `TexturePack_BankImageFromRgba(id, rgba, width, height)`, which makes a bank sprite image from memory instead of a PNG file, to be named as the `file` of `TexturePack_AddBankSpriteCrop` (the same id is the same picture, so an id has to change with its pixels). A mod looks them up with `host->symbol` (NULL on a game without them). The recipe: write the picture's texels at the console's size (16 bits, 0 transparent) into a free texture bank (`SoftGpu_Bank`, soft_gpu.h lists which are taken), register the same picture at its full size as that rectangle's high-resolution version (`TexturePack_AddBankSpriteCrop`, depth 2), and each frame sort a textured polygon that samples it into a game ordering table (`GsSortPoly`; lower depths are nearer). Above 1x the renderers sample the high-resolution picture a texel to a pixel, so make it exactly the polygon's size in device pixels (its size in game pixels times the internal scale) and put any fraction of a game pixel into the picture's own padding: a picture of another size has texels repeated or skipped, and the polygon itself can only be at whole game pixels. API 35 adds no entry or event: it marks the audio table's `loop_end` ([Audio](#audio-songs-voices-and-sounds-from-files)). API 36, the fork's own (after upstream's newest, 35; API 31 in the fork's builds before), adds `text`, a text the mod draws in the player's language from its `lang/<language>.json`'s `texts` ([A mod in the player's language](#a-mod-in-the-players-language)), and `picture_point`, where a point of the game's picture shows on the overlay's canvas. API 37 (32 before), the fork's own too, adds no entry or event: it marks a mod's `downloads` ([Pictures the game downloads](more-cards.md#pictures-the-game-downloads)).
 A mod that uses an entry newer than API 1 should refuse to start when
 `host->api` is older.
 
@@ -2979,7 +3026,7 @@ same with no mod hooking anything (the smoke screenshots are unchanged).
   `host->overlay_size` gives the window's size in pixels and the scale the
   port draws its own menus at, `host->draw_text` writes ASCII text (its `y`
   is the line's middle), `host->text_width` measures it and `host->fill`
-  blends a rectangle in. From API 31 `host->picture_point(host, x, y, &cx,
+  blends a rectangle in. From API 36 `host->picture_point(host, x, y, &cx,
   &cy)` says where a point of the game's picture, in the disc's 320 x 240,
   is on the canvas, so a mark can sit beside something the game draws
   whatever the window, widescreen or touch pad. It is drawn at the window's resolution over the
@@ -3053,7 +3100,7 @@ Unpack the release and open its `sdk` folder. Drag your mod's
 folder (the one with `mod.json` and the `.c` files) onto `build-mod.bat`.
 Or double-click `build-mod.bat`, drag the folder into the window when it
 asks, and press Enter. When it ends, its last lines say which objects
-(`<library>.o`, `<library>.x86_64-windows.o`,
+(`<library>.o`, `<library>.x86_64-windows.o`, `<library>.x86_64-linux.o`,
 `<library>.aarch64-translated.o`) were built, next to your mod's files and
 ready to play or to send, and which were not, and why. The window waits for a
 key when it was opened by a double-click. A release downloaded with a browser
@@ -3113,7 +3160,7 @@ asking whoever runs the network.
 | `MEMORIES_SDK_NOPAUSE` | `1`: do not wait for a key at the end (a script that starts the `.bat`, or a terminal that runs it through `cmd /c`, would wait too) |
 
 A clang from your Linux distribution (`sudo apt install clang lld llvm`)
-builds the `i386` and `x86_64-windows` objects but not the Android one:
+builds the `i386` and `x86_64` objects but not the Android one:
 the SDK's guest pass is built against LLVM 23 and the clang that writes the
 IR must be of the same LLVM major ([Android code
 mods](#android-code-mods-aarch64-translated)). The script's own download is
@@ -3142,7 +3189,7 @@ goes to VirusTotal with the shipped programs
 ### Building one
 
 ```sh
-python3 tools/pc/build_mod.py my-mod            # my-mod/<library>.o, .x86_64-windows.o, .aarch64-translated.o
+python3 tools/pc/build_mod.py my-mod            # my-mod/<library>.o, .x86_64-windows.o, .x86_64-linux.o, .aarch64-translated.o
 python3 tools/pc/build_mod.py my-mod --target i386   # one target only
 python3 tools/pc/build_mod.py my-mod --target aarch64-translated   # the Android app's only
 ```
@@ -3162,11 +3209,11 @@ What it needs:
 
 | Targets | Tools |
 |---|---|
-| `i386`, `x86_64-windows` | clang, with `ld.lld` beside it or on PATH, and `llvm-objcopy` (beside clang, beside the file a `clang` link points to, or on PATH) |
+| `i386`, `x86_64-windows`, `x86_64-linux` | clang, with `ld.lld` beside it or on PATH, and `llvm-objcopy` (beside clang, beside the file a `clang` link points to, or on PATH) |
 | `aarch64-translated` | the same, with a clang **of the same LLVM as the guest pass**, `memories-guest-ir`, which a release's SDK carries (built for llvm-mingw's clang 23: [Android code mods](#android-code-mods-aarch64-translated)); left out with what is missing when not named |
 | `i386` only | the above, or on Linux gcc with 32-bit support |
 
-The simplest way to have the i386 and x86_64-windows objects is the
+The simplest way to have the i386 and x86_64 objects is the
 toolchain the game itself is built with, [llvm-mingw 20260922](https://github.com/mstorsjo/llvm-mingw/releases/tag/20260922):
 on Windows `llvm-mingw-20260922-ucrt-x86_64.zip` (its clang builds the Linux
 object format too; it is clang 23, which the guest pass in the SDK is built
@@ -3238,7 +3285,7 @@ covered by a test (`tools/pc/test_object_loader.py`):
 That table is the `i386` target's. The 64-bit ones need clang (llvm-mingw's
 on Windows builds all three) and keep the game's guest structures as they
 are: their stored pointers stay 4 bytes (`G32`, `src/port_ptr.h`, with
-`-fms-extensions`). So, for `x86_64-windows` and `aarch64`:
+`-fms-extensions`). So, for `x86_64-windows`, `x86_64-linux` and `aarch64`:
 
 * `src/pc/mods/prelude64.h` is included first. It also declares the guest
   tables mods reach most (`D_800E9D90` to `D_800E9D9C`, the frame's ordering
@@ -3255,7 +3302,8 @@ are: their stored pointers stay 4 bytes (`G32`, `src/port_ptr.h`, with
 * The Psy-Q `long` is 32 bits: spell it `PSXLONG` where the game's headers
   do (`RotTransPers`' results, say), as `long` is 64 bits on arm64.
 * `x86_64-windows` is the Windows x64 calling convention in an ELF64 object
-  (`--target=x86_64-w64-windows-gnu-elf -mno-ms-bitfields`); `aarch64` is
+  (`--target=x86_64-w64-windows-gnu-elf -mno-ms-bitfields`); `x86_64-linux`
+  the System V one, in RIP-relative code (`-fpie`); `aarch64` is
   the Android game's (`aarch64-linux-android24`, `-mharden-sls=blr`,
   `-ffp-contract=off`), each unit through `tools/pc/ptr32_stores.py` as the
   game's are. Each object carries a `.memories.abi` section naming its
@@ -3294,6 +3342,15 @@ is checked against the releases in `tools/pc/mod_compat.txt`, and those
 releases' own mods are run in each new release before it goes out
 ([pc-release.md](pc-release.md)). A mod that uses something newer sets
 `min_api`, and checks `host->api` as `modapi.h` describes.
+
+When the decomp renames or folds a name a release lent (the sync with
+upstream, #520, did so for about 1,400), the old name stays lent:
+`config/pc/released_exports.txt` lists each one, made by retail address,
+as an alias of the symbol now at that address or pinned there. The build
+fails if an alias's symbol is gone, and `check_mod_abi.py` holds an alias
+to its symbol's declaration. Names still lent by their own name that no
+header declares any more are declared in `pc/mods/released_names.h`. New
+mods use the current names.
 
 ## What a mod may and may not do
 
@@ -3630,6 +3687,54 @@ mods](#native-macos-arm64-code-mods) hold here too: the game's annotated
 headers for guest records, no constructors, TLS or assembly. The loader
 puts the object above 4 GB, where no host address passes for a guest one.
 
+## Script mods (experimental)
+
+A mod can bring a Lua script instead of (or beside) a compiled object: one
+text file, the same on every platform, Android included. It is marked
+experimental -- the API is the first version of it and may still change.
+
+```json
+{ "id": "lua-hello", "script": "main.lua" }
+```
+
+`script` is a file inside the mod, as `library` is; a mod with only a script
+needs no `library` at all. The game opens it in a sandbox with no file system,
+no clock and no bytecode: `io`, `os`, `package`, `debug`, `require`,
+`dofile`, `loadfile`, `string.dump` and `math.random` are absent, `load` takes
+text only, and a compiled chunk is refused by name. What it gets is the base
+functions left after those, `string` (without `dump`), `table`, `math`
+(without `random` and `randomseed`), `utf8` and `coroutine`. The script
+reaches the host only through `yfm`:
+
+| | |
+|---|---|
+| `yfm.version`, `yfm.api`, `yfm.id` | the Lua API's version (1), the game's C mod API, the mod's id |
+| `yfm.log(fmt, ...)`, `yfm.log_enabled()` | a line in the log (`MEMORIES_LOG=mods`), as a C mod's `host->log`; the format is `string.format`'s |
+| `yfm.setting(key[, default])`, `yfm.set_setting(key, n)` | the mod's settings, as `host->setting` |
+| `yfm.save.read(name)`, `yfm.save.write(name, text)` | a file in the mod's own `mod-data/<id>/` folder, as `host->open_data` allows |
+| `yfm.input.pad([port])` | the buttons held, `host->pad` |
+| `yfm.draw.size()`, `.text(x, middle, text[, color[, scale]])`, `.text_width(text[, scale])`, `.fill(x, y, w, h[, color[, alpha]])` | the overlay, as `host->overlay_size` and friends (only inside `overlay()`) |
+| `yfm.random([low[, high]])` | the mods' random sequence, the one C mods get and a save state carries |
+
+The functions `init()`, `frame()`, `overlay()` and `reset()` are called if the
+script defines them, where a C mod's callbacks are: `init` when the mod is
+applied, `frame` once a frame, `overlay` when the overlay is drawn (maybe more
+than once a frame: count in `frame`, only draw there), and
+`reset` after a save state loads (the script's own values are not in the
+state: rebuild what depends on the game there). Each has a budget of
+instructions (200,000; 20,000,000 for the script's top level), after which it
+is stopped: an endless loop ends the script with an error, it does not hang
+the game. The budget is one count for the whole call, shared by every
+coroutine (making one costs 1,000), and catching the error with `pcall` does
+not give another. A metatable with `__gc` is refused. What a
+C function does is not counted: `string.find` with a pattern that backtracks
+over a long text can still take long. An error ends the script: the reason is
+beside the mod in the Mods window, and the rest of the mod and the game go
+on. A script gets 8 MiB of memory at most
+(`MEMORIES_LUA_MEMORY_MB` overrides it), kept inside the mods' memory budget.
+
+`examples/mods/lua-hello` is the smallest one: a line of text, a frame count.
+
 ## Palette ramps
 
 `palette_ramps` turns one RGB value into the game's 16-entry text brightness
@@ -3670,3 +3775,9 @@ gives the 16 BGR555 entries instead, for code that puts them somewhere itself.
 
 The ramps are made as the game starts, from the disc's white ramp, so turning
 a mod with `palette_ramps` on or off, or changing them, takes a restart.
+
+## Old header paths still work
+
+The game's headers were merged and renamed over time, so a header a released SDK had (v0.1.2 to v0.3.1-preview.3) may no longer exist here under that name. The SDK keeps every old path as a small compatibility header: it includes the header that declares what the old one declared, so `#include "game/duel_rewards.h"` still compiles even where `Duel_SelectCardDrop` now lives in `game/duel_scene.h`.
+
+What it does not bring back: a renamed struct member, or a type that changed shape, so a source that names one still has to change; and the 9 old headers whose names no current header declares are empty (they compile, and declare nothing). Move a mod to the current header when you touch it: the old paths are there so that old sources keep building, not to be used by new code.

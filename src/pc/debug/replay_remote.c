@@ -223,15 +223,10 @@ static int headless(void)
 
 static int is_on(const RecorderPlay *play)
 {
-#ifdef __ANDROID__
-    (void)play;
-    return 0;   /* replays play there, but do not jump yet (Recorder_Seek): no remote */
-#else
     /* At its end the game is the viewer's: the remote has the pad only while the game is paused there (the end's pause, or
      * a later one). Before the play's first point (a play from here whose start state is not in yet, or was just loaded
      * again by a jump to the start) presses are taken and wait for it (ReplayRemote_Point). */
     return play->player && !play->stopped && (play->playing || (play->ended && Platform_ClockRate() == 0));
-#endif
 }
 
 int ReplayRemote_On(void)
@@ -373,7 +368,6 @@ void ReplayRemote_Press(int kind, const char *source) { press(kind, source ? sou
 
 int ReplayRemote_Poll(int blocked)
 {
-#ifndef __ANDROID__
     static unsigned shown;   /* the strip's signature at the last poll */
     unsigned presses, now;
     uint16_t bits, held;
@@ -396,10 +390,6 @@ int ReplayRemote_Poll(int blocked)
     if (now == shown) return 0;
     shown = now;
     return 1;
-#else
-    (void)blocked;
-    return 0;
-#endif
 }
 
 void ReplayRemote_Frame(unsigned frame)

@@ -14,7 +14,7 @@
  *   back in a free monster zone of the user's, face up in attack, with the
  *   ritual's light, and leaves the graveyard.
  * The player's card is played as any magic card (the magic scene,
- * func_80019608): its effect is this mod's (MEMORIES_EVENT_EFFECT, both of
+ * DuelScene_UpdateCardUse): its effect is this mod's (MEMORIES_EVENT_EFFECT, both of
  * the scene's calls handled), and the pick holds the duel in the card
  * effect's update (DuelEffect_UpdateCardEffect, 1 while it lasts) until the
  * cross. With nothing to take or revive, or no zone, its use is refused
@@ -24,31 +24,42 @@
  * the graveyard when that one is.
  * A monster is moved by the record lifecycle the ritual uses: the record
  * emptied (DuelCard_RemoveFromField) and another made from the same deck
- * card (func_80024D34; the deck cards are the two sides' together). */
+ * card (Duel_SetupFieldCardFromDeck; the deck cards are the two sides' together). */
 #include "types.h"
 #include "game/card_constants.h"
-#include "game/duel_apply_card_object_flags.h"
+#include "game/duel_scene.h"
 #include "game/duel_card.h"
 #include "game/duel_card_layout.h"
-#include "game/duel_card_object_helpers.h"
-#include "game/duel_card_record_lifecycle.h"
-#include "game/duel_deck_card.h"
-#include "game/duel_effect_request.h"
+#include "game/duel_effect_object_pool.h"
 #include "game/duel_grid.h"
-#include "game/duel_hand.h"
-#include "game/duel_scene_state.h"
 #define D_8009B360_AS_SIDE_ARRAY
-#include "game/duel_side_state.h"
+#include "game/ai_script.h"
+#include "game/duel_session_controls.h"
 #include "game/input.h"
 #include "game/sound.h"
 #include "pc/cards/cards.h"
 #include "pc/cards/monster_effects_duel.h"
-#include "unmatched.h"
+#include "game/ai.h"
+#include "game/main.h"
+#include "game/file_transfer.h"
+#include "game/main_mode_state.h"
+#include "game/build_deck.h"
+#include "game/duel_effect_text.h"
+#include "game/text_stream_commands.h"
+#include "game/game_over.h"
+#include "game/mem_card.h"
+#include "game/model.h"
+#include "game/movie_pipeline.h"
+#include "game/display_asset_banks.h"
+#include "game/paired_player_name_glyphs.h"
+#include "game/direct_polygon_renderers.h"
+#include "game/shared_primitive_renderers.h"
 #include "spells.h"
 #include "equips.h"
 #include "harpies.h"
 #include "hats.h"
 #include "state.h"
+#include "../extra-hand-plays/game_views.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -86,9 +97,9 @@ static int base_defense(int id)
 {
     return ((gDuel_adwCardStats[id - 1] >> CARD_STAT_DEFENSE_SHIFT) & CARD_STAT_VALUE_MASK) * CARD_STAT_SCALE;
 }
-static int occupied(int r) { return (D_801A7AD8[r].flags & DUEL_CARD_FLAG_OCCUPIED) != 0; }
+static int occupied(int r) { return (gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) != 0; }
 static int deck_of(DuelCardRecord *card) { return card->data ? (u8)((DuelDeckCardRecord *)card->data)->deck_index : 0xFF; }
-static int attack_of(int r) { return Duel_CalcCardStats(&D_801A7AD8[r]) & 0xFFFF; }
+static int attack_of(int r) { return Duel_CalcCardStats(&gDuel_aCardRecords[r]) & 0xFFFF; }
 static int free_zone(int side)
 {
     int col;
@@ -100,7 +111,7 @@ static int free_zone(int side)
  * `side`, as the field cursor walks it. */
 static int their_record(int side, int col)
 {
-    return D_800907D8[THEIR_ROW * DUEL_FIELD_ROW_SIZE + col + side * DUEL_FIELD_SIDE_GRID_SLOT_COUNT];
+    return gDuel_abFieldGridCardRecordIndices.flat[THEIR_ROW * DUEL_FIELD_ROW_SIZE + col + side * DUEL_FIELD_SIDE_GRID_SLOT_COUNT];
 }
 static int has_target(int side)
 {
@@ -122,12 +133,12 @@ int Spells_Refuses(int card, int side)
 /* Record `to` made from deck card `deck`, with these flags and modifiers. */
 static void bring(int to, int deck, u16 flags, s16 attack, s16 defense)
 {
-    DuelCardRecord *card = &D_801A7AD8[to];
-    func_80024D34(to, deck);
-    card->flags = (u16)((card->flags | flags | DUEL_CARD_FLAG_OCCUPIED) & ~DUEL_CARD_FLAG_USED_THIS_TURN);
+    DuelCardRecord *card = &gDuel_aCardRecords[to];
+    Duel_SetupFieldCardFromDeck(to, deck);
+    card->status.f.flags = (u16)((card->status.f.flags | flags | DUEL_CARD_FLAG_OCCUPIED) & ~DUEL_CARD_FLAG_USED_THIS_TURN);
     card->stat_modifier = attack;
     card->defense_modifier = defense;
-    if (card->object) Duel_ApplyCardObjectFlags((DuelCardDisplayObject *)card->object);
+    if (card->object) Duel_ApplyCardObjectFlags(card->object);
 }
 
 /* The monster on record `from` moved to record `to`, as it is (Magical
@@ -136,8 +147,8 @@ static void bring(int to, int deck, u16 flags, s16 attack, s16 defense)
  * (its own, or one lent it: adopt). */
 static void move_as(int from, int to, int deck)
 {
-    DuelCardRecord *card = &D_801A7AD8[from];
-    u16 flags = (u16)(card->flags & (DUEL_CARD_FLAG_FACE_DOWN | DUEL_CARD_FLAG_DEFENSE_POSITION));
+    DuelCardRecord *card = &gDuel_aCardRecords[from];
+    u16 flags = (u16)(card->status.f.flags & (DUEL_CARD_FLAG_FACE_DOWN | DUEL_CARD_FLAG_DEFENSE_POSITION));
     s16 attack = card->stat_modifier, defense = card->defense_modifier;
     Harpies_Moved(from, to);
     Equips_Moved(from, to);
@@ -148,7 +159,7 @@ static void move_as(int from, int to, int deck)
     bring(to, deck, flags, attack, defense);
 }
 
-void Spells_Move(int from, int to) { move_as(from, to, deck_of(&D_801A7AD8[from])); }
+void Spells_Move(int from, int to) { move_as(from, to, deck_of(&gDuel_aCardRecords[from])); }
 
 /* A card of the player's deck cannot stand on the CPU's side: a record of
  * the CPU's takes a deck index under 40 as the CPU's own deck card (40 on;
@@ -166,7 +177,7 @@ static int adopt(int side, int deck, int spent)
     from = &gDuel_aDeckCardRecords[deck];
     into->id = from->id;
     into->data_block_index = from->data_block_index;
-    into->flags_04 = from->flags_04;
+    into->pre_shuffle_index = from->pre_shuffle_index;
     return spent;
 }
 
@@ -175,10 +186,10 @@ static void destroy(DuelCardRecord *card)
     DisplayObject *object = (DisplayObject *)card->object;
     DuelEffectRequest *request = object ? DuelEffect_CreateRequest(DESTROY_EFFECT) : 0;
     if (request) {
-        request->field_00 = (s16)object->field_30.h.field_30;
-        request->field_02 = (s16)object->field_30.h.field_32;
-        request->field_04 = object->field_34.h.field_34;
-        request->field_1A = (s16)Duel_GetCardEffectVariant((CardObject *)object);
+        request->x = (s16)object->xy.h.x;
+        request->y = (s16)object->xy.h.y;
+        request->z = object->field_34.h.z;
+        request->phase = (s16)Duel_GetCardEffectVariant((DisplayObject *)object);
     }
     DuelCard_RemoveFromField(card);
     SD_SEPlayFull(DESTROY_SOUND);
@@ -190,7 +201,7 @@ static void take(int side, int r, int spent)
 {
     int to = free_zone(side), home, made;
     if (to < 0 || !occupied(r) || S.lent_count >= SPELLS_LENT_MAX) return;
-    home = deck_of(&D_801A7AD8[r]);
+    home = deck_of(&gDuel_aCardRecords[r]);
     made = adopt(side, home, spent);
     S.lent_to[S.lent_count] = (s8)to;
     S.lent_from[S.lent_count] = (s8)r;
@@ -204,7 +215,7 @@ static void take(int side, int r, int spent)
 /* Whether lent monster `i` still stands where it was taken to. */
 static int lent_there(int i)
 {
-    DuelCardRecord *card = &D_801A7AD8[(int)S.lent_to[i]];
+    DuelCardRecord *card = &gDuel_aCardRecords[(int)S.lent_to[i]];
     return occupied(S.lent_to[i]) && deck_of(card) == S.lent_deck[i];
 }
 
@@ -213,8 +224,8 @@ void Spells_TurnStarts(int side)
     (void)side;
     if (S.lent_count) S.lent_due = 1;
     /* A new duel: nothing in the graveyard, nothing lent. */
-    if (!D_800E9FF0[0].rank.turns_taken && !D_800E9FF0[1].rank.turns_taken &&
-        !D_800E9FF0[0].deck_draw_cursor && !D_800E9FF0[1].deck_draw_cursor) {
+    if (!gDuel_aSideStates[0].rank.turns_taken && !gDuel_aSideStates[1].rank.turns_taken &&
+        !gDuel_aSideStates[0].deck_draw_cursor && !gDuel_aSideStates[1].deck_draw_cursor) {
         S.grave_count = 0;
         S.lent_count = 0;
         S.lent_due = 0;
@@ -230,7 +241,7 @@ int Spells_Hold(void)
         int owner = S.lent_from[i] / DUEL_CARD_SIDE_RECORD_COUNT, to;
         if (!lent_there(i)) continue;
         to = occupied(S.lent_from[i]) ? free_zone(owner) : S.lent_from[i];
-        if (to < 0) destroy(&D_801A7AD8[(int)S.lent_to[i]]);
+        if (to < 0) destroy(&gDuel_aCardRecords[(int)S.lent_to[i]]);
         else move_as(S.lent_to[i], to, S.lent_home[i]);   /* as its own card again */
     }
     S.lent_count = 0;
@@ -246,7 +257,7 @@ static int owner_of(int r)
 {
     int i;
     for (i = 0; i < S.lent_count; i++)
-        if (S.lent_to[i] == r && deck_of(&D_801A7AD8[r]) == S.lent_deck[i])
+        if (S.lent_to[i] == r && deck_of(&gDuel_aCardRecords[r]) == S.lent_deck[i])
             return S.lent_from[i] / DUEL_CARD_SIDE_RECORD_COUNT;
     return r / DUEL_CARD_SIDE_RECORD_COUNT;
 }
@@ -257,7 +268,7 @@ static void monster(MemoriesModEvent *e)
     if (e->phase != MEMORIES_AFTER || e->c != MEMORIES_MONSTER_DESTROYED || r < 0 || r >= DUEL_CARD_RECORD_COUNT ||
         e->a <= 0 || S.grave_count >= SPELLS_GRAVE_MAX || Hats_IsDecoy(e->a))
         return;
-    deck = deck_of(&D_801A7AD8[r]);
+    deck = deck_of(&gDuel_aCardRecords[r]);
     if (deck == 0xFF) return;
     S.grave_card[S.grave_count] = (s16)e->a;
     S.grave_deck[S.grave_count] = (u8)deck;
@@ -278,9 +289,9 @@ static void revive(int side, int i, int spent)
     bring(to, made, 0, 0, 0);
     request = DuelEffect_CreateRequest(RITUAL_LIGHT);
     if (request) {
-        request->field_00 = 0xA0;
-        request->field_02 = 0x78;
-        request->field_1A = 1;
+        request->x = 0xA0;
+        request->y = 0x78;
+        request->phase = 1;
     }
     SD_SEPlayFull(RITUAL_SOUND);
     for (n = i; n + 1 < S.grave_count; n++) {
@@ -325,7 +336,7 @@ static int strongest_their(int side)
  * picks; the CPU, should it ever play one so, takes the strongest. */
 static void begin(int kind, int side)
 {
-    if (D_8009B360[side] >= 0) {
+    if (gDuel_bSide0ControllerSelector[side] >= 0) {
         if (kind == PICK_HEART && strongest_their(side) >= 0) take(side, their_record(side, strongest_their(side)), -1);
         if (kind == PICK_REBORN) revive(side, strongest_grave(), -1);
         return;
@@ -339,7 +350,7 @@ static void begin(int kind, int side)
 /* One frame of the pick: 1 while it lasts. */
 static int pick(void)
 {
-    u16 pressed = gInput_wPad1Pressed;
+    u16 pressed = gInput_awPadPressed[0];
     int count = S.kind == PICK_HEART ? DUEL_FIELD_ROW_SIZE : S.grave_count;
     if (S.kind == PICK_HEART && !has_target(S.side)) S.picking = 0;
     if (S.kind == PICK_REBORN && (!S.grave_count || S.at >= S.grave_count)) S.picking = 0;
@@ -357,7 +368,7 @@ static int pick(void)
         else revive(S.side, S.at, -1);
         return 0;
     }
-    gInput_wPad1Pressed = 0;
+    gInput_awPadPressed[0] = 0;
     return 1;
 }
 
@@ -379,7 +390,7 @@ static void effect(MemoriesModEvent *e)
     kind = is_heart(e->a) && heart_on() ? PICK_HEART : is_reborn(e->a) && reborn_on() ? PICK_REBORN : 0;
     if (!kind) return;
     e->handled = 1;
-    if (e->b) begin(kind, D_8009B1D5 & 1);
+    if (e->b) begin(kind, gDuel_bActiveSide & 1);
 }
 
 /* --- the CPU ---------------------------------------------------------------- */
@@ -407,14 +418,14 @@ static int hand_deck(int side, int slot)
 {
     int order, record;
     if (slot < 0 || slot >= HAND_SIZE) return -1;
-    order = D_800907CC[slot + side * HAND_SIZE];
+    order = gDuel_abHandCardRecordIndices[slot + side * HAND_SIZE];
     record = order & 0x80 ? (order & 0x7F) + DUEL_CARD_SIDE_RECORD_COUNT : order;
-    return deck_of(&D_801A7AD8[record]) == 0xFF ? -1 : deck_of(&D_801A7AD8[record]);
+    return deck_of(&gDuel_aCardRecords[record]) == 0xFF ? -1 : deck_of(&gDuel_aCardRecords[record]);
 }
 
 int Spells_Cpu(void)
 {
-    int side = D_8009B1D5 & 1, slot, col, best;
+    int side = gDuel_bActiveSide & 1, slot, col, best;
     if (free_zone(side) < 0) return 0;
     if (heart_on() && (slot = hand_slot(is_heart)) >= 0 && hand_deck(side, slot) >= 0 &&
         (col = strongest_their(side)) >= 0 &&
@@ -435,7 +446,7 @@ int Spells_Cpu(void)
 
 /* --- the line while the player picks ----------------------------------- */
 
-static const char *T(const char *english) { return host->api >= 31 ? host->text(host, english) : english; }
+static const char *T(const char *english) { return host->api >= 36 ? host->text(host, english) : english; }
 static void name(int id, char *out, size_t size)
 {
     if (!Cards_NameUtf8(id, out, size)) snprintf(out, size, "#%d", id);
@@ -448,7 +459,7 @@ static void overlay(void)
     if (!S.picking) return;
     if (S.kind == PICK_HEART) {
         int r = their_record(S.side, S.at);
-        name(D_801A7AD8[r].card_id, card, sizeof card);
+        name(gDuel_aCardRecords[r].card_id, card, sizeof card);
         snprintf(text, sizeof text, T("Change of Heart: %s (ATK %d)  Left/Right, X: take it"), card, attack_of(r));
     } else {
         int id = S.grave_card[(int)S.at];
@@ -460,7 +471,7 @@ static void overlay(void)
     }
     host->overlay_size(host, &width, &height, &scale);
     if (scale < 1) scale = 1;
-    if (host->api >= 31) {
+    if (host->api >= 36) {
         host->picture_point(host, 160, 34, &cx, &cy);
     } else {
         cx = width / 2;

@@ -2,7 +2,7 @@
 # build-mod.sh: build a Memories code mod (every .c in its folder) into its
 # objects, with nothing installed but python3 and a shell.
 #
-#   ./build-mod.sh my-mod                  # my-mod/<library>.o, .x86_64-windows.o, .aarch64-translated.o
+#   ./build-mod.sh my-mod                  # my-mod/<library>.o, .x86_64-windows.o, .x86_64-linux.o, .aarch64-translated.o
 #   ./build-mod.sh my-mod --target i386    # anything after the folder goes to tools/build_mod.py
 #   ./build-mod.sh --setup                 # only fetch the compiler (below), then stop
 #
@@ -17,7 +17,7 @@
 #   MEMORIES_SDK_TOOLCHAIN  a folder with clang, ld.lld and llvm-objcopy in it,
 #                           or in its bin/ (a llvm-mingw you unpacked yourself)
 # A clang from your distribution (sudo apt install clang lld llvm) builds the
-# i386 and x86_64-windows objects, not the Android one (aarch64-translated):
+# i386 and x86_64 objects, not the Android one (aarch64-translated):
 # that goes through the SDK's guest pass, which is built against LLVM 23, and
 # the clang that writes the IR must be of the same LLVM major.
 #
@@ -55,8 +55,9 @@ Usage: build-mod.sh MOD_FOLDER [build_mod.py options]
        build-mod.sh --setup
 
 Builds the code mod in MOD_FOLDER (its mod.json and .c files) for the 32-bit
-games (<library>.o), the 64-bit Windows game (<library>.x86_64-windows.o) and
-the Android app (<library>.aarch64-translated.o), next to the mod's files.
+games (<library>.o), the 64-bit Windows and Linux games
+(<library>.x86_64-windows.o, <library>.x86_64-linux.o) and the Android app
+(<library>.aarch64-translated.o), next to the mod's files.
 Options after the folder go to tools/build_mod.py (--target, --out, ...).
 With no folder, the current one is used if it holds a mod.json.
 
@@ -67,7 +68,7 @@ glibc 2.34 and libstdc++ from GCC 11 or newer (Ubuntu 22.04, Debian 12, Fedora 3
 MEMORIES_SDK_PYTHON     python to use instead of python3
 MEMORIES_SDK_TOOLCHAIN  folder with clang, ld.lld and llvm-objcopy (or its bin/)
                         to use instead of the download. A clang from your
-                        distribution builds the i386 and x86_64-windows
+                        distribution builds the i386 and x86_64
                         objects but not the Android one: the SDK's guest pass
                         is LLVM 23, and the clang must be the same LLVM major.
 EOF
@@ -170,7 +171,7 @@ It is llvm-mingw's ubuntu-22.04 build: it needs glibc 2.34 and the libstdc++ of 
 (Ubuntu 22.04, Debian 12, Fedora 35 or newer; its version strings were read, not run). On an
 older system, point MEMORIES_SDK_TOOLCHAIN at a clang 23 with lld of your own: the Android object
 needs the same LLVM major as the SDK's guest pass (23). A distribution's older clang still builds
-the i386 and x86_64-windows objects."
+the i386 and x86_64 objects."
     fi
     fail "the clang in MEMORIES_SDK_TOOLCHAIN ($1/clang) does not start"
 }

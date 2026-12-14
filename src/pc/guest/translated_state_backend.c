@@ -10,6 +10,7 @@
 #include "state_subsystems.h"
 #include "translated_state_memory.h"
 #include "translated_runtime.h"
+#include "pc/audio/replace.h"
 #include "pc/audio/spu.h"
 #include "pc/cards/pack_shop.h"
 #include "pc/saves/deck_menu.h"
@@ -17,6 +18,8 @@
 #include "pc/platform/menu.h"
 #include "pc/debug/crash.h"
 #include "pc/debug/log.h"
+#include "pc/mods/mods.h"
+#include "pc/platform/platform.h"
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
@@ -34,8 +37,12 @@
 
 #define STACK_SIZE 0x00800000u
 #define STACK_TOKEN 0xe1000000u
-/* ARM64 has a different stack/register ABI from the existing v3 i386 file. */
-#define STATE_VERSION 0x00040040u
+/* ARM64 has a different stack/register ABI from the existing v3 i386 file.
+ * 0x00040041: the game on upstream's decomp of 2026-11-21 (#520), whose
+ * variables are laid out anew; a state from 0x00040040 is refused as an
+ * update's (OLDER_STATE_VERSION). */
+#define STATE_VERSION 0x00040041u
+#define OLDER_STATE_VERSION 0x00040040u
 typedef struct NativeEntry {
     MemoriesArm64Context context;
     uint64_t image_base, image_size, stack_base, stack_size;
@@ -259,6 +266,29 @@ static void apply(void)
     Memories_NativeMemoryFree(pending_memory); pending_memory = NULL;
     Memories_NativeSymbolsClear();
     free(pending_image); pending_image = NULL; pending_size = 0;
+    /* The mods are told as the fixed backend's apply tells them (state.c):
+     * another game, so what they held is not it, then the LOAD/AFTER event.
+     * Before, a load here kept them as they were: a from-here recording, which
+     * loads its own start state, went on with 3D Monsters' models and their
+     * animation, while its play, a new process, began them again, and parted
+     * at frame 0 (issue #567); an F7 load kept a mod's view of the game it
+     * left. The SPU goes on first, as there (a mod's reset may let its
+     * sounds go); the signals stay held until hold(0). */
+    Spu_Hold(0);
+    Mods_Reset();
+    /* A mod's replacement sounds are not in a state either: the loaded game's
+     * song starts its replacement again, as state.c does. Before, a load here
+     * left the replacement of the game it left playing, or none. */
+    AudioReplace_StateLoaded();
+    {
+        /* A mod loads here what it had in the saved game (3D Monsters' models), and the loader polls the
+         * clock: held, that takes no time of the game. */
+        MemoriesModEvent event = {MEMORIES_EVENT_LOAD, MEMORIES_AFTER, 0, 0, 0, 0, 0};
+        PlatformClock clock;
+        Platform_ClockHold(&clock);
+        Mods_Dispatch(&event);
+        Platform_ClockRelease(&clock);
+    }
     /* Complete the saved VSync boundary exactly as the fixed backend does;
      * otherwise the CPU sees a stale last_vsync after restoring its turn. */
     extern int LibEtc_StateResumed(void);
@@ -341,6 +371,11 @@ static int write_state(MemoriesState *state, NativeEntry *entry, int *error)
     }
     field = (MemoriesStateField){GuestRuntime_Memory(), sizeof(MemoriesMemory)};
     Memories_StateChunk(state, "memory", &field, 1);
+    {
+        /* As the fixed backend's save (state.c), at the same point. */
+        MemoriesModEvent event = {MEMORIES_EVENT_SAVE, MEMORIES_BEFORE, 0, 0, 0, 0, 0};
+        Mods_Dispatch(&event);
+    }
     failed = Memories_NativeMemorySave(state);
     if (failed) *error = errno ? errno : EIO;
     Memories_StateSubsystems(state);
@@ -475,6 +510,11 @@ static int load_image(uint8_t *image, size_t length, const char *path, int slot,
     load_began = now_us();
     if (memcmp(image, "YFMSTATE", 8)) goto refused;
     memcpy(header, image + 8, sizeof(header));
+    if (header[0] == OLDER_STATE_VERSION) {
+        reason = "this state was made by an older version of the game; save states don't carry over across this "
+                 "update (memory card saves do)";
+        goto refused;
+    }
     if (header[0] != STATE_VERSION) { reason = "this state uses another architecture or state format"; goto refused; }
     other_build = header[1] != Memories_StateBuildId();
     state = (MemoriesState){1, NULL, image, length};
@@ -594,7 +634,7 @@ void Memories_NativeStatePoint(unsigned frames)
 {
     static const MemoriesStateActions actions = {save_requested, load_requested};
     if (!boundary()) return;
-    Memories_StateNoteGap(((const uint8_t *)GuestRuntime_Memory())[0x9B26Cu]); /* D_8009B26C */
+    Memories_StateNoteGap(((const uint8_t *)GuestRuntime_Memory())[0x9B26Cu]); /* gMain_bActiveModeState */
     Memories_StateProcess(&requests, frames, &actions);
 }
 int Memories_NativeStateStartupDone(void) { return requests.startup_done; }

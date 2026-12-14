@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test the code mod loader in a 32-bit process on Linux, on Windows, or both;
-and (--target windows-x64) in a 64-bit Windows process with the
-x86_64-windows objects.
+and in a 64-bit process with its own objects: --target windows-x64
+(x86_64-windows) and --target linux-x64 (x86_64-linux, built with clang).
 
 Builds the fixtures in tests/pc/mod_fixtures with build_mod.py (the good one
 as a mod is built; the broken ones with the flag that breaks each), builds
@@ -10,7 +10,9 @@ Linux, and under Wine off Windows. The same fixture files are used for both,
 which is the point: one object, both systems.
 
 ctest runs the Linux half (pc_object_loader); smoke.py --windows runs the
-Windows half."""
+Windows half, and smoke.py --windows-x64 the 64-bit one (the same test, with
+--target windows-x64), which needs no disc: the PC workflow's 64-bit Windows
+job runs it too."""
 import argparse, os, shutil, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -38,8 +40,8 @@ def fixtures(target="i386"):
         objcopy = build_mod.tool("llvm-objcopy")
         subprocess.run([objcopy, "--remove-section", ".memories.abi", os.path.join(directory, "good.o"),
                         os.path.join(directory, "untagged.o")], check=True)
-        build_mod.tag_abi(shutil.copy(os.path.join(directory, "untagged.o"), os.path.join(directory, "linux-abi.o")),
-                          "x86_64-linux")
+        build_mod.tag_abi(shutil.copy(os.path.join(directory, "untagged.o"), os.path.join(directory, "other-abi.o")),
+                          "x86_64-linux" if target == "x86_64-windows" else "x86_64-windows")
     for name, files, flags in (("pic", ["good.c", "good_other.c"], ["-fPIC"]),
                                ("unknown", ["unknown.c"], []),
                                ("common", ["common.c"], ["-fcommon"]),
@@ -75,6 +77,11 @@ def run_test(target, directory):
         program = os.path.join(OUT, "object_loader_test")
         command = ["gcc", "-m32", *flags, *SOURCES, "-lm", "-o", program]
         launch, environment = [program], dict(os.environ)
+    elif target == "linux-x64":
+        # Placed as the 64-bit game is: what it lends the mod below 4 GB.
+        program = os.path.join(OUT, "object_loader_test64")
+        command = ["clang", *flags, "-fpie", "-no-pie", "-Wl,-Ttext-segment=0x08000000", *SOURCES, "-lm", "-o", program]
+        launch, environment = [program], dict(os.environ)
     else:
         import build_win32_deps
         build_win32_deps.use_toolchain()
@@ -103,11 +110,12 @@ def run_test(target, directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", choices=("linux", "windows", "windows-x64", "both"), default="both")
+    parser.add_argument("--target", choices=("linux", "linux-x64", "windows", "windows-x64", "both"), default="both")
     options = parser.parse_args()
     os.chdir(ROOT)
-    targets = ["linux", "windows"] if options.target == "both" else [options.target]
-    ok = all([run_test(target, fixtures("x86_64-windows" if target == "windows-x64" else "i386"))
+    targets = ["linux", "windows", "windows-x64"] if options.target == "both" else [options.target]
+    objects = {"windows-x64": "x86_64-windows", "linux-x64": "x86_64-linux"}
+    ok = all([run_test(target, fixtures(objects.get(target, "i386")))
               for target in targets])
     return 0 if ok else 1
 

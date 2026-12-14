@@ -32,21 +32,32 @@
 #include "game/ai.h"
 #include "game/card_constants.h"
 #include "game/duel_card.h"
-#include "game/duel_card_checks.h"
+#include "game/duel_scene.h"
 #include "game/duel_card_layout.h"
-#include "game/duel_card_pick_cursor.h"
 #include "game/duel_grid.h"
-#include "game/duel_hand.h"
-#include "game/duel_scene_hand_actions.h"
-#include "game/duel_scene_state.h"
-#include "game/duel_selection_layout.h"
 #define D_8009B360_AS_SIDE_ARRAY
-#include "game/duel_side_state.h"
+#include "game/ai_script.h"
+#include "game/duel_session_controls.h"
 #include "game/input.h"
-#include "game/script_state.h"
+#include "game/script_scene.h"
+#include "game/file_staging_buffer.h"
 #include "game/sound.h"
 #include "pc/mods/modapi.h"
-#include "unmatched.h"
+#include "game/main.h"
+#include "game/file_transfer.h"
+#include "game/duel_effect_object_pool.h"
+#include "game/main_mode_state.h"
+#include "game/build_deck.h"
+#include "game/duel_effect_text.h"
+#include "game/text_stream_commands.h"
+#include "game/game_over.h"
+#include "game/mem_card.h"
+#include "game/model.h"
+#include "game/movie_pipeline.h"
+#include "game/display_asset_banks.h"
+#include "game/paired_player_name_glyphs.h"
+#include "game/direct_polygon_renderers.h"
+#include "game/shared_primitive_renderers.h"
 #include "../extra-hand-plays/extra_hand_plays.h"
 #include "moth.h"
 #include "equips.h"
@@ -62,14 +73,14 @@
 #include "nostars.h"
 #include "position.h"
 #include "state.h"
+#include "../extra-hand-plays/game_views.h"
 #include <string.h>
 
 void DuelScene_UpdateHandActions(void);
 void DuelScene_UpdateFieldActions(void);
 extern u8 gDuel_bEffectState;
 extern u8 gDuel_bQuitDialogState;
-extern unsigned char D_800EAE88[];
-extern u8 D_801A9800[];   /* the CPU's field script */
+extern u8 gAiScript_abFieldScript[];   /* the CPU's field script */
 
 #define STATE_HAND 4
 #define STATE_FIELD 5
@@ -91,10 +102,10 @@ extern u8 D_801A9800[];   /* the CPU's field script */
 #define FIELD_CURSOR_RECORD 2    /* the side's selection records: the field cursor, */
 #define TARGET_CURSOR_RECORD 3   /* the cursor picking the equip's monster */
 #define AI_SELECTION_SIZE 12
-#define AI_PICKS 5               /* D_800EAE88[0..4]: the cards, in the order they go down */
-#define AI_ZONE 6                /* D_800EAE88[6]: the zone, 1-5 the monster row's columns */
-#define AI_FACE_DOWN 8           /* D_800EAE88[8]: the card set face down; a magic card face up is used from the hand */
-#define AI_FIELD_CARD 9          /* D_800EAE88[9]: the field card the CPU uses, 6-10 its magic and trap zones */
+#define AI_PICKS 5               /* gAi_Selection.bytes[0..4]: the cards, in the order they go down */
+#define AI_ZONE 6                /* gAi_Selection.bytes[6]: the zone, 1-5 the monster row's columns */
+#define AI_FACE_DOWN 8           /* gAi_Selection.bytes[8]: the card set face down; a magic card face up is used from the hand */
+#define AI_FIELD_CARD 9          /* gAi_Selection.bytes[9]: the field card the CPU uses, 6-10 its magic and trap zones */
 #define AI_SPELL_SLOT 6
 #define AI_PLAY_FIELD_CARD 2     /* AiScript_Run: a field card played, */
 #define AI_END_FIELD 3           /* the field turn over */
@@ -120,14 +131,14 @@ static int hand_card(int slot)
 {
     int order, record;
     if (api->version >= 4) return api->hand_card(slot);
-    order = D_800907CC[slot + D_8009B1D5 * HAND_SIZE];
+    order = gDuel_abHandCardRecordIndices[slot + gDuel_bActiveSide * HAND_SIZE];
     record = order & 0x80 ? (order & 0x7F) + DUEL_CARD_SIDE_RECORD_COUNT : order;
-    return D_800E9FF0[D_8009B1D5].hand[slot] >= 0 ? D_801A7AD8[record].card_id : 0;
+    return gDuel_aSideStates[gDuel_bActiveSide].hand[slot] >= 0 ? gDuel_aCardRecords[record].card_id : 0;
 }
-static int hand_mark(int slot) { return api->version >= 4 ? api->hand_mark(slot) : D_800EA030[slot].active_09; }
+static int hand_mark(int slot) { return api->version >= 4 ? api->hand_mark(slot) : gDuelHand_aSlots[slot].selection_order; }
 /* The card under the player's hand cursor: its place on screen is the
  * card's until the hand passes ten (Extra hand plays version 6). */
-static int hand_cursor(DuelSelectionRecord *side) { return api->version >= 6 ? api->hand_cursor() : (s8)side->field_0E; }
+static int hand_cursor(DuelSelectionRecord *side) { return api->version >= 6 ? api->hand_cursor() : (s8)side->hand_cursor_slot; }
 /* The phase menu open (Extra hand plays version 7): the confirm is the
  * menu's, never refused. */
 static int menu_open(void) { return api->version >= 7 && api->menu_open(); }
@@ -147,7 +158,7 @@ static int turn_draws(int side, int turn, int room)
     Spells_TurnStarts(side);
     Mirror_TurnStarts();
     if (!draw_one()) return -1;
-    if (D_800E9FF0[side].deck_draw_cursor != 0) return 1;
+    if (gDuel_aSideStates[side].deck_draw_cursor != 0) return 1;
     return api->version >= 4 ? OPENING_HAND + 1 : room;
 }
 
@@ -195,7 +206,7 @@ static int step(int current, int next)
 static int chain_keeps_every_card(DuelSelectionRecord *side, int first)
 {
     int pick, slot, current = first, next;
-    if (side->field_15 == 0) {
+    if (side->ordered_pick_count == 0) {
         next = hand_card(hand_cursor(side));
         return next && step(current, next);
     }
@@ -214,7 +225,7 @@ static int chain_keeps_every_card(DuelSelectionRecord *side, int first)
 static int chain_cards(DuelSelectionRecord *side, int *ids)
 {
     int pick, slot, count = 0;
-    if (side->field_15 == 0) {
+    if (side->ordered_pick_count == 0) {
         ids[0] = hand_card(hand_cursor(side));
         return ids[0] ? 1 : 0;
     }
@@ -232,31 +243,31 @@ static int chain_cards(DuelSelectionRecord *side, int *ids)
  * second Multiply goes to a side whose wall is up (multiply.c). */
 static int equips_fit(int first, const int *ids, int count)
 {
-    if (Multiply_InChain(ids, count) && Multiply_Up(D_8009B1D5 & 1)) return 0;
-    return !Equips_On() || Equips_Kept(first, ids, count) <= Equips_FreeZones(D_8009B1D5 & 1);
+    if (Multiply_InChain(ids, count) && Multiply_Up(gDuel_bActiveSide & 1)) return 0;
+    return !Equips_On() || Equips_Kept(first, ids, count) <= Equips_FreeZones(gDuel_bActiveSide & 1);
 }
 
 /* The monster in column `col` of the side's own monster row, or 0. */
 static int monster_at(int col)
 {
-    DuelCardRecord *card = &D_801A7AD8[D_800907D8[MONSTER_ROW * DUEL_FIELD_ROW_SIZE + col +
-                                                   D_8009B1D5 * DUEL_FIELD_SIDE_GRID_SLOT_COUNT]];
-    return card->flags & DUEL_CARD_FLAG_OCCUPIED ? card->card_id : 0;
+    DuelCardRecord *card = &gDuel_aCardRecords[gDuel_abFieldGridCardRecordIndices.flat[MONSTER_ROW * DUEL_FIELD_ROW_SIZE + col +
+                                                   gDuel_bActiveSide * DUEL_FIELD_SIDE_GRID_SLOT_COUNT]];
+    return card->status.f.flags & DUEL_CARD_FLAG_OCCUPIED ? card->card_id : 0;
 }
 
 /* The card in column `col` of the side's own magic and trap row, or 0. */
 static int spell_at(int col)
 {
-    DuelCardRecord *card = &D_801A7AD8[D_800907D8[SPELL_ROW * DUEL_FIELD_ROW_SIZE + col +
-                                                   D_8009B1D5 * DUEL_FIELD_SIDE_GRID_SLOT_COUNT]];
-    return card->flags & DUEL_CARD_FLAG_OCCUPIED ? card->card_id : 0;
+    DuelCardRecord *card = &gDuel_aCardRecords[gDuel_abFieldGridCardRecordIndices.flat[SPELL_ROW * DUEL_FIELD_ROW_SIZE + col +
+                                                   gDuel_bActiveSide * DUEL_FIELD_SIDE_GRID_SLOT_COUNT]];
+    return card->status.f.flags & DUEL_CARD_FLAG_OCCUPIED ? card->card_id : 0;
 }
 
 /* Whether column `col` of the side's own magic and trap row holds a card. */
 static int spell_taken(int col)
 {
-    return (D_801A7AD8[D_800907D8[SPELL_ROW * DUEL_FIELD_ROW_SIZE + col + D_8009B1D5 * DUEL_FIELD_SIDE_GRID_SLOT_COUNT]]
-                .flags & DUEL_CARD_FLAG_OCCUPIED) != 0;
+    return (gDuel_aCardRecords[gDuel_abFieldGridCardRecordIndices.flat[SPELL_ROW * DUEL_FIELD_ROW_SIZE + col + gDuel_bActiveSide * DUEL_FIELD_SIDE_GRID_SLOT_COUNT]]
+                .status.f.flags & DUEL_CARD_FLAG_OCCUPIED) != 0;
 }
 
 /* Whether the side's magic and trap row has a free zone. */
@@ -275,7 +286,7 @@ static int needs_spell_zone(int id) { return id > 0 && kind(id) >= CARD_TYPE_MAG
 /* The monster of the player's own that the field cursor is on, or 0. */
 static int monster_under_cursor(void)
 {
-    return D_8009B1B4->row == MONSTER_ROW ? monster_at(D_8009B1B4->col) : 0;
+    return gDuel_pActiveSelectionRecord->row == MONSTER_ROW ? monster_at(gDuel_pActiveSelectionRecord->col) : 0;
 }
 
 /* State 4, for the player: refuse a confirm that would lose a card. In the
@@ -285,9 +296,9 @@ static int monster_under_cursor(void)
  * place and throws it away. */
 static void hand(void)
 {
-    DuelSelectionRecord *side = (DuelSelectionRecord *)(D_800E9F10 + D_8009B1D5 * DUEL_SELECTION_SIDE_SIZE);
-    u16 pressed = gInput_wPad1Pressed;
-    int step_kind = D_8009B174 & 0xF, refuse = 0, monster, ids[HAND_SIZE], count;
+    DuelSelectionRecord *side = gDuel_abSelectionSides[gDuel_bActiveSide].records;
+    u16 pressed = gInput_awPadPressed[0];
+    int step_kind = gDuel_bSceneSubStep & 0xF, refuse = 0, monster, ids[HAND_SIZE], count;
     /* A cocoon evolving (moth.c), an equip destroyed with its monster
      * (equips.c): the hand waits for it, from its start. */
     if (step_kind <= HAND_IDLE && (Moth_Hold() || Spells_Hold() || Hats_Hold() || Mirror_Hold() || Multiply_Hold() || Equips_Hold())) return;
@@ -295,51 +306,51 @@ static void hand(void)
     if (step_kind <= HAND_IDLE) Harpies_Update();
     /* Living Arrow's combo and its aim (arrow.c): no button reaches the hand. */
     if (Arrow_Hand()) {
-        u16 repeat = gInput_wPad1Repeat, held = gInput_wPad1Held;
-        gInput_wPad1Pressed = gInput_wPad1Repeat = gInput_wPad1Held = 0;
+        u16 repeat = gInput_awPadRepeat[0], held = gInput_awPadHeld[0];
+        gInput_awPadPressed[0] = gInput_awPadRepeat[0] = gInput_awPadHeld[0] = 0;
         ((void (*)(void))original_hand)();
-        gInput_wPad1Pressed = pressed;
-        gInput_wPad1Repeat = repeat;
-        gInput_wPad1Held = held;
+        gInput_awPadPressed[0] = pressed;
+        gInput_awPadRepeat[0] = repeat;
+        gInput_awPadHeld[0] = held;
         return;
     }
-    if (D_8009B360[D_8009B1D5] < 0 && (pressed & PAD_BUTTON_CONFIRM_MASK) && !menu_open() &&
+    if (gDuel_bSide0ControllerSelector[gDuel_bActiveSide] < 0 && (pressed & PAD_BUTTON_CONFIRM_MASK) && !menu_open() &&
         (gDuel_wSceneStateFlags & (STATE_MASK | STATE_STARTED | STATE_LOOKING)) == (STATE_HAND | STATE_STARTED) &&
-        (D_8009B174 & HAND_STEP_DONE) && !gDuel_bEffectState && !gDuel_bQuitDialogState) {
+        (gDuel_bSceneSubStep & HAND_STEP_DONE) && !gDuel_bEffectState && !gDuel_bQuitDialogState) {
         int guard = setting("fusion_guard", 1);
         if (step_kind == HAND_IDLE)
-            refuse = guard && side->field_15 >= 2 && !chain_keeps_every_card(side, 0);
+            refuse = guard && side->ordered_pick_count >= 2 && !chain_keeps_every_card(side, 0);
         /* The card raised: a magic card face up is used from there, with no
          * zone picked (the disc). With the row full, no magic or trap card
          * is played, as in the card game. */
-        else if (step_kind == HAND_RAISED && !(D_8009B174 & HAND_RAISED_BUSY)) {
+        else if (step_kind == HAND_RAISED && !(gDuel_bSceneSubStep & HAND_RAISED_BUSY)) {
             /* The raised card's slot on screen: past the fifth, Extra hand
              * plays keeps it (API 9). */
-            const DuelHandSlot *slot = (const DuelHandSlot *)api->screen_slot((s8)side->field_0E);
+            const DuelHandSlot *slot = (const DuelHandSlot *)api->screen_slot((s8)side->hand_cursor_slot);
             HandCardObject *raised = slot ? (HandCardObject *)slot->object : 0;
             int card = hand_card(hand_cursor(side));
             refuse = Equips_On() && needs_spell_zone(card) && !spell_zone_free();
             /* Change of Heart or Monster Reborn used face up with nothing
              * to do (spells.c). */
-            if (!refuse && raised && raised->face == 0) refuse = Spells_Refuses(card, D_8009B1D5 & 1);
+            if (!refuse && raised && raised->face == 0) refuse = Spells_Refuses(card, gDuel_bActiveSide & 1);
         }
-        else if (step_kind == HAND_PLACING && !(D_8009B174 & HAND_PLACING_MOVING)) {
+        else if (step_kind == HAND_PLACING && !(gDuel_bSceneSubStep & HAND_PLACING_MOVING)) {
             monster = monster_under_cursor();
             if (guard && monster) refuse = !chain_keeps_every_card(side, monster);
             /* The equips that stay need free magic and trap zones. */
-            if (!refuse && D_8009B1B4->row == MONSTER_ROW && (count = chain_cards(side, ids)) > 0)
+            if (!refuse && gDuel_pActiveSelectionRecord->row == MONSTER_ROW && (count = chain_cards(side, ids)) > 0)
                 refuse = !equips_fit(monster, ids, count);
             /* And a magic or trap card needs one of its own: none is put
              * over a card already there, which would free that zone. */
-            if (!refuse && D_8009B1B4->row == SPELL_ROW && Equips_On() && spell_taken(D_8009B1B4->col))
+            if (!refuse && gDuel_pActiveSelectionRecord->row == SPELL_ROW && Equips_On() && spell_taken(gDuel_pActiveSelectionRecord->col))
                 refuse = 1;
         }
     }
     if (refuse) {
         SD_SEPlayFull(REFUSED_SOUND);
-        gInput_wPad1Pressed = pressed & ~PAD_BUTTON_CONFIRM_MASK;
+        gInput_awPadPressed[0] = pressed & ~PAD_BUTTON_CONFIRM_MASK;
         ((void (*)(void))original_hand)();
-        gInput_wPad1Pressed = pressed;
+        gInput_awPadPressed[0] = pressed;
         return;
     }
     ((void (*)(void))original_hand)();
@@ -359,55 +370,55 @@ static int trap_at(int col)
  * The pick is refused instead. */
 static void field(void)
 {
-    DuelSelectionRecord *records = (DuelSelectionRecord *)(D_800E9F10 + D_8009B1D5 * DUEL_SELECTION_SIDE_SIZE);
+    DuelSelectionRecord *records = gDuel_abSelectionSides[gDuel_bActiveSide].records;
     DuelSelectionRecord *spell = &records[FIELD_CURSOR_RECORD], *target = &records[TARGET_CURSOR_RECORD];
-    u16 pressed = gInput_wPad1Pressed;
+    u16 pressed = gInput_awPadPressed[0];
     int equip, monster;
     /* A cocoon destroyed in the player's battle lets its moth out (moth.c)
      * once the field is walked again. */
-    if ((D_8009B174 & 0xF) == FIELD_IDLE && Moth_Hold()) return;
+    if ((gDuel_bSceneSubStep & 0xF) == FIELD_IDLE && Moth_Hold()) return;
     /* An equip destroyed with its monster (equips.c), before the player
      * walks the field or the CPU picks its next move. */
-    if (((D_8009B174 & 0xF) == FIELD_IDLE || ((D_8009B174 & 0xF) == FIELD_CPU && !(D_8009B174 & 0x80))) &&
+    if (((gDuel_bSceneSubStep & 0xF) == FIELD_IDLE || ((gDuel_bSceneSubStep & 0xF) == FIELD_CPU && !(gDuel_bSceneSubStep & 0x80))) &&
         (Spells_Hold() || Hats_Hold() || Mirror_Hold() || Multiply_Hold() || Equips_Hold()))
         return;
-    if ((D_8009B174 & 0xF) == FIELD_IDLE || ((D_8009B174 & 0xF) == FIELD_CPU && !(D_8009B174 & 0x80)))
+    if ((gDuel_bSceneSubStep & 0xF) == FIELD_IDLE || ((gDuel_bSceneSubStep & 0xF) == FIELD_CPU && !(gDuel_bSceneSubStep & 0x80)))
         Harpies_Update();
     /* An equip on the field is not used again; a trap set there springs on
      * its own when its moment comes, and is not used as a magic card. */
-    if (D_8009B360[D_8009B1D5] < 0 && (pressed & PAD_BUTTON_CONFIRM_MASK) && (D_8009B174 & 0xF) == FIELD_IDLE &&
+    if (gDuel_bSide0ControllerSelector[gDuel_bActiveSide] < 0 && (pressed & PAD_BUTTON_CONFIRM_MASK) && (gDuel_bSceneSubStep & 0xF) == FIELD_IDLE &&
         !menu_open() &&
         (gDuel_wSceneStateFlags & (STATE_MASK | STATE_STARTED)) == (STATE_FIELD | STATE_STARTED) &&
         !gDuel_bEffectState && !gDuel_bQuitDialogState && spell->row == SPELL_ROW &&
-        (Equips_InZone(D_8009B1D5 & 1, spell->col) || trap_at(spell->col) ||
-         Spells_Refuses(spell_at(spell->col), D_8009B1D5 & 1))) {
+        (Equips_InZone(gDuel_bActiveSide & 1, spell->col) || trap_at(spell->col) ||
+         Spells_Refuses(spell_at(spell->col), gDuel_bActiveSide & 1))) {
         SD_SEPlayFull(REFUSED_SOUND);
-        gInput_wPad1Pressed = pressed & ~PAD_BUTTON_CONFIRM_MASK;
+        gInput_awPadPressed[0] = pressed & ~PAD_BUTTON_CONFIRM_MASK;
         ((void (*)(void))original_field)();
-        gInput_wPad1Pressed = pressed;
+        gInput_awPadPressed[0] = pressed;
         return;
     }
     /* An attack into the darkness of Castle of Dark Illusions (castle.c). */
-    if (D_8009B360[D_8009B1D5] < 0 && (pressed & PAD_BUTTON_CONFIRM_MASK) &&
+    if (gDuel_bSide0ControllerSelector[gDuel_bActiveSide] < 0 && (pressed & PAD_BUTTON_CONFIRM_MASK) &&
         (gDuel_wSceneStateFlags & (STATE_MASK | STATE_STARTED)) == (STATE_FIELD | STATE_STARTED) &&
-        (D_8009B174 & 0xF) == FIELD_TARGETING && !(D_8009B174 & FIELD_TARGET_LEAVING) && !gDuel_bEffectState &&
+        (gDuel_bSceneSubStep & 0xF) == FIELD_TARGETING && !(gDuel_bSceneSubStep & FIELD_TARGET_LEAVING) && !gDuel_bEffectState &&
         !gDuel_bQuitDialogState && Castle_Refuses(target->row, target->col)) {
         SD_SEPlayFull(REFUSED_SOUND);
-        gInput_wPad1Pressed = pressed & ~PAD_BUTTON_CONFIRM_MASK;
+        gInput_awPadPressed[0] = pressed & ~PAD_BUTTON_CONFIRM_MASK;
         ((void (*)(void))original_field)();
-        gInput_wPad1Pressed = pressed;
+        gInput_awPadPressed[0] = pressed;
         return;
     }
-    if (setting("fusion_guard", 1) && D_8009B360[D_8009B1D5] < 0 && (pressed & PAD_BUTTON_CONFIRM_MASK) &&
+    if (setting("fusion_guard", 1) && gDuel_bSide0ControllerSelector[gDuel_bActiveSide] < 0 && (pressed & PAD_BUTTON_CONFIRM_MASK) &&
         (gDuel_wSceneStateFlags & (STATE_MASK | STATE_STARTED)) == (STATE_FIELD | STATE_STARTED) &&
-        (D_8009B174 & 0xF) == FIELD_TARGETING && !(D_8009B174 & FIELD_TARGET_LEAVING) && !gDuel_bEffectState &&
+        (gDuel_bSceneSubStep & 0xF) == FIELD_TARGETING && !(gDuel_bSceneSubStep & FIELD_TARGET_LEAVING) && !gDuel_bEffectState &&
         !gDuel_bQuitDialogState && spell->row == SPELL_ROW && (equip = spell_at(spell->col)) != 0 &&
         kind(equip) == CARD_TYPE_EQUIP && target->row == MONSTER_ROW && (monster = monster_at(target->col)) != 0 &&
         !step(equip, monster)) {
         SD_SEPlayFull(REFUSED_SOUND);
-        gInput_wPad1Pressed = pressed & ~PAD_BUTTON_CONFIRM_MASK;
+        gInput_awPadPressed[0] = pressed & ~PAD_BUTTON_CONFIRM_MASK;
         ((void (*)(void))original_field)();
-        gInput_wPad1Pressed = pressed;
+        gInput_awPadPressed[0] = pressed;
         return;
     }
     ((void (*)(void))original_field)();
@@ -426,13 +437,13 @@ static int keeps_every_card(int first, const int *ids, int count)
     return equips_fit(first, ids, count);
 }
 
-/* The zone (D_800EAE88[6]) the first `count` picks can go to without a
+/* The zone (gAi_Selection.bytes[6]) the first `count` picks can go to without a
  * card thrown away: the one chosen if they keep every card there, else an
  * empty zone, else a monster they fuse with or equip; 0 for none. */
 static int zone_for(const int *ids, int count, int col)
 {
     int i;
-    if (keeps_every_card(monster_at(col), ids, count)) return D_800EAE88[AI_ZONE];
+    if (keeps_every_card(monster_at(col), ids, count)) return gAi_Selection.bytes[AI_ZONE];
     for (i = 0; i < DUEL_FIELD_ROW_SIZE; i++)
         if (!monster_at(i) && keeps_every_card(0, ids, count)) return i + 1;
     for (i = 0; i < DUEL_FIELD_ROW_SIZE; i++)
@@ -445,7 +456,7 @@ static int zone_for(const int *ids, int count, int col)
 static void cpu_plays_nothing(void)
 {
     if (!optional_play() || api->version < 3) return;
-    memset(D_800EAE88, 0, AI_SELECTION_SIZE);
+    memset(gAi_Selection.bytes, 0, AI_SELECTION_SIZE);
     api->pass_hand();
 }
 
@@ -456,16 +467,16 @@ static void cpu_plays_nothing(void)
  * none is free and the card put over another frees that zone. */
 static void cpu_spell_zone(void)
 {
-    int col = D_800EAE88[AI_ZONE] - AI_SPELL_SLOT, i;
+    int col = gAi_Selection.bytes[AI_ZONE] - AI_SPELL_SLOT, i;
     if (!Equips_On()) return;
     if (!spell_zone_free()) {
         cpu_plays_nothing();
         return;
     }
-    if (!D_800EAE88[AI_FACE_DOWN] || col < 0 || col >= DUEL_FIELD_ROW_SIZE || !spell_taken(col)) return;
+    if (!gAi_Selection.bytes[AI_FACE_DOWN] || col < 0 || col >= DUEL_FIELD_ROW_SIZE || !spell_taken(col)) return;
     for (i = 0; i < DUEL_FIELD_ROW_SIZE; i++) {
         if (!spell_taken(i)) {
-            D_800EAE88[AI_ZONE] = (unsigned char)(AI_SPELL_SLOT + i);
+            gAi_Selection.bytes[AI_ZONE] = (unsigned char)(AI_SPELL_SLOT + i);
             return;
         }
     }
@@ -482,8 +493,8 @@ static void cpu_spell_zone(void)
 static void hold_cpu_to_rule(void)
 {
     int ids[AI_PICKS], count, col, zone, n;
-    for (count = 0; count < AI_PICKS && D_800EAE88[count]; count++) {
-        int slot = D_800EAE88[count];
+    for (count = 0; count < AI_PICKS && gAi_Selection.bytes[count]; count++) {
+        int slot = gAi_Selection.bytes[count];
         if (slot < AI_HAND_SLOT_FIRST || slot >= AI_ENEMY_SLOT_FIRST) return;
         if ((ids[count] = gDuel_aActiveCards[slot].card_id) <= 0) return;
     }
@@ -492,12 +503,12 @@ static void hold_cpu_to_rule(void)
         cpu_spell_zone();
         return;
     }
-    col = D_800EAE88[AI_ZONE] >= 6 ? D_800EAE88[AI_ZONE] - 6 : D_800EAE88[AI_ZONE] - 1;
+    col = gAi_Selection.bytes[AI_ZONE] >= 6 ? gAi_Selection.bytes[AI_ZONE] - 6 : gAi_Selection.bytes[AI_ZONE] - 1;
     if (col < 0 || col >= DUEL_FIELD_ROW_SIZE) return;
     for (n = count; n >= 1; n--) {
         if ((zone = zone_for(ids, n, col)) != 0) {
-            memset(D_800EAE88 + n, 0, AI_PICKS - n);
-            D_800EAE88[AI_ZONE] = (unsigned char)zone;
+            memset(gAi_Selection.bytes + n, 0, AI_PICKS - n);
+            gAi_Selection.bytes[AI_ZONE] = (unsigned char)zone;
             return;
         }
     }
@@ -510,29 +521,29 @@ static s32 run(void)
     s32 result = ((s32 (*)(void))original_run)();
     /* An attack the wall of Kuribohs or the swamp brothers make useless,
      * for a CPU that sees it, goes elsewhere (cpu.c). */
-    if (result && result != AI_END_FIELD && gAiScript_State.script_base == D_801A9800 &&
+    if (result && result != AI_END_FIELD && gAiScript_State.script_base == gAiScript_abFieldScript &&
         (gDuel_wSceneStateFlags & STATE_MASK) == STATE_FIELD)
         Cpu_Attack();
     /* An equip on the field is not used again: should the CPU's field
      * script still pick one, its field turn ends there. */
-    if (result == AI_PLAY_FIELD_CARD && gAiScript_State.script_base == D_801A9800 &&
-        (gDuel_wSceneStateFlags & STATE_MASK) == STATE_FIELD && D_800EAE88[AI_FIELD_CARD] >= AI_SPELL_SLOT &&
-        D_800EAE88[AI_FIELD_CARD] < AI_SPELL_SLOT + DUEL_FIELD_ROW_SIZE &&
-        Equips_InZone(D_8009B1D5 & 1, D_800EAE88[AI_FIELD_CARD] - AI_SPELL_SLOT))
+    if (result == AI_PLAY_FIELD_CARD && gAiScript_State.script_base == gAiScript_abFieldScript &&
+        (gDuel_wSceneStateFlags & STATE_MASK) == STATE_FIELD && gAi_Selection.bytes[AI_FIELD_CARD] >= AI_SPELL_SLOT &&
+        gAi_Selection.bytes[AI_FIELD_CARD] < AI_SPELL_SLOT + DUEL_FIELD_ROW_SIZE &&
+        Equips_InZone(gDuel_bActiveSide & 1, gAi_Selection.bytes[AI_FIELD_CARD] - AI_SPELL_SLOT))
         return AI_END_FIELD;
-    if (!result || gAiScript_State.script_base != D_801A8000 || (gDuel_wSceneStateFlags & STATE_MASK) != STATE_HAND)
+    if (!result || gAiScript_State.script_base != gFile_StagingBuffer.bytes || (gDuel_wSceneStateFlags & STATE_MASK) != STATE_HAND)
         return result;
     /* The anime's plays, as the CPU's level allows (cpu.c): the player's
      * wall broken, a wall of its own, the swamp brothers together. */
     if (Multiply_CpuBreak() || Multiply_CpuRaise() || Cpu_Brothers() || Cpu_LightCastle()) return result;
     /* Living Arrow (arrow.c), played instead of the script's cards. */
     if (Arrow_Cpu()) {
-        memset(D_800EAE88, 0, AI_SELECTION_SIZE);
+        memset(gAi_Selection.bytes, 0, AI_SELECTION_SIZE);
         return result;
     }
     /* Change of Heart and Monster Reborn (spells.c). */
     if (Spells_Cpu()) {
-        memset(D_800EAE88, 0, AI_SELECTION_SIZE);
+        memset(gAi_Selection.bytes, 0, AI_SELECTION_SIZE);
         return result;
     }
     if (setting("fusion_guard", 1) || Equips_On()) hold_cpu_to_rule();

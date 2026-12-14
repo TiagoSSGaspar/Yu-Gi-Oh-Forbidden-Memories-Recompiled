@@ -11,30 +11,30 @@
 ModernRulesState gModernRules_State;
 
 u16 gDuel_wSceneStateFlags;
-u8 D_8009B1D5;
-DuelSideState D_800E9FF0[DUEL_SIDE_COUNT];
-DuelCardRecord D_801A7AD8[DUEL_CARD_RECORD_COUNT];
+u8 gDuel_bActiveSide;
+DuelSideState gDuel_aSideStates[DUEL_SIDE_COUNT];
+DuelCardRecord gDuel_aCardRecords[DUEL_CARD_RECORD_COUNT];
 static DuelDeckCardRecord deck_cards[DUEL_CARD_RECORD_COUNT];
-volatile u32 D_8009B0F4_abs;
-u32 D_8009B134_abs;
-u16 D_800EA128[DUEL_RITUAL_IMAGE_PREFIX_HALFWORDS];
-u8 D_8018C2D8[80 * 1408];
+volatile u32 gFile_dwTransferState;
+u32 gFile_dwCancelRequestState;
+DuelEffectResourceRecord gCardPreview_Resources[4];
+DuelCardThumbnailBlock gDuel_aCardThumbnailBlocks[80];
 static int sounds, requests, loads, loaded_id, stores, remakes;
 static DuelEffectRequest effect_request;
 void SD_SEPlayFull(u32 id) { (void)id; sounds++; }
 DuelEffectRequest *DuelEffect_CreateRequest(s32 id) { (void)id; requests++; return &effect_request; }
-FileTransferDescriptor *func_80029164(s32 slot, s32 value) { (void)slot; loads++; loaded_id = value; return 0; }
+FileTransferDescriptor *CardPreview_RequestResourceTransfer(s32 slot, s32 value) { (void)slot; loads++; loaded_id = value; return 0; }
 int StoreImage(RECT *rect, u32 *pixels) { (void)rect; (void)pixels; stores++; return 0; }
-void Duel_ApplyCardObjectFlags(DuelCardDisplayObject *object) { (void)object; }
-void DuelCard_DeactivateRecord(DuelCardRecord *card) { card->flags &= ~DUEL_CARD_FLAG_OCCUPIED; }
+void Duel_ApplyCardObjectFlags(DisplayObject *object) { (void)object; }
+void DuelCard_DeactivateRecord(DuelCardRecord *card) { card->status.f.flags &= ~DUEL_CARD_FLAG_OCCUPIED; }
 /* The game's remake: the record occupied again with its deck card's id,
  * its modifiers cleared (the mod puts them back). */
-void func_80024D34(s32 record, s32 deck_index)
+void Duel_SetupFieldCardFromDeck(s32 record, s32 deck_index)
 {
-    DuelCardRecord *card = &D_801A7AD8[record];
+    DuelCardRecord *card = &gDuel_aCardRecords[record];
     (void)deck_index;
     remakes++;
-    card->flags = DUEL_CARD_FLAG_OCCUPIED;
+    card->status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     card->card_id = (s16)((DuelDeckCardRecord *)card->data)->id;
     card->stat_modifier = card->defense_modifier = 0;
 }
@@ -94,15 +94,15 @@ static void monster_event(int what, int card, int record)
 /* A monster in record r (5-9 the player's zones, 20-24 the CPU's). */
 static void put(int r, int id, unsigned flags)
 {
-    D_801A7AD8[r].card_id = (s16)id;
-    D_801A7AD8[r].flags = (u16)(DUEL_CARD_FLAG_OCCUPIED | flags);
-    D_801A7AD8[r].data = &deck_cards[r];
+    gDuel_aCardRecords[r].card_id = (s16)id;
+    gDuel_aCardRecords[r].status.f.flags = (u16)(DUEL_CARD_FLAG_OCCUPIED | flags);
+    gDuel_aCardRecords[r].data = &deck_cards[r];
     deck_cards[r].id = (u16)id;
 }
 
 int main(void)
 {
-    fake_host.api = 31;
+    fake_host.api = 36;
     fake_host.setting = fake_setting;
     fake_host.applied = fake_applied;
     fake_host.subscribe = fake_subscribe;
@@ -142,7 +142,7 @@ int main(void)
     monster_event(MEMORIES_MONSTER_SUMMON, MOTH_COCOON, 6);
     assert(!Moth_Defends(MOTH_COCOON));
     assert(S.turns[6] == 1 && S.card[6] == MOTH_COCOON);
-    assert(D_801A7AD8[6].flags & DUEL_CARD_FLAG_DEFENSE_POSITION);
+    assert(gDuel_aCardRecords[6].status.f.flags & DUEL_CARD_FLAG_DEFENSE_POSITION);
     /* A Cocoon played alone later is none. */
     put(7, MOTH_COCOON, 0);
     monster_event(MEMORIES_MONSTER_SUMMON, MOTH_COCOON, 7);
@@ -155,12 +155,12 @@ int main(void)
     monster_event(MEMORIES_MONSTER_SUMMON, MOTH_COCOON, 9);
     assert(!S.turns[8] && !S.turns[9]);
     /* The CPU's placement marks the CPU's side only. */
-    D_8009B1D5 = 1;
+    gDuel_bActiveSide = 1;
     fuse(MOTH_PETIT, MOTH_COCOON);
     put(21, MOTH_COCOON, 0);
     monster_event(MEMORIES_MONSTER_SUMMON, MOTH_COCOON, 21);
     assert(S.turns[21] == 1);
-    D_8009B1D5 = 0;
+    gDuel_bActiveSide = 0;
 
     /* Each of its owner's turns counts; at the 5th it opens: Perfectly
      * Ultimate Great Moth. The hand waits while it evolves: the picture
@@ -168,27 +168,27 @@ int main(void)
      * the cocoon kept. */
     {
         int turn, holds;
-        D_801A7AD8[6].stat_modifier = 300;
+        gDuel_aCardRecords[6].stat_modifier = 300;
         for (turn = 1; turn <= 4; turn++) monster_event(MEMORIES_MONSTER_DRAW, MOTH_COCOON, 6);
         assert(S.turns[6] == 5 && !S.due[6] && !Moth_Hold());
         monster_event(MEMORIES_MONSTER_DRAW, MOTH_COCOON, 6);                 /* the 5th */
         assert(S.due[6] == MOTH_PERFECT);
-        D_8009B0F4_abs = 0x10;                                                 /* the picture still coming */
+        gFile_dwTransferState = 0x10;                                                 /* the picture still coming */
         assert(Moth_Hold() && loads == 1 && loaded_id == MOTH_PERFECT && requests == 1 && sounds == 1);
         assert(Moth_Hold() && !stores);
-        D_8009B0F4_abs = 0;
+        gFile_dwTransferState = 0;
         assert(Moth_Hold() && stores == 1);
         assert(!Moth_Hold() && remakes == 1);
-        assert(D_801A7AD8[6].card_id == MOTH_PERFECT && S.evolving == -1 && !S.turns[6]);
-        assert(!(D_801A7AD8[6].flags & (DUEL_CARD_FLAG_DEFENSE_POSITION | DUEL_CARD_FLAG_FACE_DOWN)));
-        assert(D_801A7AD8[6].stat_modifier == 300);
+        assert(gDuel_aCardRecords[6].card_id == MOTH_PERFECT && S.evolving == -1 && !S.turns[6]);
+        assert(!(gDuel_aCardRecords[6].status.f.flags & (DUEL_CARD_FLAG_DEFENSE_POSITION | DUEL_CARD_FLAG_FACE_DOWN)));
+        assert(gDuel_aCardRecords[6].stat_modifier == 300);
         monster_event(MEMORIES_MONSTER_DRAW, MOTH_PERFECT, 6);                /* nothing after it */
         assert(!S.turns[6] && !Moth_Hold() && remakes == 1);
         (void)holds;
     }
     /* Destroyed before 4 turns, the cocoon dies with the larva. */
     assert(S.turns[21] == 1);
-    D_801A7AD8[21].flags = 0;
+    gDuel_aCardRecords[21].status.f.flags = 0;
     assert(!Moth_Hold() && !S.turns[21] && remakes == 1);
     /* Destroyed after 4 turns, Great Moth comes out in its place, in attack;
      * two such at once, one after the other. A cocoon fused away (its record
@@ -206,14 +206,14 @@ int main(void)
         put(8, MOTH_COCOON, 0);
         monster_event(MEMORIES_MONSTER_SUMMON, MOTH_COCOON, 8);
         S.turns[5] = S.turns[7] = S.turns[8] = 5;                              /* 4 turns each */
-        D_801A7AD8[5].flags = 0;                                               /* destroyed */
-        D_801A7AD8[7].flags &= ~DUEL_CARD_FLAG_OCCUPIED;                       /* a 2D battle's loser */
-        D_801A7AD8[8].card_id = 3;                                             /* fused into 3 */
+        gDuel_aCardRecords[5].status.f.flags = 0;                                               /* destroyed */
+        gDuel_aCardRecords[7].status.f.flags &= ~DUEL_CARD_FLAG_OCCUPIED;                       /* a 2D battle's loser */
+        gDuel_aCardRecords[8].card_id = 3;                                             /* fused into 3 */
         for (holds = 0; Moth_Hold(); holds++) assert(holds < 16);
-        assert(D_801A7AD8[5].card_id == MOTH_GREAT && D_801A7AD8[7].card_id == MOTH_GREAT);
-        assert(D_801A7AD8[5].flags & DUEL_CARD_FLAG_OCCUPIED);
-        assert(!(D_801A7AD8[5].flags & DUEL_CARD_FLAG_DEFENSE_POSITION));
-        assert(D_801A7AD8[8].card_id == 3 && !S.turns[5] && !S.turns[7] && !S.turns[8]);
+        assert(gDuel_aCardRecords[5].card_id == MOTH_GREAT && gDuel_aCardRecords[7].card_id == MOTH_GREAT);
+        assert(gDuel_aCardRecords[5].status.f.flags & DUEL_CARD_FLAG_OCCUPIED);
+        assert(!(gDuel_aCardRecords[5].status.f.flags & DUEL_CARD_FLAG_DEFENSE_POSITION));
+        assert(gDuel_aCardRecords[8].card_id == 3 && !S.turns[5] && !S.turns[7] && !S.turns[8]);
         assert(remakes == 3);
     }
     /* Off, nothing waits. */
@@ -245,11 +245,11 @@ int main(void)
         assert(drawn_count == 1 &&
                !strcmp(drawn[0], "Cocoon: Perfectly Ultimate Great Moth next turn; destroyed now, Great Moth comes out"));
         /* Lifted off its record (a battle starting): no line, not forgotten. */
-        D_801A7AD8[8].flags &= ~DUEL_CARD_FLAG_OCCUPIED;
+        gDuel_aCardRecords[8].status.f.flags &= ~DUEL_CARD_FLAG_OCCUPIED;
         drawn_count = 0;
         fake_mod.overlay();
         assert(!drawn_count && S.turns[8] == 5);
-        D_801A7AD8[8].flags |= DUEL_CARD_FLAG_OCCUPIED;
+        gDuel_aCardRecords[8].status.f.flags |= DUEL_CARD_FLAG_OCCUPIED;
         /* Not while the duel is busy, nor off. */
         gDuel_wSceneStateFlags = 9;
         drawn_count = 0;

@@ -31,7 +31,7 @@
 #elif defined(__x86_64__) && defined(_WIN32)
 #define OBJECT_LOADER_TARGET "x86_64-windows"
 #elif defined(__x86_64__)
-#define OBJECT_LOADER_TARGET "x86_64-linux"   /* no game is built so; the loader's tests are */
+#define OBJECT_LOADER_TARGET "x86_64-linux"   /* linux-x64 */
 #elif defined(__aarch64__) && defined(MEMORIES_TRANSLATED)
 /* The Android app's game: the translated one (notes/pc-build.md, "Android
  * arm64"). Its mods go through the same guest pass as the game's own code

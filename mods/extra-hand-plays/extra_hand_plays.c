@@ -13,11 +13,11 @@
  * here, and only while the hand has fewer than five cards, which retail
  * never shows:
  * - the player's hand state colours and dims all five slot objects:
- *   its first colour pass is done here and func_8001B8B8 is replaced by a
+ *   its first colour pass is done here and DuelHand_RefreshSelectionColors is replaced by a
  *   copy that skips empty slots;
  * - the player's cursor walks all five slots: a step right past the last
  *   card is masked;
- * - the CPU's swap of upcoming deck cards into the hand (func_8001BAF0)
+ * - the CPU's swap of upcoming deck cards into the hand (Duel_ApplyAiHandSelection)
  *   assumes the deck starts at snapshot slot 16, which only holds for five
  *   cards: its hand window is held to the cards actually in hand.
  * START in an extra hand -- or in the first, when another mod makes playing
@@ -36,32 +36,36 @@
 #include "game/ai.h"
 #include "game/card_constants.h"
 #include "game/display_object.h"
-#include "game/duel_apply_card_object_flags.h"
+#include "game/duel_scene.h"
 #include "game/duel_card.h"
 #include "game/duel_card_layout.h"
-#include "game/duel_check_quit_input.h"
-#include "game/duel_display.h"
-#include "game/duel_hand.h"
-#include "game/duel_scene_state.h"
-#include "game/duel_selection_layout.h"
 #define D_8009B360_AS_SIDE_ARRAY
-#include "game/duel_side_state.h"
-#include "game/func_8001B8B8.h"
+#include "game/ai_script.h"
+#include "game/duel_session_controls.h"
 #include "game/card_constants.h"
-#include "game/display_object_helpers.h"
+#include "game/display_object_system.h"
 #include "game/display_object_work_slots.h"
-#include "game/duel_action_lock.h"
-#include "game/duel_deck_card.h"
-#include "game/duel_draw_resolution.h"
 #include "game/duel_grid.h"
-#include "game/duel_rank.h"
-#include "game/duel_update_draw_card_slide.h"
-#include "game/func_80018004.h"
 #include "game/sound.h"
 #include "game/input.h"
-#include "game/script_state.h"
+#include "game/script_scene.h"
+#include "game/file_staging_buffer.h"
 #include "pc/mods/modapi.h"
-#include "unmatched.h"
+#include "game/main.h"
+#include "game/file_transfer.h"
+#include "game/duel_effect_object_pool.h"
+#include "game/main_mode_state.h"
+#include "game/build_deck.h"
+#include "game/duel_effect_text.h"
+#include "game/text_stream_commands.h"
+#include "game/game_over.h"
+#include "game/mem_card.h"
+#include "game/model.h"
+#include "game/movie_pipeline.h"
+#include "game/display_asset_banks.h"
+#include "game/paired_player_name_glyphs.h"
+#include "game/direct_polygon_renderers.h"
+#include "game/shared_primitive_renderers.h"
 #include "hand_internal.h"
 #include <string.h>
 
@@ -90,7 +94,7 @@ extern u8 gDuel_bQuitDialogState;
 #define REFUSED_SOUND 8        /* the hand's cancel sound */
 #define HAND_IDLE 1            /* the player's hand state, walking the hand */
 #define HAND_STEP_DONE 0x80
-#define PANEL_SLIDE_OUT 8      /* D_8009B162: slide the panel away, releasing its cards */
+#define PANEL_SLIDE_OUT 8      /* gDuel_wDisplayTransitionFlags: slide the panel away, releasing its cards */
 #define PAD_RIGHT 0x2000
 #define DRAWN 0x4000           /* the draw resolution's every card is out */
 #define DRAW_GAP 8             /* frames between drawn cards, as retail */
@@ -108,20 +112,20 @@ static void *original_dim, *original_window;
 static ExtraHandTurnDraws turn_draws;
 static ExtraHandOptionalPlay optional_play;
 
-/* A text the mod draws, in the player's language (host API 31: its
+/* A text the mod draws, in the player's language (host API 36: its
  * lang/<language>.json's "texts"); the English on an older host. */
-static const char *T(const char *english) { return host->api >= 31 ? host->text(host, english) : english; }
+static const char *T(const char *english) { return host->api >= 36 ? host->text(host, english) : english; }
 
 static int setting(const char *key, int fallback, int low, int high)
 {
     int n = host->setting(host, key, fallback);
     return n < low ? low : n > high ? high : n;
 }
-static int human(void) { return D_8009B360[D_8009B1D5] < 0; }
-static int hand_count(void) { return Ehp_Count(D_8009B1D5); }
+static int human(void) { return gDuel_bSide0ControllerSelector[gDuel_bActiveSide] < 0; }
+static int hand_count(void) { return Ehp_Count(gDuel_bActiveSide); }
 static DuelSelectionRecord *hand_record(void)
 {
-    return (DuelSelectionRecord *)(D_800E9F10 + D_8009B1D5 * DUEL_SELECTION_SIDE_SIZE);
+    return gDuel_abSelectionSides[gDuel_bActiveSide].records;
 }
 static int extra_hand(void) { return S.hands >= 2; }
 /* START may end the hand: in an extra one, or in the first when another mod
@@ -129,7 +133,7 @@ static int extra_hand(void) { return S.hands >= 2; }
 static int skippable(void) { return extra_hand() || (optional_play && optional_play()); }
 static int lp_left(void)
 {
-    return D_800E9FF0[0].life_points.signed_value && D_800E9FF0[1].life_points.signed_value;
+    return gDuel_aSideStates[0].life_points.signed_value && gDuel_aSideStates[1].life_points.signed_value;
 }
 
 static int monster(int id)
@@ -145,7 +149,7 @@ static int playable_left(void)
 {
     int slot;
     for (slot = 0; slot < EHP_HAND; slot++)
-        if (Ehp_Get(D_8009B1D5, slot) >= 0 && (!monsters_spent() || !monster(Ehp_CardId(Ehp_Get(D_8009B1D5, slot)))))
+        if (Ehp_Get(gDuel_bActiveSide, slot) >= 0 && (!monsters_spent() || !monster(Ehp_CardId(Ehp_Get(gDuel_bActiveSide, slot)))))
             return 1;
     return 0;
 }
@@ -164,7 +168,7 @@ static int another_play(void)
 static int bonus_play(void)
 {
     if (!S.bonus || gDuel_wSceneStateFlags != STATE_FIELD || gDuel_bEffectState || !lp_left()) return 0;
-    return hand_count() > 0 || S.bonus_draws + S.queued[D_8009B1D5] > 0;
+    return hand_count() > 0 || S.bonus_draws + S.queued[gDuel_bActiveSide] > 0;
 }
 
 /* The field's START, in phases: the menu instead of the end of the turn,
@@ -175,7 +179,7 @@ static int field_menu(void)
 {
     int item;
     if ((gDuel_wSceneStateFlags & (STATE_MASK | STATE_STARTED)) != (STATE_FIELD | STATE_STARTED) ||
-        (D_8009B174 & 0xF) != FIELD_IDLE || !(D_8009B174 & FIELD_STEP_DONE) || gDuel_bEffectState ||
+        (gDuel_bSceneSubStep & 0xF) != FIELD_IDLE || !(gDuel_bSceneSubStep & FIELD_STEP_DONE) || gDuel_bEffectState ||
         gDuel_bQuitDialogState || !Ehp_Phases()) {
         S.menu = 0;
         return 0;
@@ -183,7 +187,7 @@ static int field_menu(void)
     item = Ehp_PhaseMenu(1);
     if (item <= 0) return item < 0;
     if (item == PHASE_MAIN2) S.main2 = 1;
-    D_8009B174 = FIELD_END;
+    gDuel_bSceneSubStep = FIELD_END;
     return 1;
 }
 
@@ -196,7 +200,7 @@ static void field(void)
         /* Let a panel or camera move still running settle first, for a
          * while: the field state itself starts over one (it sets its own),
          * and one left running for good must not hold the hand back. */
-        if (D_8009B162 && S.settle < SETTLE_FRAMES) {
+        if (gDuel_wDisplayTransitionFlags && S.settle < SETTLE_FRAMES) {
             S.settle++;
             return;
         }
@@ -252,7 +256,7 @@ static unsigned full_notice_drawn;
 /* How many of `total` wanted cards fit; the rest wait. */
 static void plan_draws(int total)
 {
-    int side = D_8009B1D5, room = Ehp_HandMax() - hand_count(), before = S.queued[side];
+    int side = gDuel_bActiveSide, room = Ehp_HandMax() - hand_count(), before = S.queued[side];
     if (total > 255) total = 255;
     S.to_draw = (u8)(total < room ? total : room);
     S.queued[side] = (u8)(total - S.to_draw);
@@ -271,7 +275,7 @@ static void plan_draws(int total)
  * when another mod sets the turn's draws, or when a hand is rebuilt. */
 static void draw(void)
 {
-    DuelSideState *side = &D_800E9FF0[D_8009B1D5];
+    DuelSideState *side = &gDuel_aSideStates[gDuel_bActiveSide];
     u16 used[DUEL_CARD_RECORD_COUNT];
     s8 swords;
     u8 turns;
@@ -284,8 +288,8 @@ static void draw(void)
      * beside the five, and the borrowed records start empty. */
     S.view = 0;
     memset(S.mark, 0, sizeof S.mark);
-    Ehp_Pack(D_8009B1D5);
-    Ehp_ClearBorrowed(D_8009B1D5);
+    Ehp_Pack(gDuel_bActiveSide);
+    Ehp_ClearBorrowed(gDuel_bActiveSide);
     if (!S.redraw) {
         int want;
         S.plays = S.hands = S.pending = S.skipping = S.done = S.monsters = 0;
@@ -294,15 +298,15 @@ static void draw(void)
         ((void (*)(void))original_draw)();
         Ehp_SpawnExtras(HIDDEN_Y);
         /* The draw has counted the turn and packed the hand. */
-        want = turn_draws ? turn_draws(D_8009B1D5, side->rank.turns_taken, Ehp_HandMax() - hand_count()) : -1;
+        want = turn_draws ? turn_draws(gDuel_bActiveSide, side->rank.turns_taken, Ehp_HandMax() - hand_count()) : -1;
         if (want >= 0) {
-            plan_draws(want + S.queued[D_8009B1D5]);
+            plan_draws(want + S.queued[gDuel_bActiveSide]);
         } else {
             /* The disc's refill to five. A hand still full (a turn ended
              * with START, playing nothing) has none to draw, which the
              * retail draw resolution cannot do: it deals past the fifth
              * slot until the deck runs out. */
-            S.queued[D_8009B1D5] = 0;
+            S.queued[gDuel_bActiveSide] = 0;
             if (hand_count() >= HAND_SIZE) plan_draws(0);
         }
         lay_out();
@@ -311,21 +315,21 @@ static void draw(void)
     swords = side->swords_turns_remaining;
     turns = side->rank.turns_taken;
     for (i = 0; i < DUEL_CARD_RECORD_COUNT; i++)
-        used[i] = D_801A7AD8[i].flags & DUEL_CARD_FLAG_USED_THIS_TURN;
+        used[i] = gDuel_aCardRecords[i].status.f.flags & DUEL_CARD_FLAG_USED_THIS_TURN;
     side->swords_turns_remaining = 0;
     ((void (*)(void))original_draw)();
     Ehp_SpawnExtras(HIDDEN_Y);
     side->swords_turns_remaining = swords;
     side->rank.turns_taken = turns;
     for (i = 0; i < DUEL_CARD_RECORD_COUNT; i++) {
-        DuelCardRecord *card = &D_801A7AD8[i];
+        DuelCardRecord *card = &gDuel_aCardRecords[i];
         /* Hand records were just rebuilt; the field keeps its marks. */
         if (i % DUEL_CARD_SIDE_RECORD_COUNT < HAND_SIZE || !used[i]) continue;
-        if (!(card->flags & DUEL_CARD_FLAG_OCCUPIED)) continue;
-        card->flags |= DUEL_CARD_FLAG_USED_THIS_TURN;
-        if (card->object) Duel_ApplyCardObjectFlags((DuelCardDisplayObject *)card->object);
+        if (!(card->status.f.flags & DUEL_CARD_FLAG_OCCUPIED)) continue;
+        card->status.f.flags |= DUEL_CARD_FLAG_USED_THIS_TURN;
+        if (card->object) Duel_ApplyCardObjectFlags(card->object);
     }
-    plan_draws(S.bonus_draws + S.queued[D_8009B1D5]);
+    plan_draws(S.bonus_draws + S.queued[gDuel_bActiveSide]);
     S.bonus_draws = 0;
     lay_out();
 }
@@ -336,50 +340,50 @@ static void draw(void)
  * hand state and the CPU's hand snapshot both need. */
 static void deal(void)
 {
-    DuelSideState *side = D_8009B1C8;
+    DuelSideState *side = gDuel_pActiveSideState;
     DisplayObject *object;
     int slot, record, max, position, screen;
     if (!(gDuel_wSceneStateFlags & STATE_STARTED)) {
         gDuel_wSceneStateFlags |= STATE_STARTED;
-        D_8009B1ED = 1;
+        gDuel_bDrawStepCountdown = 1;
         if (!S.to_draw) gDuel_wSceneStateFlags |= DRAWN;
     }
     if (!(gDuel_wSceneStateFlags & DRAWN)) {
-        if ((s8)--D_8009B1ED > 0) return;
-        D_8009B1ED = DRAW_GAP;
+        if ((s8)--gDuel_bDrawStepCountdown > 0) return;
+        gDuel_bDrawStepCountdown = DRAW_GAP;
         if (side->deck_draw_cursor >= DECK_SIZE) {
             /* Out of cards to draw: the side loses, as at a turn's draw. */
-            gDuel_bWinnerSide = D_8009B1D5 ^ 1;
-            D_800E9FF0[gDuel_bWinnerSide].rank.result_adjustment = DUEL_RANK_ADJUST_DECK_OUT_WIN;
+            gDuel_bWinnerSide = gDuel_bActiveSide ^ 1;
+            gDuel_aSideStates[gDuel_bWinnerSide].rank.result_adjustment = DUEL_RANK_ADJUST_DECK_OUT_WIN;
             S.custom = S.redraw = S.to_draw = 0;
             gDuel_wSceneStateFlags = 0xC;
             return;
         }
         max = Ehp_HandMax();
-        for (slot = 0; slot < max && Ehp_Get(D_8009B1D5, slot) >= 0; slot++) { }
+        for (slot = 0; slot < max && Ehp_Get(gDuel_bActiveSide, slot) >= 0; slot++) { }
         if (slot == max) {
             S.to_draw = 0;
             gDuel_wSceneStateFlags |= DRAWN;
             return;
         }
-        position = D_8009B1D5 * DECK_SIZE + side->deck_draw_cursor;
+        position = gDuel_bActiveSide * DECK_SIZE + side->deck_draw_cursor;
         /* The player's window moves on to the card coming in. */
         if (slot >= S.view + EHP_VIEW && human()) Ehp_Show(slot - EHP_VIEW + 1);
         if (slot >= S.view + EHP_VIEW) {
             /* Past the window: into the hand, with nothing on screen. */
-            Ehp_Set(D_8009B1D5, slot, (s8)position);
+            Ehp_Set(gDuel_bActiveSide, slot, (s8)position);
         } else {
             screen = slot - S.view;
-            record = Ehp_Record(D_8009B1D5, screen);
+            record = Ehp_Record(gDuel_bActiveSide, screen);
             Ehp_SetupRecord(record, position);
-            object = (DisplayObject *)func_80018004(&D_801A7AD8[record], Ehp_LayoutX(screen, S.layout) + SLIDE_IN,
+            object = (DisplayObject *)Duel_CreateHandCardDisplayObject(&gDuel_aCardRecords[record], Ehp_LayoutX(screen, S.layout) + SLIDE_IN,
                                                     0x92);
-            object->field_6C = 1;
-            object->field_60 = 0xC;
+            object->update_state = 1;
+            object->field_60.frames = 0xC;
             object->update = (DisplayObjectCallback)Duel_UpdateDrawCardSlide;
-            Ehp_Slot(screen)->object = (u8 *)object;
+            Ehp_Slot(screen)->object = (DisplayObject *)object;
             Ehp_Arrange(screen);
-            Ehp_Set(D_8009B1D5, slot, ((DuelDeckCardRecord *)D_801A7AD8[record].data)->deck_index);
+            Ehp_Set(gDuel_bActiveSide, slot, ((DuelDeckCardRecord *)gDuel_aCardRecords[record].data)->deck_index);
         }
         side->deck_draw_cursor++;
         if (!--S.to_draw) gDuel_wSceneStateFlags |= DRAWN;
@@ -406,8 +410,8 @@ static void slide_away(DuelSelectionRecord *side)
 {
     S.skipping = 1;
     S.done = 1;
-    D_8009B1B4 = (DuelCardPickCursor *)side;
-    D_8009B162 = PANEL_SLIDE_OUT;
+    gDuel_pActiveSelectionRecord = (DuelSelectionRecord *)side;
+    gDuel_wDisplayTransitionFlags = PANEL_SLIDE_OUT;
 }
 
 /* START in an extra hand, or a pass: the field once the panel is gone --
@@ -417,21 +421,21 @@ static int skip(DuelSelectionRecord *side)
 {
     int item;
     if (S.skipping) {
-        if (D_8009B162 == 0) {
+        if (gDuel_wDisplayTransitionFlags == 0) {
             S.skipping = 0;
             gDuel_wSceneStateFlags = S.to_end ? STATE_TURN_SWITCH : STATE_FIELD;
             S.to_end = 0;
         }
         return 1;
     }
-    if (!skippable() || !human() || (D_8009B174 & 0xF) != HAND_IDLE || !(D_8009B174 & HAND_STEP_DONE) ||
-        (gDuel_wSceneStateFlags & STATE_LOOKING) || side->field_15 != 0 || gDuel_bEffectState ||
+    if (!skippable() || !human() || (gDuel_bSceneSubStep & 0xF) != HAND_IDLE || !(gDuel_bSceneSubStep & HAND_STEP_DONE) ||
+        (gDuel_wSceneStateFlags & STATE_LOOKING) || side->ordered_pick_count != 0 || gDuel_bEffectState ||
         gDuel_bQuitDialogState) {
         S.menu = 0;
         return 0;
     }
     if (!Ehp_Phases()) {
-        if (!(gInput_wPad1Pressed & PAD_BUTTON_START)) return 0;
+        if (!(gInput_awPadPressed[0] & PAD_BUTTON_START)) return 0;
         slide_away(side);
         return 1;
     }
@@ -466,22 +470,22 @@ static void hand_state(void)
     }
     count = hand_count();
     if (count >= HAND_SIZE || !(gDuel_wSceneStateFlags & STATE_STARTED) || !human() ||
-        (D_8009B174 & 0xF) != HAND_IDLE) {
+        (gDuel_bSceneSubStep & 0xF) != HAND_IDLE) {
         ((void (*)(void))original_hand)();
         if (!human()) Ehp_RefreshExtras();
         return;
     }
     /* The idle step's first frame colours all five slots: do it for the
      * cards there are. */
-    if (!(D_8009B174 & HAND_STEP_DONE) && !(gDuel_wSceneStateFlags & STATE_LOOKING)) {
-        D_8009B174 |= HAND_STEP_DONE;
+    if (!(gDuel_bSceneSubStep & HAND_STEP_DONE) && !(gDuel_wSceneStateFlags & STATE_LOOKING)) {
+        gDuel_bSceneSubStep |= HAND_STEP_DONE;
         for (i = 0; i < HAND_SIZE; i++)
-            if (D_800EA030[i].object) ((DisplayObject *)D_800EA030[i].object)->field_0C = DUEL_DISPLAY_COLOR_NORMAL;
+            if (gDuelHand_aSlots[i].object) ((DisplayObject *)gDuelHand_aSlots[i].object)->rgb.word = DUEL_DISPLAY_COLOR_NORMAL;
     }
-    repeat = gInput_wPad1Repeat;
-    if ((s8)side->field_0E + 1 >= count) gInput_wPad1Repeat = repeat & ~PAD_RIGHT;
+    repeat = gInput_awPadRepeat[0];
+    if ((s8)side->hand_cursor_slot + 1 >= count) gInput_awPadRepeat[0] = repeat & ~PAD_RIGHT;
     ((void (*)(void))original_hand)();
-    gInput_wPad1Repeat = repeat;
+    gInput_awPadRepeat[0] = repeat;
 }
 
 /* Whether the cards the player's confirm would put down hold a monster: the
@@ -489,21 +493,21 @@ static void hand_state(void)
 static int confirm_has_monster(DuelSelectionRecord *side)
 {
     int card;
-    if (side->field_15 == 0) return monster(Ehp_CardId(Ehp_Get(D_8009B1D5, Ehp_Cursor())));
+    if (side->ordered_pick_count == 0) return monster(Ehp_CardId(Ehp_Get(gDuel_bActiveSide, Ehp_Cursor())));
     for (card = 0; card < EHP_HAND; card++)
-        if (Ehp_Mark(card) && monster(Ehp_CardId(Ehp_Get(D_8009B1D5, card)))) return 1;
+        if (Ehp_Mark(card) && monster(Ehp_CardId(Ehp_Get(gDuel_bActiveSide, card)))) return 1;
     return 0;
 }
 
-/* Whether the cards just sent to placement (D_800E9EF0) put a monster
+/* Whether the cards just sent to placement (gDisplayObject_apWorkSlots) put a monster
  * from the hand down: one, a fusion of them, or one onto a field monster.
  * A hand card's record is one of a side's first five, as placement tells. */
 static int placement_has_monster(void)
 {
     int i;
-    for (i = 0; i < 7 && D_800E9EF0[i]; i++) {
-        int record = D_800E9EF0[i]->field_6A;
-        if (record % DUEL_CARD_SIDE_RECORD_COUNT < HAND_SIZE && monster(D_801A7AD8[record].card_id)) return 1;
+    for (i = 0; i < 7 && gDisplayObject_apWorkSlots.slots[i]; i++) {
+        int record = gDisplayObject_apWorkSlots.slots[i]->kind_index.card_record_index;
+        if (record % DUEL_CARD_SIDE_RECORD_COUNT < HAND_SIZE && monster(gDuel_aCardRecords[record].card_id)) return 1;
     }
     return 0;
 }
@@ -513,10 +517,10 @@ static int placement_has_monster(void)
 static int decision_has_monster(void)
 {
     int i;
-    for (i = 0; i < HAND_SIZE && D_800EAE88[i]; i++) {
-        int v = D_800EAE88[i];
+    for (i = 0; i < HAND_SIZE && gAi_Selection.bytes[i]; i++) {
+        int v = gAi_Selection.bytes[i];
         if (v >= AI_HAND_SLOT_FIRST && v < AI_HAND_SLOT_FIRST + HAND_SIZE &&
-            monster(Ehp_CardId(D_8009B1C8->hand[v - AI_HAND_SLOT_FIRST])))
+            monster(Ehp_CardId(gDuel_pActiveSideState->hand[v - AI_HAND_SLOT_FIRST])))
             return 1;
     }
     return 0;
@@ -530,46 +534,46 @@ static int decision_has_monster(void)
 static void hand(void)
 {
     DuelSelectionRecord *side = hand_record();
-    u16 pressed = gInput_wPad1Pressed, substate = *(u16 *)D_8009B20C;
+    u16 pressed = gInput_awPadPressed[0], substate = gDuel_wActionSubstate;
     int before = gDuel_wSceneStateFlags;
     if ((before & (STATE_STARTED | STATE_LOOKING)) == STATE_STARTED && human() && monsters_spent() &&
-        (D_8009B174 & 0xF) == HAND_IDLE && (D_8009B174 & HAND_STEP_DONE) && (pressed & PAD_BUTTON_CONFIRM_MASK) &&
+        (gDuel_bSceneSubStep & 0xF) == HAND_IDLE && (gDuel_bSceneSubStep & HAND_STEP_DONE) && (pressed & PAD_BUTTON_CONFIRM_MASK) &&
         !gDuel_bEffectState && !gDuel_bQuitDialogState && !S.skipping && !S.menu && confirm_has_monster(side)) {
         SD_SEPlayFull(REFUSED_SOUND);
-        gInput_wPad1Pressed = pressed & ~PAD_BUTTON_CONFIRM_MASK;
+        gInput_awPadPressed[0] = pressed & ~PAD_BUTTON_CONFIRM_MASK;
         hand_state();
-        gInput_wPad1Pressed = pressed;
+        gInput_awPadPressed[0] = pressed;
         return;
     }
     hand_state();
     if ((gDuel_wSceneStateFlags & (STATE_MASK | STATE_STARTED)) == STATE_PLACEMENT && placement_has_monster())
         S.monsters++;
-    if (!human() && (before & STATE_STARTED) && (D_8009B174 & 0xF) == CPU_HAND_STEP &&
-        (substate & 0x800F) == 0x8000 && (*(u16 *)D_8009B20C & 0xF) == 1 && monsters_spent() &&
+    if (!human() && (before & STATE_STARTED) && (gDuel_bSceneSubStep & 0xF) == CPU_HAND_STEP &&
+        (substate & 0x800F) == 0x8000 && (gDuel_wActionSubstate & 0xF) == 1 && monsters_spent() &&
         decision_has_monster())
         slide_away(side);
 }
 
-/* func_8001B8B8 over every slot, with empty ones skipped. */
+/* DuelHand_RefreshSelectionColors over every slot, with empty ones skipped. */
 static void dim(DuelSelectionRecord *side)
 {
     int i, count = Ehp_BigHand() ? S.layout : HAND_SIZE;
     for (i = 0; i < count; i++)
-        if (Ehp_Slot(i)->active_09 == 0 && Ehp_Slot(i)->object)
-            ((DisplayObject *)Ehp_Slot(i)->object)->field_0C = DUEL_DISPLAY_COLOR_DIMMED;
-    if (side->field_15 == 0 && Ehp_Slot((s8)side->field_0E)->object)
-        ((DisplayObject *)Ehp_Slot((s8)side->field_0E)->object)->field_0C = DUEL_DISPLAY_COLOR_NORMAL;
+        if (Ehp_Slot(i)->selection_order == 0 && Ehp_Slot(i)->object)
+            ((DisplayObject *)Ehp_Slot(i)->object)->rgb.word = DUEL_DISPLAY_COLOR_DIMMED;
+    if (side->ordered_pick_count == 0 && Ehp_Slot((s8)side->hand_cursor_slot)->object)
+        ((DisplayObject *)Ehp_Slot((s8)side->hand_cursor_slot)->object)->rgb.word = DUEL_DISPLAY_COLOR_NORMAL;
 }
 
 /* The CPU's hand script searches the hand and then upcoming deck cards,
- * the deck from snapshot slot 11 + cards in hand; func_8001BAF0 takes a
+ * the deck from snapshot slot 11 + cards in hand; Duel_ApplyAiHandSelection takes a
  * pick at slot 16 or above as a deck card. With fewer than five cards the
  * two disagree, so a short hand keeps to the cards in hand. */
 static s32 window(void)
 {
     s32 n = ((s32 (*)(void))original_window)();
-    int count = hand_count(), extras = Ehp_Extras(D_8009B1D5);
-    if (gAiScript_State.script_base != D_801A8000 || (gDuel_wSceneStateFlags & STATE_MASK) != STATE_HAND)
+    int count = hand_count(), extras = Ehp_Extras(gDuel_bActiveSide);
+    if (gAiScript_State.script_base != gFile_StagingBuffer.bytes || (gDuel_wSceneStateFlags & STATE_MASK) != STATE_HAND)
         return n;
     /* Past five, the snapshot has the cards past the fifth ahead of the
      * deck: the window takes them in on top of what it looked at. */
@@ -598,13 +602,13 @@ static void pass_hand(void)
 static int hand_slots(void)
 {
     int n = Ehp_BigHand() ? EHP_HAND : HAND_SIZE;
-    while (n > HAND_SIZE && Ehp_Get(D_8009B1D5, n - 1) < 0) n--;
+    while (n > HAND_SIZE && Ehp_Get(gDuel_bActiveSide, n - 1) < 0) n--;
     return n;
 }
 static int hand_card(int card)
 {
     if (card < 0 || card >= EHP_HAND) return 0;
-    return Ehp_CardId(Ehp_Get(D_8009B1D5, card));
+    return Ehp_CardId(Ehp_Get(gDuel_bActiveSide, card));
 }
 static int menu_open(void) { return S.menu != 0; }
 /* The cards out of the hand; the panel slides away as for a pass, but the
@@ -616,12 +620,12 @@ static void take_hand(const int *cards, int count)
     if ((gDuel_wSceneStateFlags & (STATE_MASK | STATE_STARTED)) != (STATE_HAND | STATE_STARTED) || S.skipping)
         return;
     for (i = 0; i < count; i++)
-        if (cards[i] >= 0 && cards[i] < EHP_HAND) Ehp_Set(D_8009B1D5, cards[i], -1);
+        if (cards[i] >= 0 && cards[i] < EHP_HAND) Ehp_Set(gDuel_bActiveSide, cards[i], -1);
     if (S.bonus < 255) S.bonus++;
     S.menu = 0;
     S.skipping = 1;
-    D_8009B1B4 = (DuelCardPickCursor *)hand_record();
-    D_8009B162 = PANEL_SLIDE_OUT;
+    gDuel_pActiveSelectionRecord = (DuelSelectionRecord *)hand_record();
+    gDuel_wDisplayTransitionFlags = PANEL_SLIDE_OUT;
 }
 static const ExtraHandApi api = {EXTRA_HAND_API_VERSION, set_turn_draws, bonus_hand, queued, set_optional_play,
                                  pass_hand, Ehp_SetLimits, hand_slots, hand_card, Ehp_Mark, Ehp_SetPhases,
@@ -653,23 +657,23 @@ static int hand_idle(void)
 {
     return !S.skipping && human() &&
         (gDuel_wSceneStateFlags & (STATE_MASK | STATE_STARTED)) == (STATE_HAND | STATE_STARTED) &&
-        (D_8009B174 & 0xF) == HAND_IDLE;
+        (gDuel_bSceneSubStep & 0xF) == HAND_IDLE;
 }
 static int field_idle(void)
 {
     return human() && (gDuel_wSceneStateFlags & (STATE_MASK | STATE_STARTED)) == (STATE_FIELD | STATE_STARTED) &&
-        (D_8009B174 & 0xF) == FIELD_IDLE;
+        (gDuel_bSceneSubStep & 0xF) == FIELD_IDLE;
 }
 static const char *const phase_names[] = {"", "Main Phase 1", "Battle Phase", "Main Phase 2", "End Phase"};
 /* The menu's entries say what each next phase does for the player. On the
- * duel's first turn no monster may attack (D_8009B16C's bit, which the disc
+ * duel's first turn no monster may attack (gDuel_wOutcomeFlags's bit, which the disc
  * sets as the duel starts and clears as that turn ends; the field refuses
  * an attack while it is set), so the Battle Phase is only the field. */
 static const char *const phase_actions[] = {"", "", "Attack", "Play more cards", "End turn"};
 #define DUEL_FIRST_TURN 0x1000
 static const char *phase_action(int phase)
 {
-    return phase == PHASE_BATTLE && (D_8009B16C & DUEL_FIRST_TURN) ? "Go to the field" : phase_actions[phase];
+    return phase == PHASE_BATTLE && (gDuel_wOutcomeFlags & DUEL_FIRST_TURN) ? "Go to the field" : phase_actions[phase];
 }
 /* The phase on screen, in phases: the hand's Main Phase or the field's
  * Battle Phase; 0 for none. */
@@ -684,7 +688,7 @@ static int phase_shown(void)
  * of the hints hold (count - 11) * 31 + view + 1 (1 to 930), 0 for none. */
 static unsigned window_bits(void)
 {
-    int count = Ehp_Count(D_8009B1D5);
+    int count = Ehp_Count(gDuel_bActiveSide);
     unsigned e;
     if (!human() || count <= EHP_VIEW) return 0;
     e = (unsigned)((count - EHP_VIEW - 1) * 31 + S.view + 1);
@@ -715,7 +719,7 @@ static unsigned hint_bits(void)
         shown |= 1;
     }
     if (setting("hint", 1, 0, 1) && monsters_spent()) shown |= 2;
-    return shown | (unsigned)S.queued[D_8009B1D5] << 2 | window_bits();
+    return shown | (unsigned)S.queued[gDuel_bActiveSide] << 2 | window_bits();
 }
 static int full_notice_shown(void) { return full_notice_until && host->now_us(host) < full_notice_until; }
 static unsigned hint_signature(void) { return hint_bits() | (full_notice_shown() ? 1u << 26 : 0); }
@@ -735,7 +739,7 @@ static unsigned overlay_signature(void)
 static void full_notice(void)
 {
     char title[96], text[160];
-    int width, height, scale, big, small, frame, pad, w, x, y, panel_w, panel_h, waiting = S.queued[D_8009B1D5];
+    int width, height, scale, big, small, frame, pad, w, x, y, panel_w, panel_h, waiting = S.queued[gDuel_bActiveSide];
     host->overlay_size(host, &width, &height, &scale);
     if (scale < 1) scale = 1;
     big = 2 * scale;
@@ -810,12 +814,12 @@ static void phase_menu(int phase)
                     MENU_OTHER_RGB, small);
 }
 /* Where a point of the game's picture (320 x 240) is on the canvas: the
- * host's answer from API 31, else a 4:3 picture as tall as the canvas, in
+ * host's answer from API 36, else a 4:3 picture as tall as the canvas, in
  * its middle. */
 static void picture_point(int x, int y, int *cx, int *cy)
 {
     int width, height, scale;
-    if (host->api >= 31) {
+    if (host->api >= 36) {
         host->picture_point(host, x, y, cx, cy);
         return;
     }
@@ -913,7 +917,7 @@ int MemoriesModInit(const MemoriesModHost *from, MemoriesMod *mod)
         host->hook(host, (void *)DuelScene_UpdateDrawResolution, (void *)resolution, &original_resolution) &&
         host->hook(host, (void *)DuelScene_UpdateHandActions, (void *)hand, &original_hand) &&
         host->hook(host, (void *)DuelScene_UpdateFieldActions, (void *)field, &original_field) &&
-        host->hook(host, (void *)func_8001B8B8, (void *)dim, &original_dim) &&
-        host->hook(host, (void *)Ai_GetHandSize, (void *)window, &original_window) &&
+        host->hook(host, (void *)DuelHand_RefreshSelectionColors, (void *)dim, &original_dim) &&
+        host->hook(host, (void *)Ai_GetHandSearchCount, (void *)window, &original_window) &&
         Ehp_Install() && Ehp_DiscardInstall();
 }

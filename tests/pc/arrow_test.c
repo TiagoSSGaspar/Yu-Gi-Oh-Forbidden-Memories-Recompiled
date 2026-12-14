@@ -24,11 +24,12 @@ int Cpu_Level(void) { return cpu_level; }
 #define BIG 6        /* the CPU's own: 5000 */
 #define GRAVEYARD 59 /* the real Mammoth Graveyard: a Dinosaur on the disc */
 ModernRulesState gModernRules_State;
-DuelCardRecord D_801A7AD8[DUEL_CARD_RECORD_COUNT];
+DuelCardRecord gDuel_aCardRecords[DUEL_CARD_RECORD_COUNT];
 s32 gDuel_adwCardStats[900];
-u16 gDuel_wSceneStateFlags, gInput_wPad1Pressed;
-u8 D_8009B174, D_8009B1D5, gDuel_bEffectState, gDuel_bQuitDialogState;
-s8 D_8009B360[2] = {-1, 0};
+u16 gDuel_wSceneStateFlags;
+volatile u16 gInput_awPadPressed[INPUT_PAD_COUNT];
+u8 gDuel_bSceneSubStep, gDuel_bActiveSide, gDuel_bEffectState, gDuel_bQuitDialogState;
+s8 gDuel_bSide0ControllerSelector[2] = {-1, 0};
 static DuelDeckCardRecord deck_cards[2][40];
 static DisplayObject objects[DUEL_CARD_RECORD_COUNT];
 static int sounds, refused, drawn_color;
@@ -40,10 +41,10 @@ s32 Duel_CalcCardStats(DuelCardRecord *card)
     return attack < 0 ? 0 : attack;
 }
 int Cards_NameUtf8(int id, char *out, size_t size) { snprintf(out, size, "card %d", id); return 1; }
-void func_80015EF4(void *record, POLY_GT4 *prim, POLY_FT4 *sprite, s32 *color)
+void Duel_RenderFieldCard3D(DuelCardRecord *record, POLY_GT4 *prim, POLY_FT4 *sprite, DuelCardLightColor *color)
 {
     (void)prim; (void)sprite; (void)color;
-    drawn_color = (int)(((DisplayObject *)((DuelCardRecord *)record)->object)->field_0C & 0xFFFFFF);
+    drawn_color = (int)(record->object->rgb.word & 0xFFFFFF);
 }
 
 static void stats(int id, int attack, int type)
@@ -95,14 +96,14 @@ static void put(int r, int id, int deck, int face_down)
     int side = r / DUEL_CARD_SIDE_RECORD_COUNT;
     deck_cards[side][deck].id = (s16)id;
     deck_cards[side][deck].deck_index = (s8)deck;
-    memset(&D_801A7AD8[r], 0, sizeof D_801A7AD8[r]);
-    D_801A7AD8[r].card_id = (s16)id;
-    D_801A7AD8[r].flags = DUEL_CARD_FLAG_OCCUPIED | (face_down ? DUEL_CARD_FLAG_FACE_DOWN : 0);
-    D_801A7AD8[r].data = &deck_cards[side][deck];
-    D_801A7AD8[r].object = &objects[r];
-    objects[r].field_0C = 0x808080;
+    memset(&gDuel_aCardRecords[r], 0, sizeof gDuel_aCardRecords[r]);
+    gDuel_aCardRecords[r].card_id = (s16)id;
+    gDuel_aCardRecords[r].status.f.flags = DUEL_CARD_FLAG_OCCUPIED | (face_down ? DUEL_CARD_FLAG_FACE_DOWN : 0);
+    gDuel_aCardRecords[r].data = &deck_cards[side][deck];
+    gDuel_aCardRecords[r].object = &objects[r];
+    objects[r].rgb.word = 0x808080;
 }
-static void empty(int r) { D_801A7AD8[r].flags = 0; }
+static void empty(int r) { gDuel_aCardRecords[r].status.f.flags = 0; }
 static void player_hand(void)
 {
     memset(hand, 0, sizeof hand);
@@ -117,7 +118,7 @@ static void player_hand(void)
 }
 static int press(u16 buttons)
 {
-    gInput_wPad1Pressed = buttons;
+    gInput_awPadPressed[0] = buttons;
     return Arrow_Hand();
 }
 
@@ -154,8 +155,8 @@ int main(void)
     /* The player's hand, idle; the CPU's field: the dragon face up, a
      * Machine, a Rock, and a face-down dragon. */
     gDuel_wSceneStateFlags = STATE_HAND | STATE_STARTED;
-    D_8009B174 = HAND_IDLE | HAND_STEP_DONE;
-    D_8009B1D5 = 0;
+    gDuel_bSceneSubStep = HAND_IDLE | HAND_STEP_DONE;
+    gDuel_bActiveSide = 0;
     put(MONSTER_RECORD(1, 0), ROBOT, 1, 0);
     put(MONSTER_RECORD(1, 1), DRAGON, 2, 0);
     put(MONSTER_RECORD(1, 2), GOLEM, 3, 0);
@@ -181,8 +182,8 @@ int main(void)
     assert(press(PAD_DIRECTION_LEFT) && A.target == MONSTER_RECORD(1, 1));
     assert(press(0) && A.aiming);
     /* The aimed card is drawn lit. */
-    draw_card(&D_801A7AD8[MONSTER_RECORD(1, 1)], 0, 0, 0);
-    assert(drawn_color == 0x30C0C0 && objects[MONSTER_RECORD(1, 1)].field_0C == 0x808080);
+    draw_card(&gDuel_aCardRecords[MONSTER_RECORD(1, 1)], 0, 0, 0);
+    assert(drawn_color == 0x30C0C0 && objects[MONSTER_RECORD(1, 1)].rgb.word == 0x808080);
     /* Circle: no aim, nothing taken. */
     refused = 0;
     assert(press(PAD_BUTTON_CIRCLE) && !A.aiming && refused == 1 && take_count == 0);
@@ -197,9 +198,9 @@ int main(void)
         char text[160];
         assert(line(text, sizeof text) && strstr(text, "infected") && strstr(text, "1200"));
     }
-    draw_card(&D_801A7AD8[MONSTER_RECORD(1, 1)], 0, 0, 0);
+    draw_card(&gDuel_aCardRecords[MONSTER_RECORD(1, 1)], 0, 0, 0);
     assert(drawn_color == INFECTED_COLOR);
-    draw_card(&D_801A7AD8[MONSTER_RECORD(1, 0)], 0, 0, 0);
+    draw_card(&gDuel_aCardRecords[MONSTER_RECORD(1, 0)], 0, 0, 0);
     assert(drawn_color == 0x808080);
 
     /* With 3D Monsters: the Mammoth flies from behind the player's
@@ -220,9 +221,9 @@ int main(void)
         assert(model_extras(MONSTER_RECORD(1, 0), 0, 95, &extra, 1) == 0);
         A.pulse = -1;
         assert(model_tint(MONSTER_RECORD(1, 1), before) && before[0] < 128 && !model_tint(MONSTER_RECORD(1, 0), rgb));
-        D_801A7AD8[MONSTER_RECORD(1, 1)].stat_modifier = -3000;
+        gDuel_aCardRecords[MONSTER_RECORD(1, 1)].stat_modifier = -3000;
         assert(model_tint(MONSTER_RECORD(1, 1), rgb) && rgb[0] < before[0]);
-        D_801A7AD8[MONSTER_RECORD(1, 1)].stat_modifier = 0;
+        gDuel_aCardRecords[MONSTER_RECORD(1, 1)].stat_modifier = 0;
     }
 
     /* The player's turns end (the CPU's begin): 4500, 3300, 2100, 900, 0.
@@ -235,7 +236,7 @@ int main(void)
     Arrow_TurnStarts(1);
     assert(attack_of(MONSTER_RECORD(1, 1)) == 900);
     Arrow_TurnStarts(1);
-    assert(attack_of(MONSTER_RECORD(1, 1)) == 0 && D_801A7AD8[MONSTER_RECORD(1, 1)].stat_modifier == -4500);
+    assert(attack_of(MONSTER_RECORD(1, 1)) == 0 && gDuel_aCardRecords[MONSTER_RECORD(1, 1)].stat_modifier == -4500);
     {
         char text[160];
         assert(line(text, sizeof text) && strstr(text, "rots") && strstr(text, "-900"));
@@ -273,7 +274,7 @@ int main(void)
     /* The CPU, with the three in hand: on the player's strongest living
      * monster, stronger than all of its own; not when one of its own is
      * stronger. */
-    D_8009B1D5 = 1;
+    gDuel_bActiveSide = 1;
     empty(MONSTER_RECORD(1, 3));
     memset(hand, 0, sizeof hand);
     memset(marks, 0, sizeof marks);
@@ -303,7 +304,7 @@ int main(void)
 
     /* Off: nothing. */
     arrow_setting = 0;
-    D_8009B1D5 = 0;
+    gDuel_bActiveSide = 0;
     player_hand();
     put(MONSTER_RECORD(1, 1), DRAGON, 2, 0);
     assert(!press(PAD_BUTTON_CROSS) && !Arrow_Cpu());

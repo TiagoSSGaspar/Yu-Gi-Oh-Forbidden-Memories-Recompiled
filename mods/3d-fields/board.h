@@ -2,7 +2,7 @@
 #define FIELDS_3D_BOARD_H
 
 /* The duel board, in world units, as every scenery stands round it: the mat's
- * half size, and the card zones (D_800908A0): columns at x = -140, -70, 0,
+ * half size, and the card zones (gDuel_aCardSlotGroundPositions): columns at x = -140, -70, 0,
  * 70, 140, rows at z = -161, -95 (the player's) and 95, 161 (the
  * opponent's). y points down, the mat's top at 0. */
 #define BOARD_MAT_HALF_X 200

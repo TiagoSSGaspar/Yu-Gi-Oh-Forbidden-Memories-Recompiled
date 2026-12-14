@@ -1,0 +1,8 @@
+# What the packaged FM Editor takes in beside PyInstaller, pinned by sha256:
+#   python -m pip install --require-hashes --only-binary :all: -r tools/pc/fm_editor/requirements-build.txt
+# images.PILLOW and build_exe.PILLOW name the same version. The wheels, in
+# order: CPython 3.12 on Windows x64, Linux x86-64 (glibc 2.27+), macOS arm64.
+pillow==13.0.0 \
+    --hash=sha256:ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b \
+    --hash=sha256:42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca \
+    --hash=sha256:fc481f742ccda20e9ed760b8f978dff50f2a4e9bc253ac167fb0a05b0783ef52

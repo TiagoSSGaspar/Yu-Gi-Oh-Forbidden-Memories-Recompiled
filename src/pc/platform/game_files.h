@@ -30,4 +30,11 @@ unsigned char *GameFiles_ReadExecutable(const char *disc, size_t *size);
 int GameFiles_ReadSector(FILE *file, unsigned lba, unsigned char *out);
 int GameFiles_FindFile(FILE *file, const char *path, unsigned *lba, unsigned *size);
 
+/* What an image that is not the USA disc is, for the refusal that names it:
+ * "the European disc (English, SLES-03947)", "the Japanese disc
+ * (SLPM-86398)". NULL for the USA disc, and for anything that is none of the
+ * game's discs (junk, empty, truncated, not an ISO). Reads only, never past
+ * the end of the file. */
+const char *GameFiles_OtherRegion(FILE *file);
+
 #endif

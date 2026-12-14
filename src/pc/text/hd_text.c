@@ -30,13 +30,14 @@
 #include "pc/platform/settings.h"
 #include "pc/render/soft_gpu.h"
 #include "pc/cards/art.h"
+#include "pc/cards/title_font.h"
 #include "pc/cards/cards.h"
 #include "pc/cards/fields.h"
 #include "pc/cards/tables.h"
 #include "pc/cards/duel_ui.h"
 #include "pc/saves/save_slots.h"
 #include "pc/guest/try_alloc.h"
-#include "game/save_data.h"
+#include "game/mem_card.h"
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
@@ -83,7 +84,7 @@ static int entry_count, slots_used, factor, side, first_dirty, last_dirty = -1;
 static uint8_t *atlas;
 static unsigned generation;
 
-/* Where the game put card titles in VRAM (func_800289BC), and the words it
+/* Where the game put card titles in VRAM (CardPreview_HandleResourceTransfer), and the words it
  * put there; and the titles drawn in the atlas. */
 typedef struct {
     int card, x, y;
@@ -888,7 +889,8 @@ int HdText_TitleCard(int page_x, int page_y, int u, int v, int wanted, int *atla
     const TitleUpload *upload = NULL;
     char name[128];
     uint32_t hash = 2166136261u;
-    const char *c;
+    const char *c, *font;
+    int size;
     if (wanted < 2 || wanted > MAX_FACTOR || !words) return 0;
     for (i = 0; i < TITLE_UPLOADS; i++) {
         const TitleUpload *at = &title_uploads[i];
@@ -902,6 +904,9 @@ int HdText_TitleCard(int page_x, int page_y, int u, int v, int wanted, int *atla
     if (!upload || title_sum(words, upload->x, upload->y) != upload->sum) return 0;
     if (!Cards_NameUtf8(upload->card, name, sizeof(name))) return 0;
     for (c = name; *c; c++) hash = (hash ^ (unsigned char)*c) * 16777619u;
+    font = TitleFont_Of(upload->card, &size);   /* its frame style's own */
+    for (c = font; *c; c++) hash = (hash ^ (unsigned char)*c) * 16777619u;
+    if (*font) hash = (hash ^ (unsigned)size) * 16777619u;
     if (wanted != factor && !make_atlas(wanted)) return 0;
     title_clock++;
     for (i = 0; i < TITLE_PLACES; i++) {
@@ -914,7 +919,8 @@ int HdText_TitleCard(int page_x, int page_y, int u, int v, int wanted, int *atla
         int y0 = (TITLE_TOP + oldest / TITLES_ACROSS) * CELL * factor, y;
         for (y = 0; y < CELL * factor; y++) memset(atlas + (size_t)(y0 + y) * side + x0, 0, (size_t)CARD_TITLE_WIDTH * factor);
         titles[oldest].card = 0;
-        if (!CardArt_TitlePicture(name, factor, atlas + (size_t)y0 * side + x0, side)) return 0;
+        if (!(*font ? CardArt_TitlePictureIn(font, size, name, factor, atlas + (size_t)y0 * side + x0, side)
+                    : CardArt_TitlePicture(name, factor, atlas + (size_t)y0 * side + x0, side))) return 0;
         if (y0 < first_dirty || last_dirty < first_dirty) first_dirty = y0;
         if (y0 + CELL * factor - 1 > last_dirty) last_dirty = y0 + CELL * factor - 1;
         titles[oldest].card = upload->card;
@@ -1499,7 +1505,7 @@ static void make_labels(void)
     add_label(0, 704, 0, 720, 252, 252, "DARK", 0, BOX, 0, 96, 96, 16, 16, 120, 112, 8, 16, 25, 2);
     labels[label_count - 1].terrain = 1;
     /* The card view's ATK and DFD, and its digits, in the plates' inks
-     * (func_80028B08): row 248 for ATK, 249 for DFD. */
+     * (CardPreview_DrawDetailPanel): row 248 for ATK, 249 for DFD. */
     add_label(0, 960, 256, 496, 248, 249, "ATK", 1, CLEAR, 0, 0, 206, 24, 12, 0, 0, 0, 0, 14, 1);
     labels[label_count - 1].lettering = CARD_WORDS;
     add_label(0, 960, 256, 496, 248, 249, "DFD", 1, CLEAR, 0, 0, 218, 24, 12, 0, 0, 0, 0, 16, 1);
@@ -1683,7 +1689,7 @@ static char name_player[16], name_opponent[64];
 const char *HdText_PlayerName(void)
 {
     static char name[sizeof(name_player)];
-    SaveSlots_StateName((const unsigned char *)&((SaveDataWorkspace *)D_801D0000)->state, name, sizeof(name));
+    SaveSlots_StateName((const unsigned char *)&gSaveData_Workspace.state, name, sizeof(name));
     return name[0] ? name : "You";
 }
 
@@ -1838,6 +1844,12 @@ int HdText_HudEnabled(void)
     return HdText_Enabled();
 }
 
+int HdText_FieldWordEnabled(void)
+{
+    int active = Fields_Active();
+    return active >= 0 && Fields_HasCustomName(active);
+}
+
 /* The word a label shows: a terrain label's own word unless the active
  * field has a name of its own for it (fields.h, Fields_HasCustomName). */
 static const char *field_label_text(const Label *l)
@@ -1889,7 +1901,7 @@ int HdText_FieldWord(int depth, int page_x, int page_y, int clut_x, int clut_y, 
     const uint16_t *words = SoftGpu_VramRaw();
     int active = Fields_Active();
     unsigned i;
-    if (active < 0 || !Fields_HasCustomName(active) || wanted < 2 || wanted > MAX_FACTOR || !words || w < 1 || h < 1) {
+    if (!HdText_FieldWordEnabled() || wanted < 2 || wanted > MAX_FACTOR || !words || w < 1 || h < 1) {
         return 0;
     }
     make_labels();

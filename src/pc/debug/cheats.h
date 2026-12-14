@@ -35,7 +35,7 @@ int Cheats_SetStarchips(unsigned value);
  * a mod's "limits" decide the start, Duel_InitSideStates), no free
  * spending (overlays/password/shop.c, the pack shop), and each side's own
  * card_view_mode (Cheats_CardViewMode, declared beside it in
- * game/duel_side_state.h). */
+ * game/duel_scene.h). */
 int Cheats_StartingLifePoints(void);
 int Cheats_FreeSpending(void);
 /* Once a frame: MEMORIES_DEBUG_CHEST=N gives N of every card, and

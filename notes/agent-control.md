@@ -332,7 +332,7 @@ build with the old combination; the eight smoke cases unchanged.
     memory path with the same hashes.
   - `checkpoints`: `ok checkpoints N unique U every E newest F vblank V`: a player's replay in
     play keeps a save state in memory every E VBlanks (`MEMORIES_REPLAY_CHECKPOINT_EVERY`: 600 by
-    default on Windows and Linux, 0 elsewhere; 0 is off; notes/replays.md, "Jumping in a replay"): N are kept, U is the bytes of
+    default on Windows, Linux and Android, 0 on macOS; 0 is off; notes/replays.md, "Jumping in a replay"): N are kept, U is the bytes of
     their pages and of the play's files they keep (what `MEMORIES_REPLAY_CHECKPOINT_MB` counts) and `newest F vblank V` is the
     frame (in the replay's own numbering) and VBlank of the newest, which is left out when none
     is kept (`ok checkpoints 0 unique 0 every 0`). It is also what the game says when the play
@@ -409,7 +409,7 @@ build with the old combination; the eight smoke cases unchanged.
     the forward stays. `Game.follow_restart(timeout, reconnect_only=True)` follows it with no process handling: it
     waits for the old connection's end, then connects again until a game answers `info` (through the forward a
     connect succeeds and is closed at once while nothing listens on the phone yet). It serves `record_boot` too,
-    whose new game there does listen. `seek` answers `err Jumping in a replay is not on Android yet.`
+    whose new game there does listen. `seek` jumps there as on the desktop.
   - `info`: `ok frame F vblank V mode M build B jumps J clock C replay R` (M the raw
     mode byte `D_8009B26C`, B the build id in hex, J the jumps taken so far,
     step 6, C `virtual` or `real`, the clock running, and R, last, `none`, `playing`

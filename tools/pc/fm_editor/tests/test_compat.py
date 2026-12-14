@@ -171,15 +171,32 @@ class FeatureTest(unittest.TestCase):
     def test_monster_effect_filter_on_a_custom_type(self):
         # monster_effects.c filter(): a declared monster type filters, 255
         # (the filter's "any" byte) and an undeclared id do not.
+        # MonsterCondition.card_type and MonsterEffectEx.attacker_type are
+        # signed short (-1 = any), so custom types 128-255 (including 255) work.
         p = Project(fixture().game())
         manifest.apply(p, {"card_types": {"types": [{"id": 200, "name": "Titan"}, {"id": 255, "name": "Omega"}]}})
         boost = {"when": "face_up", "do": "boost", "attack": 100}
+        imm = {"when": "face_up", "do": "battle_immunity"}
+        pierce = {"when": "face_up", "do": "piercing"}
         for ok in ({**boost, "type": "Titan"}, {**boost, "type": 200}, {**boost, "type": "Dragon"},
-                   {**boost, "for_each": {"type": "titan"}}):
+                   {**boost, "for_each": {"type": "titan"}},
+                   {**imm, "conditions": [{"type": "control_type", "card_type": 200}]},
+                   {**imm, "conditions": [{"type": "control_type", "card_type": 255}]},
+                   {**imm, "modifier": "attacked_by_type", "attacker_type": 200},
+                   {**imm, "modifier": "attacked_by_type", "attacker_type": "Omega"},
+                   {**imm, "modifier": "attacked_by_monster", "attacker_type": 200},
+                   {**pierce, "modifier": "attacks_type", "defender_type": 200},
+                   {**pierce, "modifier": "attacks_monster", "defender_type": "Omega"}):
             with self.subTest(effect=ok):
                 self.assertEqual(monster_effects.problems([ok], p.resolve, type_names=p.type_names), [])
         self.assertEqual(monster_effects.normalize({**boost, "type": 200}, p.resolve, type_names=p.type_names)["type"], "Titan")
-        for bad in ({**boost, "type": "Omega"}, {**boost, "type": 201}, {**boost, "type": "Magic"}):
+        self.assertEqual(monster_effects.normalize_condition({"type": "control_type", "card_type": 200}, p.resolve, type_names=p.type_names)["card_type"], "Titan")
+        self.assertEqual(monster_effects.normalize({**imm, "modifier": "attacked_by_type", "attacker_type": 200}, p.resolve, type_names=p.type_names)["attacker_type"], "Titan")
+        self.assertEqual(monster_effects.normalize({**pierce, "modifier": "attacks_type", "defender_type": 200}, p.resolve, type_names=p.type_names)["defender_type"], "Titan")
+        for bad in ({**boost, "type": "Omega"}, {**boost, "type": 201}, {**boost, "type": "Magic"},
+                    {**imm, "conditions": [{"type": "control_type", "card_type": 201}]},
+                    {**imm, "modifier": "attacked_by_type", "attacker_type": 201},
+                    {**pierce, "modifier": "attacks_type", "defender_type": 201}):
             with self.subTest(effect=bad):
                 self.assertTrue(monster_effects.problems([bad], p.resolve, type_names=p.type_names))
 
@@ -227,6 +244,21 @@ class FeatureTest(unittest.TestCase):
         api, reasons = compat.required(style(hand_image="h.png", library_icon="l.png"))
         self.assertEqual((api, len(reasons)), (18, 2))
         self.assertIn("newer than v0.3.0", compat.release_text(18))
+
+    def test_api_34_battle_effects(self):
+        """Battle immunity, piercing and conditions: an older game notes the
+        unknown "do" and drops the effect, and plays conditions as if absent."""
+        effect = lambda **keys: {"cards": [{"replace": 1, "monster_effects": [{"when": "face_up", **keys}]}]}  # noqa: E731
+        for value in (effect(do="battle_immunity"), effect(do="piercing"),
+                      effect(do="destroy_both"), effect(do="destroy_both_non_battle_immune"),
+                      effect(do="multiple_attacks", amount=2),
+                      effect(do="boost", attack=100, conditions=[{"type": "lower_lp"}])):
+            with self.subTest(value=value):
+                self.assertEqual(self.needs(value), 34)
+        self.assertEqual(self.needs(effect(do="boost", attack=100)), 10)
+        # Keys/actions the game does not read ("piercing_damage", singular "condition") do not bump to 34
+        self.assertEqual(self.needs(effect(do="piercing_damage")), 10)
+        self.assertEqual(self.needs(effect(do="boost", attack=100, condition={"type": "lower_lp"})), 10)
 
     def test_api_25(self):
         """An ATK/DFD caption picture on a style that keeps retail's frame: a
@@ -317,12 +349,36 @@ class FeatureTest(unittest.TestCase):
         self.assertEqual(self.needs({"cards": [{"copy": 1, "id": "a", "art_transparent": True}]}), 27)
         self.assertEqual(self.needs({"card_layout": {"frame_styles": {"a": {"stars": {"width": 9}}}}}), 18)
 
-    def test_api_32_downloads(self):
+    def test_api_31_variant_of_a_mod_card(self):
+        """A variant's "copy" naming a card a mod added by its identity (notes/more-cards.md, "Variants"): a game of
+        API 26 notes that a variant must copy a retail card and makes an ordinary copy, or none."""
+        for copy in ("mod-id:key", "mod-id:key:2"):
+            with self.subTest(copy=copy):
+                self.assertEqual(self.needs({"cards": [{"copy": copy, "id": "a", "variant_permille": 50}]}), 31)
+        # A retail card, by name or number, is API 26's as before; no chance is no variant.
+        self.assertEqual(self.needs({"cards": [{"copy": "Dark Magician", "id": "a", "variant_permille": 50}]}), 26)
+        self.assertEqual(self.needs({"cards": [{"copy": 35, "id": "a", "variant_permille": 50}]}), 26)
+        self.assertEqual(self.needs({"cards": [{"copy": "mod-id:key", "id": "a"}]}), 0)
+
+    def test_api_32_finish(self):
+        """A card's foil finish (notes/more-cards.md): a game of API 31 would draw the plain card."""
+        self.assertEqual(self.needs({"cards": [{"copy": 1, "id": "a", "finish": "royal"}]}), 32)
+        self.assertEqual(self.needs({"cards": [{"copy": 1, "id": "a"}]}), 0)
+
+    def test_api_33_title_font(self):
+        """A style's font for the card's name (notes/modding.md): a game of API 32 sets it in the usual one."""
+        style = {"image": "f.png", "title": {"x": 12, "y": 14, "font": "matrix.ttf"}}
+        self.assertEqual(self.needs({"card_layout": {"frame_styles": {"a": style}}}), 33)
+        self.assertEqual(self.needs({"card_layout": {"title": {"font": "matrix.ttf"}}}), 33)
+        del style["title"]["font"]
+        self.assertLess(self.needs({"card_layout": {"frame_styles": {"a": style}}}), 33)
+
+    def test_api_37_downloads(self):
         """Pictures the game downloads for the mod (notes/more-cards.md, "Pictures the game downloads"): a game of
-        API 31 would warn of an unknown key and leave the cards without their pictures."""
+        API 35 would warn of an unknown key and leave the cards without their pictures."""
         files = {"files": [{"url": "https://example.invalid/a.jpg", "path": "art/a.png"}]}
-        self.assertEqual(self.needs({"downloads": files}), 32)
-        self.assertEqual(self.needs({"downloads": files, "cards": [{"copy": 1, "id": "a", "art": "art/a.png"}]}), 32)
+        self.assertEqual(self.needs({"downloads": files}), 37)
+        self.assertEqual(self.needs({"downloads": files, "cards": [{"copy": 1, "id": "a", "art": "art/a.png"}]}), 37)
         self.assertEqual(self.needs({"cards": [{"copy": 1, "id": "a", "art": "art/a.png"}]}), 0)
 
     def test_reasons_are_the_highest_apis(self):

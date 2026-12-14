@@ -235,7 +235,7 @@ class Packaged(unittest.TestCase):
 
 
 class CheckOneClick(unittest.TestCase):
-    """tools/pc/check_one_click.py: the three objects when the SDK has the guest pass, and a pull request's
+    """tools/pc/check_one_click.py: all the objects when the SDK has the guest pass, and a pull request's
     SDK without it warns while any other fails."""
 
     def elf(self, path, elf_class, machine, abi):
@@ -256,6 +256,7 @@ class CheckOneClick(unittest.TestCase):
         (self.mod / "mod.json").write_text('{"library": "rules"}', encoding="utf-8")
         self.elf(self.mod / "rules.o", 1, 3, False)
         self.elf(self.mod / "rules.x86_64-windows.o", 2, 62, True)
+        self.elf(self.mod / "rules.x86_64-linux.o", 2, 62, True)
 
     def run_check(self, *extra):
         return subprocess.run([sys.executable, str(HERE / "check_one_click.py"), str(self.mod), "--sdk", str(self.sdk),
@@ -269,7 +270,7 @@ class CheckOneClick(unittest.TestCase):
         self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
         self.assertIn("::warning title=Android object not proven::", warned.stdout)
 
-    def test_the_guest_pass_requires_all_three_objects(self):
+    def test_the_guest_pass_requires_every_object(self):
         (self.sdk / "tools" / "memories-guest-ir").write_bytes(b"x")
         for flags in ((), ("--allow-no-guest-pass",)):
             missing = self.run_check(*flags)

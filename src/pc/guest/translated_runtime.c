@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <pthread.h>
 #include <sched.h>
 #ifdef _WIN32
@@ -87,6 +88,44 @@ static unsigned function_count;
 #define REGION_PAGE_COUNT ((EXTERNAL_END - EXTERNAL_BASE + 4095u) >> REGION_PAGE_SHIFT)
 static struct { unsigned index, epoch; } region_pages[REGION_PAGE_COUNT];
 static _Alignas(64) unsigned region_epoch = 1;
+/* GuestRuntime_OfferMapping's mappings, which a load made where this process had none. */
+#define OFFERED_MAPPINGS 64
+static struct { u32 guest; size_t length; } offered[OFFERED_MAPPINGS];
+static unsigned offered_count;
+/* The last heap region's identity (translated_runtime.h). Under registry_lock. */
+static uint64_t last_allocation;
+static uint64_t first_load; /* what it was at the first state load, or 0 */
+static uint64_t next_allocation(void)
+{
+    if (!last_allocation) {
+        struct timespec now = {0};
+        uint64_t mixed;
+        clock_gettime(CLOCK_REALTIME, &now);
+        mixed = ((uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec) ^ (uint64_t)getpid() << 40 ^
+                (uint64_t)(uintptr_t)&now;
+        mixed *= 0x9e3779b97f4a7c15u;
+        last_allocation = (mixed | (uint64_t)1 << 32) & ~(uint64_t)UINT32_MAX;
+    }
+    /* The count wraps without touching the process's number. */
+    last_allocation = (last_allocation & ~(uint64_t)UINT32_MAX) | (uint32_t)((uint32_t)last_allocation + 1u);
+    return last_allocation;
+}
+int GuestRuntime_SameAllocation(uint64_t saved, uint64_t live)
+{
+    int same;
+    pthread_mutex_lock(&registry_lock);
+    if (saved == live) same = 1;
+    else if (saved >> 32 == last_allocation >> 32 || live >> 32 != last_allocation >> 32) same = 0;
+    else same = !first_load || live <= first_load;
+    pthread_mutex_unlock(&registry_lock);
+    return same;
+}
+void GuestRuntime_StateLoaded(void)
+{
+    pthread_mutex_lock(&registry_lock);
+    if (!first_load) first_load = next_allocation();
+    pthread_mutex_unlock(&registry_lock);
+}
 static void invalidate_region_pages(void)
 {
     if (!++region_epoch) {
@@ -218,6 +257,8 @@ void GuestRuntime_Reset(void)
     unmap_tables();
     automatic_cursor = AUTOMATIC_START;
     mod_globals = 0;
+    offered_count = 0;
+    last_allocation = first_load = 0; /* another arena: its blocks are not the last one's */
 }
 int GuestRuntime_IsBound(void) { return GuestRuntime_ActiveMemory != NULL; }
 MemoriesMemory *GuestRuntime_Memory(void) { return GuestRuntime_ActiveMemory; }
@@ -494,12 +535,17 @@ void GuestRuntime_RegisterGlobal(void *host, size_t length, uint64_t identity, u
     }
     pthread_mutex_unlock(&registry_lock);
 }
+static void mark_allocation(int slot)
+{
+    regions[slot].flags |= MEMORIES_REGION_HEAP;
+    regions[slot].identity = next_allocation();
+}
 void GuestRuntime_RegisterAllocation(void *host, size_t length)
 {
     int slot;
     pthread_mutex_lock(&registry_lock);
     slot = register_automatic(host, length, 1);
-    if (slot >= 0) regions[slot].flags |= MEMORIES_REGION_HEAP;
+    if (slot >= 0) mark_allocation(slot);
     pthread_mutex_unlock(&registry_lock);
 }
 int GuestRuntime_TryRegisterAllocation(void *host, size_t length)
@@ -507,16 +553,31 @@ int GuestRuntime_TryRegisterAllocation(void *host, size_t length)
     int slot;
     pthread_mutex_lock(&registry_lock);
     slot = register_automatic(host, length, 0);
-    if (slot >= 0) regions[slot].flags |= MEMORIES_REGION_HEAP;
+    if (slot >= 0) mark_allocation(slot);
     pthread_mutex_unlock(&registry_lock);
     return slot == -1 ? -1 : 0;
 }
-int GuestRuntime_RegisterAllocationAt(void *host, size_t length, uint32_t guest)
+int GuestRuntime_RegisterMoved(void *host, size_t length, uint64_t identity)
+{
+    int slot;
+    pthread_mutex_lock(&registry_lock);
+    slot = register_automatic(host, length, 0);
+    if (slot >= 0) {
+        regions[slot].flags |= MEMORIES_REGION_HEAP;
+        regions[slot].identity = identity;
+    }
+    pthread_mutex_unlock(&registry_lock);
+    return slot < 0 ? -1 : 0;
+}
+int GuestRuntime_RegisterAllocationAt(void *host, size_t length, uint32_t guest, uint64_t identity)
 {
     int slot;
     pthread_mutex_lock(&registry_lock);
     slot = register_data(host, length, guest);
-    if (slot >= 0) regions[slot].flags = MEMORIES_REGION_HEAP;
+    if (slot >= 0) {
+        regions[slot].flags = MEMORIES_REGION_HEAP;
+        regions[slot].identity = identity;
+    }
     pthread_mutex_unlock(&registry_lock);
     return slot < 0 ? -1 : 0;
 }
@@ -528,6 +589,60 @@ int GuestRuntime_RegisterMapping(void *host, size_t length, uint32_t guest)
     if (slot >= 0) regions[slot].flags = MEMORIES_REGION_MAPPING;
     pthread_mutex_unlock(&registry_lock);
     return slot < 0 ? -1 : 0;
+}
+
+/* Mappings a state load made where this process had none: a code mod's arena
+ * (host->map_fixed, translated_mman.c) that the saving process had mapped. The
+ * mod's variables are not in a state, so after the load it asks for the arena
+ * again; its first ask takes this mapping instead of EEXIST. It is not
+ * cleared: it holds the state's bytes, as the same mapping does after a load
+ * in the process that made it, so a from-here play sees what its recording
+ * saw (a cleared one parted the two on 3d-monsters' data areas). Before, 3d-monsters drew no monster after a from-here
+ * load in a new process ("no arena at 0x90000000"), and the play went out of
+ * step (issue #567). Under registry_lock; `offered` is with the registry's
+ * other statics. An offer lives only while its mapping is registered:
+ * unregister_data withdraws it in the same hold, so an unmap, a later load
+ * that frees it or a load's rollback leaves none behind, and a mapping of the
+ * caller's own can only register where no offer is. */
+static void withdraw_mapping_locked(u32 guest)
+{
+    for (unsigned i = 0; i < offered_count; ++i)
+        if (offered[i].guest == guest) {
+            offered[i] = offered[--offered_count];
+            return;
+        }
+}
+void GuestRuntime_OfferMapping(uint32_t guest, size_t length)
+{
+    pthread_mutex_lock(&registry_lock);
+    withdraw_mapping_locked(guest);
+    if (offered_count < OFFERED_MAPPINGS) {
+        offered[offered_count].guest = guest;
+        offered[offered_count++].length = length;
+    }
+    pthread_mutex_unlock(&registry_lock);
+}
+void *GuestRuntime_ClaimMapping(uint32_t guest, size_t length)
+{
+    void *host = NULL;
+    pthread_mutex_lock(&registry_lock);
+    for (unsigned i = 0; i < offered_count; ++i) {
+        if (offered[i].guest != guest) continue;
+        if (offered[i].length == length) {
+            /* The load's mapping, whole (unregister_data withdraws the offer
+             * with it, so this is a check, not a search for a stale one). */
+            unsigned position = guest_place(region_order, region_count, guest);
+            if (position < region_count) {
+                const GuestRuntimeRegion *region = &regions[region_order[position]];
+                if (region->guest == guest && region->length == length && region->flags == MEMORIES_REGION_MAPPING)
+                    host = (void *)region->host;
+            }
+            if (host) offered[i] = offered[--offered_count];
+        }
+        break;
+    }
+    pthread_mutex_unlock(&registry_lock);
+    return host;
 }
 static int unregister_data(void *host)
 {
@@ -543,6 +658,7 @@ static int unregister_data(void *host)
     if (guest >= AUTOMATIC_BASE && guest < automatic_cursor &&
         !(guest < AUTOMATIC_START && (regions[slot].flags & MEMORIES_REGION_GLOBAL)))
         automatic_cursor = guest;
+    if (regions[slot].flags & MEMORIES_REGION_MAPPING) withdraw_mapping_locked(guest);
     change_begin();
     memmove(host_order + position, host_order + position + 1, (region_count - position - 1) * sizeof(*host_order));
     position = guest_place(region_order, region_count, guest);
@@ -582,7 +698,7 @@ void *GuestRuntime_ReallocRegistered(void *host, size_t length)
          * GCC 13's -Wuse-after-free cannot trace it to the freed block. */
         unregister_data((void *)key);
         slot = register_automatic(moved, length, 1);
-        if (slot >= 0) regions[slot].flags |= MEMORIES_REGION_HEAP;
+        if (slot >= 0) mark_allocation(slot);
     }
     pthread_mutex_unlock(&registry_lock);
     return moved;

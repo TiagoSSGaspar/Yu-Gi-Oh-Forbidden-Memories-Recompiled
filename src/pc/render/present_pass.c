@@ -1,8 +1,8 @@
 /* The present pass (present_pass.h).
  *
- * One fragment program over the picture's quad. macOS uses a core-profile
- * vertex buffer; other platforms use the compatibility presenter. Both
- * supply the quad's texture coordinates and bound picture texture. Effects, each a setting that is off at its default:
+ * One fragment program over the picture's quad. macOS's core profile and
+ * OpenGL ES 3 use a vertex buffer; the others the compatibility presenter.
+ * Both supply the quad's texture coordinates and bound picture texture. Effects, each a setting that is off at its default:
  *   Sharp bilinear (Video > Filtering): each texel is drawn as a flat
  *   block of whole window pixels, and only the window pixel a texel edge
  *   falls inside blends its two neighbours, so an uneven scale (4:3 at
@@ -82,15 +82,40 @@ FLASH_FUNCTIONS(DECLARE)
  * measure_source. */
 #define FLASH_STEP "0.35"
 
+/* How the pass draws: the compatibility profile's fixed function (Windows
+ * and Linux), macOS's core profile, or OpenGL ES 3 (Android, and
+ * MEMORIES_GLES=1 on a desktop). The last two have no fixed function: the
+ * quads come from a vertex buffer (PresentPass_Quad). */
+enum { PROFILE_COMPATIBILITY, PROFILE_CORE, PROFILE_ES };
 #ifdef __APPLE__
-#define FRAGMENT_HEADER "#version 150\n" \
+static int profile = PROFILE_CORE;
+#else
+static int profile = PROFILE_COMPATIBILITY;
+#endif
+
+/* What each profile puts before the sources below, which are written in the
+ * compatibility profile's words. */
+#define MODERN_FRAGMENT \
     "#define texture2D texture\n" \
     "in vec2 uv;\nout vec4 fragment;\n" \
     "#define gl_FragColor fragment\n"
-static const char *vertex_source =
-    "#version 150\n"
-    "in vec2 position, texcoord;\nout vec2 uv;\n"
-    "void main() { gl_Position = vec4(position, 0.0, 1.0); uv = texcoord; }\n";
+#define MODERN_VERTEX \
+    "in vec2 position, texcoord;\nout vec2 uv;\n" \
+    "void main() { gl_Position = vec4(position, 0.0, 1.0); uv = texcoord; }\n"
+/* ES leaves the precision of some types unset or low. */
+#define ES_VERSION "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
+static const char *const fragment_header[] = {
+    "#version 120\n" "varying vec2 uv;\n",
+    "#version 150\n" MODERN_FRAGMENT,
+    ES_VERSION MODERN_FRAGMENT,
+};
+static const char *const vertex_source[] = {
+    "#version 120\n"
+    "varying vec2 uv;\n"
+    "void main() { gl_Position = ftransform(); uv = gl_MultiTexCoord0.xy; }\n",
+    "#version 150\n" MODERN_VERTEX,
+    ES_VERSION MODERN_VERTEX,
+};
 #define QUAD_FUNCTIONS(X) \
     X(PFNGLGENVERTEXARRAYSPROC, GenVertexArrays) \
     X(PFNGLBINDVERTEXARRAYPROC, BindVertexArray) \
@@ -103,13 +128,6 @@ static const char *vertex_source =
 QUAD_FUNCTIONS(DECLARE)
 #undef DECLARE
 static GLuint plain, quad_array, quad_buffer;
-#else
-#define FRAGMENT_HEADER "#version 120\n" "varying vec2 uv;\n"
-static const char *vertex_source =
-    "#version 120\n"
-    "varying vec2 uv;\n"
-    "void main() { gl_Position = ftransform(); uv = gl_MultiTexCoord0.xy; }\n";
-#endif
 
 /* xBR, level 2, written from the published rules: for each corner of a
  * texel E (here the one towards F, H and I; the others are mirrors), an edge
@@ -178,7 +196,6 @@ static const char *vertex_source =
     "}\n"
 
 static const char *fragment_source =
-    FRAGMENT_HEADER
     "uniform sampler2D picture, level;\n"
     "uniform float brightness, contrast, saturation, gamma;\n"
     "uniform int crt, flash, scaler;\n"
@@ -206,7 +223,6 @@ static const char *fragment_source =
  * picture up at `rise` and down at once); from those the level now (red)
  * and the gain (green) that keeps the picture within FLASH_STEP of it. */
 static const char *measure_source =
-    FRAGMENT_HEADER
     "uniform sampler2D picture, history;\n"
     "uniform vec4 area;\n"
     "uniform float rise;\n"
@@ -224,6 +240,7 @@ static const char *measure_source =
     "}\n";
 
 static int state; /* 0 not tried, 1 ready, -1 unavailable */
+static int texture_w = 1, texture_h = 1; /* PresentPass_TextureSize, ES only */
 static GLuint program;
 static GLint u_picture, u_level, u_brightness, u_contrast, u_saturation, u_gamma, u_crt, u_flash, u_scaler, u_size,
     u_rect, u_lines, u_t0, u_t1;
@@ -234,11 +251,14 @@ static GLint m_picture, m_history, m_area, m_rise;
 static int current, primed, flash_on; /* levels[current] holds the last level; primed: it is this run's */
 static Uint64 last_ns;
 
-static GLuint compile(GLenum kind, const char *source)
+static int build(void);
+
+static GLuint compile(GLenum kind, const char *header, const char *source)
 {
+    const char *parts[2] = {header, source};
     GLuint shader = pp_CreateShader(kind);
     GLint ok = 0;
-    pp_ShaderSource(shader, 1, &source, NULL);
+    pp_ShaderSource(shader, 2, parts, NULL);
     pp_CompileShader(shader);
     pp_GetShaderiv(shader, GL_COMPILE_STATUS, &ok);
     if (!ok) {
@@ -253,18 +273,18 @@ static GLuint compile(GLenum kind, const char *source)
 
 static GLuint link(const char *fragment_text)
 {
-    GLuint vertex = compile(GL_VERTEX_SHADER, vertex_source);
-    GLuint fragment = compile(GL_FRAGMENT_SHADER, fragment_text);
+    GLuint vertex = compile(GL_VERTEX_SHADER, vertex_source[profile], "");
+    GLuint fragment = compile(GL_FRAGMENT_SHADER, fragment_header[profile], fragment_text);
     GLuint linked;
     GLint ok = 0;
     if (!vertex || !fragment) return 0;
     linked = pp_CreateProgram();
     pp_AttachShader(linked, vertex);
     pp_AttachShader(linked, fragment);
-#ifdef __APPLE__
-    pp_BindAttribLocation(linked, 0, "position");
-    pp_BindAttribLocation(linked, 1, "texcoord");
-#endif
+    if (profile != PROFILE_COMPATIBILITY) {
+        pp_BindAttribLocation(linked, 0, "position");
+        pp_BindAttribLocation(linked, 1, "texcoord");
+    }
     pp_LinkProgram(linked);
     pp_DeleteShader(vertex);
     pp_DeleteShader(fragment);
@@ -278,18 +298,26 @@ static GLuint link(const char *fragment_text)
     return linked;
 }
 
-/* Core-profile quads for the picture, effects and UI, in clip space. */
-int PresentPass_InitCore(void)
+/* SDL's renderer keeps its own attributes in vertex array 0 of the context
+ * the ES pass shares with it. */
+static void leave_quads(void)
 {
-#ifdef __APPLE__
+    if (profile != PROFILE_ES) return;
+    pp_BindVertexArray(0);
+    pp_BindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+/* The vertex buffer's quads, in clip space: the picture, the effects and,
+ * on macOS, the rest of the window. */
+static int build_quads(void)
+{
 #define LOAD(type, name) \
     pp_##name = (type)SDL_GL_GetProcAddress("gl" #name); \
     if (!pp_##name) return 0;
     PASS_FUNCTIONS(LOAD)
     QUAD_FUNCTIONS(LOAD)
 #undef LOAD
-    plain = link(FRAGMENT_HEADER
-                 "uniform sampler2D picture;\n"
+    plain = link("uniform sampler2D picture;\n"
                  "void main() { gl_FragColor = texture2D(picture, uv); }\n");
     if (!plain) return 0;
     pp_UseProgram(plain);
@@ -303,15 +331,37 @@ int PresentPass_InitCore(void)
     pp_EnableVertexAttribArray(1);
     pp_VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)0);
     pp_VertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
-#endif
+    leave_quads();
     return 1;
+}
+
+int PresentPass_InitCore(void)
+{
+    return profile != PROFILE_CORE || build_quads();
+}
+
+int PresentPass_InitEs(void)
+{
+    int ok;
+    PresentPass_Lost();
+    profile = PROFILE_ES;
+    ok = build_quads() && build();
+    state = ok ? 1 : -1;
+    return ok;
+}
+
+void PresentPass_Lost(void)
+{
+    state = flash_state = primed = current = flash_on = 0;
+    program = measure = plain = quad_array = quad_buffer = 0;
+    levels[0] = levels[1] = level_fbo[0] = level_fbo[1] = 0;
 }
 
 void PresentPass_Quad(float x, float y, float w, float h, float s0, float t0, float s1, float t1)
 {
-#ifdef __APPLE__
     const float vertices[] = {x,y,s0,t0, x+w,y,s1,t0, x,y+h,s0,t1, x+w,y+h,s1,t1};
     GLint previous = 0;
+    if (profile == PROFILE_COMPATIBILITY) return;
     glGetIntegerv(GL_CURRENT_PROGRAM, &previous);
     if (!previous) pp_UseProgram(plain);
     pp_BindVertexArray(quad_array);
@@ -319,7 +369,7 @@ void PresentPass_Quad(float x, float y, float w, float h, float s0, float t0, fl
     pp_BufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STREAM_DRAW);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     if (!previous) pp_UseProgram(0);
-#endif
+    leave_quads();
 }
 
 static int build(void)
@@ -373,8 +423,12 @@ static int build_flash(void)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         /* 16 bits, so that a small rise between two close presents is not
-         * rounded away. */
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16, 1, 1, 0, GL_RGBA, GL_UNSIGNED_SHORT, NULL);
+         * rounded away. ES 3.0 can draw into at most 10 bits of this kind:
+         * 34 steps of it a present at 60 a second, 17 at 120. */
+        if (profile == PROFILE_ES)
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB10_A2, 1, 1, 0, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, NULL);
+        else
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16, 1, 1, 0, GL_RGBA, GL_UNSIGNED_SHORT, NULL);
         pp_BindFramebuffer(GL_FRAMEBUFFER, level_fbo[i]);
         pp_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, levels[i], 0);
         if (pp_CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
@@ -401,14 +455,6 @@ static void measure_level(GLuint picture, GLint unit, float s0, float t0, float 
     glGetIntegerv(GL_VIEWPORT, viewport);
     pp_BindFramebuffer(GL_FRAMEBUFFER, level_fbo[next]);
     glViewport(0, 0, 1, 1);
-#ifndef __APPLE__
-    glMatrixMode(GL_PROJECTION);
-    glPushMatrix();
-    glLoadIdentity();
-    glMatrixMode(GL_MODELVIEW);
-    glPushMatrix();
-    glLoadIdentity();
-#endif
     pp_UseProgram(measure);
     glBindTexture(GL_TEXTURE_2D, picture);
     pp_ActiveTexture(GL_TEXTURE1);
@@ -419,20 +465,26 @@ static void measure_level(GLuint picture, GLint unit, float s0, float t0, float 
     pp_Uniform4f(m_area, s0, t0, s1, t1);
     /* First measure of this run: nothing was shown to rise from. */
     pp_Uniform1f(m_rise, primed ? FLASH_RISE * seconds : 2.0f);
-#ifdef __APPLE__
-    PresentPass_Quad(-1, -1, 2, 2, 0, 0, 1, 1);
-#else
-    glBegin(GL_QUADS);
-    glVertex2f(-1, -1);
-    glVertex2f(1, -1);
-    glVertex2f(1, 1);
-    glVertex2f(-1, 1);
-    glEnd();
-    glPopMatrix();
-    glMatrixMode(GL_PROJECTION);
-    glPopMatrix();
-    glMatrixMode(GL_MODELVIEW);
-#endif
+    if (profile != PROFILE_COMPATIBILITY) {
+        PresentPass_Quad(-1, -1, 2, 2, 0, 0, 1, 1);
+    } else {
+        glMatrixMode(GL_PROJECTION);
+        glPushMatrix();
+        glLoadIdentity();
+        glMatrixMode(GL_MODELVIEW);
+        glPushMatrix();
+        glLoadIdentity();
+        glBegin(GL_QUADS);
+        glVertex2f(-1, -1);
+        glVertex2f(1, -1);
+        glVertex2f(1, 1);
+        glVertex2f(-1, 1);
+        glEnd();
+        glPopMatrix();
+        glMatrixMode(GL_PROJECTION);
+        glPopMatrix();
+        glMatrixMode(GL_MODELVIEW);
+    }
     pp_BindFramebuffer(GL_FRAMEBUFFER, (GLuint)framebuffer);
     glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
     current = next;
@@ -447,7 +499,11 @@ static int others_wanted_with(int xbr)
            Settings_Get(SET_FILTER) == 2;
 }
 
-static int others_wanted(void) { return others_wanted_with(Settings_Get(SET_XBR)); }
+/* Not on OpenGL ES, as Video > Effects says (Menu_SetPresentPass): over a whole phone screen it took the picture to 21
+ * frames a second on a Mali-G52. At Internal 2x and up the picture pass smooths the textures there too. */
+static int xbr_wanted(void) { return Settings_Get(SET_XBR) && profile != PROFILE_ES; }
+
+static int others_wanted(void) { return others_wanted_with(xbr_wanted()); }
 
 int PresentPass_Wanted(void)
 {
@@ -455,12 +511,18 @@ int PresentPass_Wanted(void)
     return others_wanted() || Settings_Get(SET_FLASH);
 }
 
+void PresentPass_TextureSize(int w, int h)
+{
+    texture_w = w;
+    texture_h = h;
+}
+
 int PresentPass_Begin(unsigned texture, int source_h, float s0, float t0, float s1, float t1,
                       int textures_smoothed)
 {
     GLint unit = 0;
     int multiple = (source_h + 120) / 240;
-    int xbr = Settings_Get(SET_XBR) && !textures_smoothed;
+    int xbr = xbr_wanted() && !textures_smoothed;
     if (!state) {
         state = build() ? 1 : -1;
         if (state < 0) fprintf(stderr, "memories-pc: present pass unavailable; color settings do nothing\n");
@@ -499,10 +561,14 @@ int PresentPass_Begin(unsigned texture, int source_h, float s0, float t0, float 
     if (xbr || Settings_Get(SET_FILTER) == 2) {
         /* xBR works on the texture's own texels, inside the picture's
          * rectangle of them; sharp bilinear on its texels too. */
-        GLint w = 1, h = 1;
+        GLint w = texture_w, h = texture_h;
         glBindTexture(GL_TEXTURE_2D, (GLuint)texture);
-        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
-        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+#ifndef __ANDROID__
+        if (profile != PROFILE_ES) {
+            glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+            glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+        }
+#endif
         pp_Uniform2f(u_size, (float)w, (float)h);
         pp_Uniform4f(u_rect, (float)(int)(s0 * w + 0.5f), (float)(int)(t0 * h + 0.5f), (float)(int)(s1 * w + 0.5f),
                      (float)(int)(t1 * h + 0.5f));

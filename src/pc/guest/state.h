@@ -73,7 +73,9 @@ void Memories_StateRemapRange(MemoriesState *state, uint32_t from, uint32_t to, 
  * system that saved it. */
 #if defined(__x86_64__)
 /* state_x86_64.S. The stack pointer keeps the i386 name, so the state code
- * reads one name on both. */
+ * reads one name on both. One layout for Win64 and System V (linux-x64), so a
+ * state's entry is the same size on both: the SysV build leaves xmm[] zero,
+ * as its caller expects none of them back. */
 typedef struct MemoriesStateEntry {
     uint64_t rbx, rbp, rdi, rsi, r12, r13, r14, r15, esp; /* esp: rsp, at the return address */
     uint64_t xmm[20]; /* xmm6-xmm15, which Win64 keeps across a call too */
@@ -160,6 +162,7 @@ int Memories_LastStateSlot(void);
 
 /* Each subsystem's chunk. */
 void Spu_State(MemoriesState *state);
+void Spu_ReverbState(MemoriesState *state);
 void LibSpu_State(MemoriesState *state);
 void LibDs_State(MemoriesState *state);
 /* 1 while a movie's stream runs (the opening's MOVIE.STR, the only one): a replay's checkpoints are not taken then. */

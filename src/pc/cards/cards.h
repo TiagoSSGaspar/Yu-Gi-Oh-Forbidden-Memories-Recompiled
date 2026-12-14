@@ -23,6 +23,8 @@
  * the game's lookups of the retail ones (Text_Resolve) then give. */
 #include "game/card_constants.h"
 struct MonsterEffect;
+struct MonsterEffectEx;
+struct MemoriesState;
 
 /* The number of cards this run has: CARD_COUNT without a card mod. */
 extern int gCard_nCount;
@@ -71,6 +73,7 @@ int Cards_EffectId(int id);
 /* Data-defined effects for a Magic or Trap card.  "card_effects" either
  * supplements its retail/aliased effect or replaces it entirely. */
 int Cards_CardEffects(int id, const struct MonsterEffect **effects);
+int Cards_CardEffectsEx(int id, const struct MonsterEffectEx **effects_ex);
 int Cards_CardEffectsReplace(int id);
 /* The trap a card set on the field springs as: a trap card's effect (its
  * own, its base's or the one "effect" names), 0 for a card of another type,
@@ -154,7 +157,7 @@ const char *Cards_TypeName(int type);
  * assets rather than becoming global replacements. */
 const char *Cards_TypeIcon(int type);
 /* A mod's own name for the type, glyph-encoded (0xFF-terminated) for the
- * card view's text stream (func_80037DA4): a custom type's, or a retail
+ * card view's text stream (Text_ExpandSelectedCardInfo): a custom type's, or a retail
  * type's a mod renamed. NULL where the disc's own spelling stands.
  * Cards_TypeName's UTF-8 is not the game's own glyph codes. */
 const unsigned char *Cards_TypeNameText(int type);
@@ -214,7 +217,7 @@ void Cards_MarkSeen(int id);
  * Library, as it opens, should lay `id` out as a seen card although it has
  * never been seen. The Library shows it with its art, name, stats and text,
  * but does not count it in its "seen/total" heading, and no seen mark, trunk
- * byte or other save byte is written for it (func_8002BFCC). */
+ * byte or other save byte is written for it (Library_InitializeScreen). */
 int Cards_LibraryPlaceholder(int id);
 
 /* A card's own name, in the game's glyph codes and ending in 0xFF, or NULL
@@ -247,7 +250,7 @@ int Cards_NoteTag(int id, const char *key, char *out, size_t size);
 int Cards_OwnPassword(int id, unsigned *password);
 
 /* A card's own artwork over its base's, as the game loads it: the art record
- * func_80029164 read (the picture, the title plate, the thumbnail), and the
+ * CardPreview_RequestResourceTransfer read (the picture, the title plate, the thumbnail), and the
  * 0x580-byte thumbnail block the duel copies for the hand and field. */
 void Cards_PatchArtRecord(int id, unsigned char *record);
 /* Before a read of a card's art record is asked of the disc: the record's picture and
@@ -275,6 +278,10 @@ void Cards_ArtShownLoaded(const unsigned short *ids, int count);
  * its title alone). An id of 0 disarms it. */
 void Cards_OverrideArt(int id, const unsigned char *record, const unsigned char *plate);
 int Cards_ArtOverridden(void);
+/* The same, left for Cards_ArtOverridden to take. */
+int Cards_ArtOverrideFired(void);
+/* Whether the card's name plate is a picture a mod gave ("title"). */
+int Cards_HasTitlePicture(int id);
 void Cards_PatchThumbnail(int id, unsigned char *block);
 
 /* "field_art" (notes/more-cards.md): a card's picture for its cutout on the
@@ -330,10 +337,14 @@ int Cards_HaveVariants(void);
  * left out of the label), or of a name too long for the cursor row, as it
  * shows now; NULL for any other card, and whenever it is not set.
  * Cards_RowScroll(id) is called every frame with the card under the cursor
- * (0 for none) and says whether the cursor row's text has to be made again. */
+ * (0 for none) and says whether the cursor row's text has to be made again.
+ * Its place in the scroll (the card, the letter, the frames waited) is kept
+ * in a save state (Cards_RowScrollState, chunk "row-scroll"), so a load goes
+ * on from the picture the state was saved with. */
 void Cards_RowNames(int mode);
 const unsigned char *Cards_RowNameText(int id);
 int Cards_RowScroll(int id);
+void Cards_RowScrollState(struct MemoriesState *state);
 
 /* The Library with its variants folded (SET_LIBRARY_FOLD_VARIANTS): a retail
  * card's variants are not cells of the grid; the card is one cell, and its
@@ -360,6 +371,9 @@ int Cards_LibraryFamilySize(int head);
 int Cards_LibraryFamilyMember(int head, int index);
 void Cards_LibraryVariantNote(int shown, int head);
 
+/* A card's "finish" (card_foil.h): CARD_FINISH_GLOSSY or CARD_FINISH_ROYAL, the foil
+ * its view shows over it; 0 for none, which is every card unless a mod says. */
+int Cards_Finish(int id);
 /* The running save was just loaded (`state` is its SaveDataState), or was
  * just written with this sequence number: read or write what it holds of the
  * new cards, under the token Cards_SetSlotTokens gave last. */

@@ -38,6 +38,13 @@ _Static_assert(sizeof(void *) == 8, "the 64-bit Windows guest image model is LLP
  * library linked below 4 GB (--target android-arm64-v8a). */
 _Static_assert(sizeof(void *) == 8, "the arm64 guest image model is LP64");
 #define FAULT_PC "pc"
+#elif defined(__x86_64__)
+/* x86-64 Linux (linux-x64), the 64-bit Windows model on an LP64 system:
+ * G32 pointers, guest memory at the PlayStation's addresses, the image below
+ * 4 GB. It has its own signal handler (on_fault, below), as x86-64 Windows
+ * has its own exception one. */
+_Static_assert(sizeof(void *) == 8, "the x86-64 guest image model is 64-bit");
+#define FAULT_PC "rip"
 #else
 _Static_assert(sizeof(void *) == 4, "the guest image model requires an ILP32 build");
 #define FAULT_PC "eip"
@@ -261,7 +268,9 @@ static DWORD64 *context_register(CONTEXT *context, int number)
     default: return &context->R15;
     }
 }
+#endif
 
+#if defined(__x86_64__)
 /* low_access_register with x86-64's REX prefix: which register (0 RAX to
  * 15 R15) does the faulting instruction address memory through? -1 for
  * none, a RIP-relative or absolute address, and for VEX-encoded
@@ -307,7 +316,9 @@ static int low_access_register64(const unsigned char *code, uint64_t rsi, unsign
     }
     return (int)(base | (rex & 1u) << 3);
 }
+#endif
 
+#if defined(_WIN32) && defined(__x86_64__)
 /* MEMORIES_X64_HIGH_HEAP=1 (a check for the 64-bit build): every address
  * range below 4 GB that is still free once guest RAM is mapped is reserved,
  * so that the host heap, and everything else Windows hands out later, lands
@@ -866,6 +877,95 @@ static void on_fault(int number, siginfo_t *info, void *context)
     report_guest_fault(address, eip);
     Crash_HandleSignal(number, info, context);
 }
+#elif defined(__x86_64__)
+/* x86-64 Linux (linux-x64), the i386 handler's two faults for x86-64's
+ * ucontext_t (signal_context.h). The game's stored pointers are G32
+ * (__ptr32 __uptr), so clang addresses memory through one as disp32 with
+ * the zero-extended pointer as the SIB index and no base
+ * (`movl 0x1c(,%rax), %eax`), which low_access_register64 decodes.
+ *
+ * A low access is moved onto the port's view of the same RAM and runs once
+ * with the trap flag set: the SIGTRAP that follows (on_step64) puts the
+ * register back unless the instruction itself replaced it. There is no
+ * emulation of the instruction as 32-bit Windows has (emulate_low_mov): the
+ * single step works on x86-64.
+ *
+ * A call into guest code: the target of a guest address, as on i386. The
+ * return address and the arguments are on the stack already. */
+/* The gregs[] slot of each register by its number in the encoding, 0 RAX to
+ * 15 R15 (low_access_register64). */
+static greg_t *context_register64(ucontext_t *user, int number)
+{
+    static const int slot[16] = {REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI, REG_RDI,
+                                 REG_R8,  REG_R9,  REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15};
+    return &user->uc_mcontext.gregs[slot[number & 15]];
+}
+
+static void on_step64(int number, siginfo_t *info, void *context)
+{
+    ucontext_t *user = context;
+    greg_t *reg;
+    (void)number;
+    (void)info;
+    if (low_fixup.active) {
+        low_fixup.active = 0;
+        reg = context_register64(user, low_fixup.reg);
+        if ((uint32_t)*reg == low_fixup.patched) {
+            *reg = (greg_t)low_fixup.original;
+        }
+    } else {
+        struct sigaction action;
+        memset(&action, 0, sizeof(action));
+        action.sa_handler = SIG_DFL;
+        sigaction(SIGTRAP, &action, NULL);
+        raise(SIGTRAP);
+        return;
+    }
+    user->uc_mcontext.gregs[REG_EFL] &= ~0x100; /* trap flag */
+}
+
+static void on_fault(int number, siginfo_t *info, void *context)
+{
+    ucontext_t *user = context;
+    uintptr_t full = (uintptr_t)info->si_addr, rip = (uintptr_t)user->uc_mcontext.gregs[REG_RIP];
+    uint32_t address = (uint32_t)full;
+    int guest = full < 0x100000000ull; /* a host address above 4 GB is never the game's */
+    void *target;
+    if (guest && rip != full && !low_fixup.active &&
+        ((address < 0x10000u && low_memory) ||
+         (!Memories_ScratchpadRetailView && address - MEMORIES_GUEST_SCRATCHPAD_RETAIL < 0x1000u))) {
+        int low = address < 0x10000u;
+        unsigned scale;
+        int reg = low_access_register64((const unsigned char *)rip,
+                                        (uint64_t)user->uc_mcontext.gregs[REG_RSI], &scale);
+        uint64_t base = reg >= 0 ? (uint64_t)*context_register64(user, reg) : 0;
+        if (reg >= 0 && (low ? base < 0x10000u : base - MEMORIES_GUEST_SCRATCHPAD_RETAIL < 0x1000u)) {
+            report_low_access((uint32_t)rip, address);
+            low_fixup.active = 1;
+            low_fixup.reg = reg;
+            low_fixup.original = (uint32_t)base;
+            /* Divided by what the instruction multiplies its index by. */
+            low_fixup.patched = (uint32_t)base + (low ? (uint32_t)(uintptr_t)low_memory : 0x80000000u) / scale;
+            *context_register64(user, reg) = (greg_t)low_fixup.patched;
+            user->uc_mcontext.gregs[REG_EFL] |= 0x100;
+            return;
+        }
+    }
+    if (guest && rip == full && (target = guest_call_target(address)) != NULL) {
+        user->uc_mcontext.gregs[REG_RIP] = (greg_t)(uintptr_t)target;
+        return;
+    }
+    if (guest && rip == full) {
+        report_guest_fault(address, address); /* a call into guest code with no native function */
+    } else {
+        /* Whole: a host address is 64 bits here (report_guest_fault's are 32). */
+        char text[160];
+        int length = snprintf(text, sizeof(text), "memories-pc: bad memory access at 0x%llx (rip 0x%llx)\n",
+                              (unsigned long long)full, (unsigned long long)rip);
+        (void)!write(2, text, (size_t)length);
+    }
+    Crash_HandleSignal(number, info, context);
+}
 #elif defined(__aarch64__)
 /* 64-bit ARM (AArch64), for the two faults the i386 handler above takes.
  * AArch64 has no single-step trap, so a fixed-up instruction runs once out
@@ -1114,8 +1214,12 @@ int Memories_GuestMap(void)
     action.sa_sigaction = on_fault;
     action.sa_flags = SA_SIGINFO | SA_ONSTACK;
     sigaction(SIGSEGV, &action, NULL);
-#if defined(__i386__)
+#if defined(__i386__) || defined(__x86_64__)
+#ifdef __x86_64__
+    action.sa_sigaction = on_step64;
+#else
     action.sa_sigaction = on_step;
+#endif
     sigaction(SIGTRAP, &action, NULL);
 #endif
     fd = memfd_create("memories-ram", 0);
@@ -1153,15 +1257,20 @@ int Memories_GuestMap(void)
                     MEMORIES_GUEST_SCRATCHPAD_RETAIL, MEMORIES_GUEST_SCRATCHPAD);
         }
     }
+#ifdef MAP_32BIT
+    /* Below 2 GB: the fix-up puts the view's address in 32 bits (on x86-64 the kernel would choose one far above). */
+    low_memory = mmap(NULL, 0x10000, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_32BIT, fd, 0);
+#else
     low_memory = mmap(NULL, 0x10000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+#endif
     if (low_memory == MAP_FAILED) {
         low_memory = NULL;
     }
     close(fd);
-#if defined(__aarch64__)
-    void Memories_ReserveModCode(void);
+#if defined(__aarch64__) || defined(__x86_64__)
     /* Native function addresses go into 4-byte guest slots: the game must
-     * be where it was linked (android_loader.c), below 4 GB. */
+     * be where it was linked, below 4 GB (android_loader.c on Android, the
+     * link's base on linux-x64). */
     if ((uintptr_t)Memories_GuestMap >= 0x100000000ull) {
         fprintf(stderr, "memories-pc: the game's code is at %p, above 4 GB; the 64-bit game needs its link address\n",
                 (void *)(uintptr_t)Memories_GuestMap);
@@ -1170,6 +1279,8 @@ int Memories_GuestMap(void)
                      (void *)(uintptr_t)Memories_GuestMap);
         result = -1;
     }
+#endif
+#if defined(__aarch64__)
     if (!result) Memories_ReserveModCode();
 #endif
     return result ? -1 : 0;

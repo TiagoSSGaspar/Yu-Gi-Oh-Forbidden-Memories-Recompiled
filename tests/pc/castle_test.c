@@ -13,16 +13,16 @@ int Spells_Aimed(int r) { (void)r; return 0; }
 
 ModernRulesState gModernRules_State;
 u16 gDuel_wSceneStateFlags;
-u8 D_8009B174, D_8009B1D5;
-s8 D_8009B360[2] = {-1, 0};
-DuelSideState D_800E9FF0[DUEL_SIDE_COUNT];
-DuelCardRecord D_801A7AD8[DUEL_CARD_RECORD_COUNT];
-u8 D_800E9F10[DUEL_SELECTION_SIDE_SIZE * 2];
+u8 gDuel_bSceneSubStep, gDuel_bActiveSide;
+s8 gDuel_bSide0ControllerSelector[2] = {-1, 0};
+DuelSideState gDuel_aSideStates[DUEL_SIDE_COUNT];
+DuelCardRecord gDuel_aCardRecords[DUEL_CARD_RECORD_COUNT];
+DuelSelectionSide gDuel_abSelectionSides[2];
 /* Side 0's grid as the player sees it: row 1 the opponent's monsters
  * (records 20-24), row 2 the player's (5-9). */
-u8 D_800907D8[2 * DUEL_FIELD_SIDE_GRID_SLOT_COUNT] = {
+DuelFieldGrid gDuel_abFieldGridCardRecordIndices = {{
     25, 26, 27, 28, 29, 20, 21, 22, 23, 24, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
-    10, 11, 12, 13, 14, 5, 6, 7, 8, 9, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29};
+    10, 11, 12, 13, 14, 5, 6, 7, 8, 9, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29}};
 static DuelDeckCardRecord decks[40];
 static DuelCardDisplayObject objects[DUEL_CARD_RECORD_COUNT];
 /* The field drawn: the colour each card had then. */
@@ -58,10 +58,10 @@ static MemoriesMod fake_mod;
 
 static void put(int side, int col, int id, int deck, int face_down)
 {
-    DuelCardRecord *card = &D_801A7AD8[MONSTER_RECORD(side, col)];
+    DuelCardRecord *card = &gDuel_aCardRecords[MONSTER_RECORD(side, col)];
     memset(card, 0, sizeof *card);
     card->card_id = (s16)id;
-    card->flags = (u16)(DUEL_CARD_FLAG_OCCUPIED | (face_down ? DUEL_CARD_FLAG_FACE_DOWN : 0));
+    card->status.f.flags = (u16)(DUEL_CARD_FLAG_OCCUPIED | (face_down ? DUEL_CARD_FLAG_FACE_DOWN : 0));
     decks[deck].deck_index = (u8)deck;
     card->data = &decks[deck];
     objects[MONSTER_RECORD(side, col)].color = DUEL_DISPLAY_COLOR_NORMAL;
@@ -70,14 +70,14 @@ static void put(int side, int col, int id, int deck, int face_down)
 static void swords(int side)
 {
     MemoriesModEvent e = {MEMORIES_EVENT_EFFECT, MEMORIES_AFTER, SWORDS, 0, 0, 0, 0};
-    D_8009B1D5 = (u8)side;
+    gDuel_bActiveSide = (u8)side;
     subscribed(&e);
 }
 
 int main(void)
 {
-    DuelSelectionRecord *target = (DuelSelectionRecord *)D_800E9F10 + 3;
-    fake_host.api = 31;
+    DuelSelectionRecord *target = (DuelSelectionRecord *)gDuel_abSelectionSides + 3;
+    fake_host.api = 36;
     fake_host.setting = fake_setting;
     fake_host.applied = fake_applied;
     fake_host.subscribe = fake_subscribe;
@@ -103,11 +103,11 @@ int main(void)
     assert(drawn_color[MONSTER_RECORD(1, 0)] == DUEL_DISPLAY_COLOR_NORMAL &&
            drawn_color[MONSTER_RECORD(0, 1)] == DUEL_DISPLAY_COLOR_NORMAL);
     /* The player's attack: row 1, column 2 is record 22. */
-    D_8009B1D5 = 0;
+    gDuel_bActiveSide = 0;
     assert(Castle_Refuses(1, 2) && !Castle_Refuses(1, 0) && !Castle_Refuses(2, 1));
     /* The line while the player aims there. */
     gDuel_wSceneStateFlags = SCENE_FIELD;
-    D_8009B174 = FIELD_TARGETING;
+    gDuel_bSceneSubStep = FIELD_TARGETING;
     target->row = 1; target->col = 2;
     overlay();
     assert(drawn == 1);
@@ -115,24 +115,24 @@ int main(void)
     overlay();
     assert(drawn == 1);
     /* Face down, the castle hides no one. */
-    D_801A7AD8[MONSTER_RECORD(1, 0)].flags |= DUEL_CARD_FLAG_FACE_DOWN;
+    gDuel_aCardRecords[MONSTER_RECORD(1, 0)].status.f.flags |= DUEL_CARD_FLAG_FACE_DOWN;
     assert(!Castle_Hides(MONSTER_RECORD(1, 2)));
-    D_801A7AD8[MONSTER_RECORD(1, 0)].flags &= (u16)~DUEL_CARD_FLAG_FACE_DOWN;
+    gDuel_aCardRecords[MONSTER_RECORD(1, 0)].status.f.flags &= (u16)~DUEL_CARD_FLAG_FACE_DOWN;
     /* Swords of Revealing Light by the castle's own side: still dark; by
      * the other side: lit. */
-    D_800E9FF0[1].rank.turns_taken = 3;
+    gDuel_aSideStates[1].rank.turns_taken = 3;
     swords(1);
     assert(Castle_Hides(MONSTER_RECORD(1, 2)));
     swords(0);
     assert(!Castle_Hides(MONSTER_RECORD(1, 2)));
-    D_800E9FF0[1].rank.turns_taken = 5;
+    gDuel_aSideStates[1].rank.turns_taken = 5;
     assert(!Castle_Hides(MONSTER_RECORD(1, 2)));
     /* Another castle in its place: dark again. Another duel too. */
     put(1, 0, DARK_CASTLE, 7, 0);
     assert(Castle_Hides(MONSTER_RECORD(1, 2)));
     swords(0);
     assert(!Castle_Hides(MONSTER_RECORD(1, 2)));
-    D_800E9FF0[1].rank.turns_taken = 1;
+    gDuel_aSideStates[1].rank.turns_taken = 1;
     assert(Castle_Hides(MONSTER_RECORD(1, 2)));
     /* The setting off. */
     castle_setting = 0;

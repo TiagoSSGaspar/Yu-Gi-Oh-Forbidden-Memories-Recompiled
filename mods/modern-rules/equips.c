@@ -8,7 +8,7 @@
  *   stat_modifier and defense_modifier gained;
  * - a fusion, or a card thrown away, after it in the same chain takes it
  *   with the card it equipped, as on the disc;
- * - it lands when the monster lands in its zone (func_8001B170), turned
+ * - it lands when the monster lands in its zone (DuelScene_UpdateCardMove), turned
  *   round with the rest when Reverse Trap springs there;
  * - the equip leaving the field (Harpie's Feather Duster, a card put over
  *   it) takes its bonus off the monster; the monster leaving the field (a
@@ -31,30 +31,34 @@
 #include "game/card_constants.h"
 #include "game/display_object.h"
 #include "game/display_object_work_slots.h"
-#include "game/duel_apply_card_object_flags.h"
+#include "game/duel_scene.h"
 #include "game/duel_card.h"
-#include "game/duel_card_checks.h"
-#include "game/duel_card_display_state.h"
 #include "game/duel_card_layout.h"
-#include "game/duel_card_object_helpers.h"
-#include "game/duel_card_record_lifecycle.h"
-#include "game/duel_card_state_helpers.h"
-#include "game/duel_deck_card.h"
-#include "game/duel_display.h"
-#include "game/duel_effect_request.h"
-#include "game/duel_scene_callbacks.h"
-#include "game/duel_scene_card_placement.h"
+#include "game/duel_effect_object_pool.h"
 #include "game/duel_grid.h"
-#include "game/duel_scene_state.h"
-#include "game/duel_selection_layout.h"
 #define D_8009B360_AS_SIDE_ARRAY
-#include "game/duel_side_state.h"
+#include "game/ai_script.h"
+#include "game/duel_session_controls.h"
 #include "game/sound.h"
 #include "pc/cards/cards.h"
-#include "unmatched.h"
+#include "game/main.h"
+#include "game/file_transfer.h"
+#include "game/main_mode_state.h"
+#include "game/build_deck.h"
+#include "game/duel_effect_text.h"
+#include "game/text_stream_commands.h"
+#include "game/game_over.h"
+#include "game/mem_card.h"
+#include "game/model.h"
+#include "game/movie_pipeline.h"
+#include "game/display_asset_banks.h"
+#include "game/paired_player_name_glyphs.h"
+#include "game/direct_polygon_renderers.h"
+#include "game/shared_primitive_renderers.h"
 #include "equips.h"
 #include "multiply.h"
 #include "state.h"
+#include "../extra-hand-plays/game_views.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -69,7 +73,7 @@
 #define STEP_FUSION 6           /* a fusion, */
 #define STEP_THROWN 7           /* the card before thrown away, */
 #define STEP_DONE 8             /* the result goes on */
-#define LANDING_REVERSE 6       /* func_8001B170's step for Reverse Trap */
+#define LANDING_REVERSE 6       /* DuelScene_UpdateCardMove's step for Reverse Trap */
 #define AI_SPELL_SLOT 6         /* gDuel_aActiveCards[6..10]: the side's magic and trap zones */
 #define DESTROY_SOUND 0x1F
 #define DESTROY_EFFECT 0xB
@@ -84,19 +88,19 @@ static unsigned (*next_signature)(void);
 
 int Equips_On(void) { return host && host->applied(host) && host->setting(host, "equips_stay", 1); }
 
-static int occupied(int r) { return (D_801A7AD8[r].flags & DUEL_CARD_FLAG_OCCUPIED) != 0; }
+static int occupied(int r) { return (gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) != 0; }
 static int deck_of(DuelCardRecord *card) { return card->data ? (u8)((DuelDeckCardRecord *)card->data)->deck_index : 0xFF; }
 
 /* Whether the link of record `r` still holds: the equip in its zone. */
 static int equip_here(int r)
 {
-    return E.link[r].equip_card && occupied(r) && D_801A7AD8[r].card_id == E.link[r].equip_card;
+    return E.link[r].equip_card && occupied(r) && gDuel_aCardRecords[r].card_id == E.link[r].equip_card;
 }
 /* And its monster in the monster's: the same card, the same deck card. */
 static int monster_here(int r)
 {
-    DuelCardRecord *monster = &D_801A7AD8[(int)E.link[r].monster];
-    return (monster->flags & DUEL_CARD_FLAG_OCCUPIED) && monster->card_id == E.link[r].monster_card &&
+    DuelCardRecord *monster = &gDuel_aCardRecords[(int)E.link[r].monster];
+    return (monster->status.f.flags & DUEL_CARD_FLAG_OCCUPIED) && monster->card_id == E.link[r].monster_card &&
         deck_of(monster) == E.link[r].monster_deck;
 }
 
@@ -143,18 +147,18 @@ int Equips_Kept(int first, const int *ids, int count)
  * placement's two cards, the equip the one of its type. */
 static void measure_start(void)
 {
-    DisplayObject *a = D_800E9EF0[0], *b = D_800E9EF0[1], *equip, *monster;
-    int side = D_8009B1D5 & 1, col;
+    DisplayObject *a = gDisplayObject_apWorkSlots.slots[0], *b = gDisplayObject_apWorkSlots.slots[1], *equip, *monster;
+    int side = gDuel_bActiveSide & 1, col;
     if (!a || !b) return;
-    equip = a->field_68 == CARD_TYPE_EQUIP ? a : b;
+    equip = a->resource_branch_index == CARD_TYPE_EQUIP ? a : b;
     monster = equip == a ? b : a;
-    col = equip->field_6A - SPELL_RECORD(side, 0);
-    E.measuring.card = D_8009B206;
-    E.measuring.deck = equip->field_6B;
+    col = equip->kind_index.card_record_index - SPELL_RECORD(side, 0);
+    E.measuring.card = gDuel_wEquipCardId;
+    E.measuring.deck = equip->kind_arg.deck_index;
     E.measuring.from_col = (s8)(col >= 0 && col < DUEL_FIELD_ROW_SIZE ? col : -1);
-    E.measured = (s8)monster->field_6A;
-    E.before_attack = D_801A7AD8[monster->field_6A].stat_modifier;
-    E.before_defense = D_801A7AD8[monster->field_6A].defense_modifier;
+    E.measured = (s8)monster->kind_index.card_record_index;
+    E.before_attack = gDuel_aCardRecords[monster->kind_index.card_record_index].stat_modifier;
+    E.before_defense = gDuel_aCardRecords[monster->kind_index.card_record_index].defense_modifier;
 }
 
 /* Step 4 is over: what the monster gained is the equip's. */
@@ -162,7 +166,7 @@ static void measure_end(void)
 {
     DuelCardRecord *card;
     if (E.measured < 0) return;
-    card = &D_801A7AD8[(int)E.measured];
+    card = &gDuel_aCardRecords[(int)E.measured];
     if (E.pending_count < EQUIPS_PENDING_MAX) {
         EquipPending *p = &E.pending[E.pending_count++];
         *p = E.measuring;
@@ -180,8 +184,8 @@ static void forget_pending(void)
 
 static void placement(void)
 {
-    int started = gDuel_wSceneStateFlags & SCENE_STARTED, step = D_8009B174 & 0xF;
-    int entering = started && !(D_8009B174 & STEP_ENTERED);
+    int started = gDuel_wSceneStateFlags & SCENE_STARTED, step = gDuel_bSceneSubStep & 0xF;
+    int entering = started && !(gDuel_bSceneSubStep & STEP_ENTERED);
     if (!Equips_On()) {
         ((void (*)(void))original_placement)();
         return;
@@ -223,9 +227,9 @@ int Equips_MultiplyPending(void)
 
 static void land_pending(void)
 {
-    int side = D_8009B1D5 & 1, r = D_8009B19C, mcol = r - MONSTER_RECORD(side, 0), pass, i;
-    DuelCardRecord *monster = &D_801A7AD8[r];
-    if (mcol < 0 || mcol >= DUEL_FIELD_ROW_SIZE || !(monster->flags & DUEL_CARD_FLAG_OCCUPIED)) {
+    int side = gDuel_bActiveSide & 1, r = gDuel_bCardMoveSlot, mcol = r - MONSTER_RECORD(side, 0), pass, i;
+    DuelCardRecord *monster = &gDuel_aCardRecords[r];
+    if (mcol < 0 || mcol >= DUEL_FIELD_ROW_SIZE || !(monster->status.f.flags & DUEL_CARD_FLAG_OCCUPIED)) {
         forget_pending();
         return;
     }
@@ -239,11 +243,11 @@ static void land_pending(void)
             if ((p->from_col >= 0) != (pass == 0)) continue;
             if ((col = free_zone(side, p->from_col >= 0 ? p->from_col : mcol)) < 0) continue;
             s = SPELL_RECORD(side, col);
-            func_80024D34(s, p->deck);
-            card = &D_801A7AD8[s];
-            card->flags = (u16)((card->flags | DUEL_CARD_FLAG_OCCUPIED) &
+            Duel_SetupFieldCardFromDeck(s, p->deck);
+            card = &gDuel_aCardRecords[s];
+            card->status.f.flags = (u16)((card->status.f.flags | DUEL_CARD_FLAG_OCCUPIED) &
                                 ~(DUEL_CARD_FLAG_FACE_DOWN | DUEL_CARD_FLAG_USED_THIS_TURN));
-            Duel_ApplyCardObjectFlags((DuelCardDisplayObject *)card->object);
+            Duel_ApplyCardObjectFlags(card->object);
             link = &E.link[s];
             link->equip_card = card->card_id;
             link->monster_card = monster->card_id;
@@ -262,7 +266,7 @@ static void landing(void)
 {
     ((void (*)(void))original_landing)();
     if (!Equips_On()) return;
-    if ((gDuel_wSceneStateFlags & SCENE_MASK) == SCENE_LANDING && (D_8009B174 & 0xF) == LANDING_REVERSE)
+    if ((gDuel_wSceneStateFlags & SCENE_MASK) == SCENE_LANDING && (gDuel_bSceneSubStep & 0xF) == LANDING_REVERSE)
         E.reversed = 1;
     if (gDuel_wSceneStateFlags == SCENE_FIELD && E.pending_count) land_pending();
 }
@@ -274,10 +278,10 @@ static void destroy(DuelCardRecord *card)
     DisplayObject *object = (DisplayObject *)card->object;
     DuelEffectRequest *request = object ? DuelEffect_CreateRequest(DESTROY_EFFECT) : 0;
     if (request) {
-        request->field_00 = (s16)object->field_30.h.field_30;
-        request->field_02 = (s16)object->field_30.h.field_32;
-        request->field_04 = object->field_34.h.field_34;
-        request->field_1A = (s16)Duel_GetCardEffectVariant((CardObject *)object);
+        request->x = (s16)object->xy.h.x;
+        request->y = (s16)object->xy.h.y;
+        request->z = object->field_34.h.z;
+        request->phase = (s16)Duel_GetCardEffectVariant((DisplayObject *)object);
     }
     DuelCard_RemoveFromField(card);
     SD_SEPlayFull(DESTROY_SOUND);
@@ -306,18 +310,18 @@ int Equips_Hold(void)
                 int k = Multiply_Wall(r / DUEL_CARD_SIDE_RECORD_COUNT);
                 if (k >= 0) {
                     link->monster = (s8)k;
-                    link->monster_card = D_801A7AD8[k].card_id;
-                    link->monster_deck = (u8)deck_of(&D_801A7AD8[k]);
+                    link->monster_card = gDuel_aCardRecords[k].card_id;
+                    link->monster_deck = (u8)deck_of(&gDuel_aCardRecords[k]);
                 }
                 continue;
             }
             busy = 1;
             if (E.cooldown) continue;
-            destroy(&D_801A7AD8[r]);
+            destroy(&gDuel_aCardRecords[r]);
             link->equip_card = 0;
             E.cooldown = DESTROY_GAP;
         } else if (!equip_here(r)) {
-            DuelCardRecord *monster = &D_801A7AD8[(int)link->monster];
+            DuelCardRecord *monster = &gDuel_aCardRecords[(int)link->monster];
             monster->stat_modifier = (s16)(monster->stat_modifier - link->attack);
             monster->defense_modifier = (s16)(monster->defense_modifier - link->defense);
             link->equip_card = 0;
@@ -334,7 +338,7 @@ int Equips_Hold(void)
 
 static void snapshot(void)
 {
-    int side = D_8009B1D5 & 1, col;
+    int side = gDuel_bActiveSide & 1, col;
     ((void (*)(void))original_snapshot)();
     for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++)
         if (Equips_InZone(side, col)) gDuel_aActiveCards[AI_SPELL_SLOT + col].flags |= DUEL_CARD_FLAG_USED_THIS_TURN;
@@ -346,23 +350,23 @@ static void snapshot(void)
 #define FIELD_CURSOR_RECORD 2
 #define TEXT_Y 34
 
-static const char *T(const char *english) { return host->api >= 31 ? host->text(host, english) : english; }
+static const char *T(const char *english) { return host->api >= 36 ? host->text(host, english) : english; }
 
 /* The player's field cursor's record, while the player walks the field;
  * -1 otherwise. */
 static int cursor_record(void)
 {
     DuelSelectionRecord *records;
-    int side = D_8009B1D5 & 1, row, col;
-    if (!Equips_On() || D_8009B360[side] >= 0 || (gDuel_wSceneStateFlags & SCENE_MASK) != SCENE_FIELD ||
-        (D_8009B174 & 0xF) != FIELD_IDLE)
+    int side = gDuel_bActiveSide & 1, row, col;
+    if (!Equips_On() || gDuel_bSide0ControllerSelector[side] >= 0 || (gDuel_wSceneStateFlags & SCENE_MASK) != SCENE_FIELD ||
+        (gDuel_bSceneSubStep & 0xF) != FIELD_IDLE)
         return -1;
-    records = (DuelSelectionRecord *)(D_800E9F10 + side * DUEL_SELECTION_SIDE_SIZE);
+    records = gDuel_abSelectionSides[side].records;
     row = records[FIELD_CURSOR_RECORD].row;
     col = records[FIELD_CURSOR_RECORD].col;
     if (col < 0 || col >= DUEL_FIELD_ROW_SIZE) return -1;
     if (row < 0 || row > 3) return -1;
-    return D_800907D8[row * DUEL_FIELD_ROW_SIZE + col + side * DUEL_FIELD_SIDE_GRID_SLOT_COUNT];
+    return gDuel_abFieldGridCardRecordIndices.flat[row * DUEL_FIELD_ROW_SIZE + col + side * DUEL_FIELD_SIDE_GRID_SLOT_COUNT];
 }
 
 static void name(int id, char *out, size_t size)
@@ -440,7 +444,7 @@ static void draw_field(void)
         return;
     }
     for (r = 0; r < DUEL_CARD_RECORD_COUNT; r++) {
-        DuelCardDisplayObject *object = (DuelCardDisplayObject *)D_801A7AD8[r].object;
+        DuelCardDisplayObject *object = (DuelCardDisplayObject *)gDuel_aCardRecords[r].object;
         /* Only a card in its plain colour or dimmed: not one fading. */
         if (!lit[r] || !object || (object->color != DUEL_DISPLAY_COLOR_NORMAL &&
                                    object->color != DUEL_DISPLAY_COLOR_DIMMED)) {
@@ -452,13 +456,13 @@ static void draw_field(void)
     }
     ((void (*)(void))original_draw)();
     for (r = 0; r < DUEL_CARD_RECORD_COUNT; r++)
-        if (lit[r]) ((DuelCardDisplayObject *)D_801A7AD8[r].object)->color = saved[r];
+        if (lit[r]) ((DuelCardDisplayObject *)gDuel_aCardRecords[r].object)->color = saved[r];
 }
 
 static void picture_point(int x, int y, int *cx, int *cy)
 {
     int width, height, scale;
-    if (host->api >= 31) {
+    if (host->api >= 36) {
         host->picture_point(host, x, y, cx, cy);
         return;
     }
@@ -501,7 +505,7 @@ int Equips_Install(const MemoriesModHost *from, MemoriesMod *mod)
     mod->overlay = overlay;
     mod->overlay_signature = overlay_signature;
     return host->hook(host, (void *)DuelScene_UpdateCardPlacement, (void *)placement, &original_placement) &&
-        host->hook(host, (void *)func_8001B170, (void *)landing, &original_landing) &&
-        host->hook(host, (void *)func_80028220, (void *)snapshot, &original_snapshot) &&
+        host->hook(host, (void *)DuelScene_UpdateCardMove, (void *)landing, &original_landing) &&
+        host->hook(host, (void *)Ai_RefreshBoardSnapshot, (void *)snapshot, &original_snapshot) &&
         host->hook(host, (void *)Duel_DrawFieldCards, (void *)draw_field, &original_draw);
 }

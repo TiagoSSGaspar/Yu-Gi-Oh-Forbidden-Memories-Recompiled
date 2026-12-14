@@ -358,6 +358,125 @@ int SaveSlots_WriteState(int slot, const unsigned char state[SAVE_SLOT_STATE_SIZ
     return store(slot, block);
 }
 
+/* A deleted slot's kept copy is saves/deleted/slotNN-<n>.sav, n going up
+ * with every delete (whatever the slot), so the newest SAVE_SLOT_DELETED_COUNT
+ * are the highest numbers. The slot's number stays in the name, for the player
+ * to find it by hand. Only a name this module writes is one: anything else in
+ * the folder is the player's and stays. */
+static int kept_name(char *out, size_t size, int slot, int n)
+{
+    return snprintf(out, size, "slot%02d-%d.sav", slot, n) < (int)size;
+}
+
+static int kept_number(const char *name, int *slot, int *n)
+{
+    char same[64];
+    return sscanf(name, "slot%2d-%9d.sav", slot, n) == 2 && *slot >= 1 && *slot <= SAVE_SLOT_COUNT && *n >= 1 &&
+           kept_name(same, sizeof(same), *slot, *n) && !strcmp(same, name);
+}
+
+/* The kept copy with the highest number below `below` (0: the highest of
+ * all): its number, 0 when there is none, -1 when the folder cannot be read. */
+static int kept_before(const char *folder, int below, int *slot)
+{
+    struct dirent *item;
+    DIR *directory = opendir(folder);
+    int most = 0, of, n;
+    if (!directory) return errno == ENOENT ? 0 : -1;
+    while ((item = readdir(directory)) != NULL) {
+        if (!kept_number(item->d_name, &of, &n) || (below && n >= below) || n <= most) continue;
+        most = n;
+        *slot = of;
+    }
+    closedir(directory);
+    return most;
+}
+
+static int kept_folder(char *out, size_t size) { return Paths_User(out, size, "saves/deleted"); }
+
+/* The copies past the newest SAVE_SLOT_DELETED_COUNT go. One that cannot be
+ * removed is left: the next delete tries again. */
+static void prune_deleted(const char *folder)
+{
+    char path[1100], name[64];
+    int n = 0, slot = 0, kept = 0;
+    while ((n = kept_before(folder, n, &slot)) > 0) {
+        if (++kept <= SAVE_SLOT_DELETED_COUNT || !kept_name(name, sizeof(name), slot, n)) continue;
+        if (snprintf(path, sizeof(path), "%s/%s", folder, name) < (int)sizeof(path)) remove(path);
+    }
+}
+
+int SaveSlots_KeptTokens(unsigned *out, int room)
+{
+    char folder[1024], path[1100], name[64];
+    unsigned char tag[sizeof(TAG) + 4];
+    int n = 0, slot = 0, count = 0;
+    if (kept_folder(folder, sizeof(folder))) return 0;
+    while (count < room && (n = kept_before(folder, n, &slot)) > 0) {
+        FILE *file;
+        if (!kept_name(name, sizeof(name), slot, n) ||
+            snprintf(path, sizeof(path), "%s/%s", folder, name) >= (int)sizeof(path))
+            continue;
+        if (!(file = fopen(path, "rb"))) return -1;
+        if (!fseek(file, SAVE_SLOT_TAG_OFFSET, SEEK_SET) && fread(tag, 1, sizeof(tag), file) == sizeof(tag) &&
+            !memcmp(tag, TAG, sizeof(TAG)))
+            out[count++] = read_u32(tag + sizeof(TAG));
+        fclose(file);
+    }
+    return n < 0 ? -1 : count;
+}
+
+int SaveSlots_ProgressTokens(unsigned out[SAVE_SLOT_TOKENS])
+{
+    int slot, kept;
+    for (slot = 0; slot < SAVE_SLOT_COUNT; slot++)
+        if (SaveSlots_ReadToken(slot, &out[slot])) return -1;
+    kept = SaveSlots_KeptTokens(out + SAVE_SLOT_COUNT, SAVE_SLOT_DELETED_COUNT);
+    return kept < 0 ? -1 : SAVE_SLOT_COUNT + kept;
+}
+
+int SaveSlots_Delete(int slot)
+{
+    char path[1024], folder[1024], kept[1100], name[64];
+    struct stat info;
+    int n, of;
+    last_error[0] = '\0';
+    if (slot < 0 || slot >= SAVE_SLOT_COUNT) return -1;
+    Paths_WriteBegin();
+    if (SaveSlots_Path(slot, path, sizeof(path))) {
+        snprintf(folder, sizeof(folder), "%s/saves", Paths_UserDir());
+        Paths_WriteError(last_error, sizeof(last_error), folder);
+        return -1;
+    }
+    if (stat(path, &info) != 0) { /* nothing there: the slot is empty already */
+        snprintf(last_error, sizeof(last_error), "%s: %s.", path, strerror(errno));
+        return -1;
+    }
+    /* A folder that cannot be listed would hide a copy the rename below could replace. */
+    if (kept_folder(folder, sizeof(folder)) || Paths_MakeDirs(folder) || (n = kept_before(folder, 0, &of)) < 0) {
+        Paths_WriteError(last_error, sizeof(last_error), path);
+        return -1;
+    }
+    if (!kept_name(name, sizeof(name), slot + 1, n + 1) ||
+        snprintf(kept, sizeof(kept), "%s/%s", folder, name) >= (int)sizeof(kept)) {
+        snprintf(last_error, sizeof(last_error), "%s: the path is too long.", path);
+        return -1;
+    }
+    /* A rename: the slot is emptied only once the copy is there, and never half written. */
+    if (rename(path, kept)) {
+        Paths_WriteError(last_error, sizeof(last_error), path);
+        fprintf(stderr, "memories-pc: cannot delete save slot %s\n", last_error);
+        return -1;
+    }
+    Paths_WriteDone(kept);
+    prune_deleted(folder);
+    /* What is kept beside a save under its token (packs/, tower/, its part of
+     * cards/) stays as long as the copy does (SaveSlots_ProgressTokens); a new
+     * save in the slot gets a new token and reads none of it. decks/ (the
+     * duelist's) and mod-data/ (a mod's) are shared, untouched. */
+    return 0;
+}
+
 /* The first block of the file `name` on a card image, or -1. */
 static int card_file(const unsigned char *card, const char *name)
 {

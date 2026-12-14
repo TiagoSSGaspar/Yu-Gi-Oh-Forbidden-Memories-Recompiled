@@ -98,9 +98,58 @@ void TouchPad_Centre(int face, int *x, int *y);
 int TouchPad_Unit(void);
 /* How far from TouchPad_Centre the D-pad and the face buttons take a touch,
  * in window pixels: Simple's rings' radius (drawn at it), two buttons with
- * Game's. */
-int TouchPad_RingRadius(void);
+ * Game's, and of the size the player gave each. */
+int TouchPad_RingRadius(int face);
 /* The PS1 pad bit of a button. */
 uint16_t TouchPad_Bit(TouchButton button);
+
+/* The player's own layout (View > Touch controls > Edit touch layout): one
+ * int for each button, style (TOUCH_STYLE_*) and orientation (1 when the
+ * window is taller than wide, portrait; 0 landscape). 0 is untouched, the
+ * style's own layout; else it is 1 + packed fields, cx and cy the middle of
+ * the button in thousandths of the window's width and height and the size in
+ * percent of the button's own (50 to 250):
+ *
+ *     word = 1 + cx + (cy << 10) + ((size - 50) << 20)
+ *
+ * A word out of range reads as 0. The D-pad is one piece, kept under
+ * TOUCH_UP's word (its four arrows and the ring TouchPad_Centre and
+ * TouchPad_RingRadius give), and the face buttons' under TOUCH_TRIANGLE's;
+ * the others are each their own. */
+/* The word of a place and size, as the layout packs it: cx and cy a share of
+ * the window (0 to 1000) and size a percent of the button's own (50 to 250).
+ * The code and its test build words with this, so they never disagree. */
+#define TOUCH_LAYOUT_WORD(cx, cy, size) (1 + (cx) + ((cy) << 10) + (((size) - 50) << 20))
+int TouchPad_LayoutWord(int style, int portrait, TouchButton button);
+/* Sets a word (any value: one out of range is 0) and lays the pad out again. */
+void TouchPad_SetLayoutWord(int style, int portrait, TouchButton button, int word);
+
+/* Editing the layout: EditBegin lets go of every held button and finger;
+ * while it lasts TouchPad_Finger is the edit's (a finger on a button selects
+ * and drags it, two pinch the selected one, the controls below take a tap),
+ * no button is reported held, and TouchPad_Covers covers the window. EditEnd
+ * keeps the layout if keep, else puts back the words of every style and
+ * orientation as they were at EditBegin, drops all fingers, and lays it out
+ * again. */
+int TouchPad_EditBegin(void);
+int TouchPad_EditEnd(int keep);
+int TouchPad_Editing(void);
+/* The last edit ended with Done, once: the layout is the player's to keep. */
+int TouchPad_TakeKept(void);
+/* Whether a button is of the piece selected. */
+int TouchPad_EditSelected(TouchButton button);
+/* The edit's own controls, a row in the middle of the window, at the height
+ * where it covers the least of the buttons:
+ * Done, Cancel, Reset (this style and orientation's words to 0), - and + (the
+ * selected piece a step smaller or larger). Rect 0 when no edit is on. */
+typedef enum { TOUCH_EDIT_DONE, TOUCH_EDIT_CANCEL, TOUCH_EDIT_RESET, TOUCH_EDIT_SMALLER,
+               TOUCH_EDIT_LARGER, TOUCH_EDIT_CONTROLS } TouchEditControl;
+int TouchPad_EditControlRect(TouchEditControl control, int *x, int *y, int *w, int *h);
+const char *TouchPad_EditControlName(TouchEditControl control);
+/* Presses one, as a finger does: 1 when what is shown changed. */
+int TouchPad_EditPress(TouchEditControl control);
+/* The line to show under the controls, "Drag a button. Pinch or - + to
+ * resize.": 1, and *hint, while an edit is on. */
+int TouchPad_EditHint(const char **hint);
 
 #endif

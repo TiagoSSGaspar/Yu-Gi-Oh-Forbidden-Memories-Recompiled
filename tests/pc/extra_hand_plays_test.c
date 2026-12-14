@@ -27,44 +27,45 @@
 #undef human
 
 u16 gDuel_wSceneStateFlags;
-u16 D_8009B162;
-u16 D_8009B16C;
-u8 D_8009B174;
-DuelCardPickCursor *D_8009B1B4;
-u8 D_8009B1D5;
-s8 D_8009B360[2];
-u8 D_800E9F10[DUEL_SELECTION_SIDE_SIZE * 2];
-DuelSideState D_800E9FF0[2];
-DuelHandSlot D_800EA030[HAND_SIZE];
-DuelCardRecord D_801A7AD8[DUEL_CARD_RECORD_COUNT];
-u8 D_801A8000[16], D_801A9800[16];
+u16 gDuel_wDisplayTransitionFlags;
+u16 gDuel_wOutcomeFlags;
+u8 gDuel_bSceneSubStep;
+DuelSelectionRecord *gDuel_pActiveSelectionRecord;
+u8 gDuel_bActiveSide;
+s8 gDuel_bSide0ControllerSelector[2];
+DuelSelectionSide gDuel_abSelectionSides[2];
+DuelSideState gDuel_aSideStates[2];
+DuelHandSlot gDuelHand_aSlots[HAND_SIZE];
+DuelCardRecord gDuel_aCardRecords[DUEL_CARD_RECORD_COUNT];
+FileStagingBuffer gFile_StagingBuffer;
+u8 gAiScript_abFieldScript[16];
 AiScriptState gAiScript_State;
 u8 gDuel_bEffectState;
 u8 gDuel_bQuitDialogState;
-u16 gInput_wPad1Pressed;
-u16 gInput_wPad1Repeat;
-DuelSideState *D_8009B1C8;
-u8 D_8009B1ED;
-u8 D_800907CC[2 * HAND_SIZE + 2] = {0, 1, 2, 3, 4, 0x80, 0x81, 0x82, 0x83, 0x84};
+volatile u16 gInput_awPadPressed[INPUT_PAD_COUNT];
+volatile u16 gInput_awPadRepeat[INPUT_PAD_COUNT];
+DuelSideState *gDuel_pActiveSideState;
+u8 gDuel_bDrawStepCountdown;
+u8 gDuel_abHandCardRecordIndices[2 * HAND_SIZE + 2] = {0, 1, 2, 3, 4, 0x80, 0x81, 0x82, 0x83, 0x84};
 u8 gDuel_bWinnerSide;
 DuelDeckCardRecord gDuel_aDeckCardRecords[80];
 #define deck gDuel_aDeckCardRecords
 static DuelCardDisplayObject drawn_objects[1024];
 static int drawn;
 /* What big_hand.c and discard.c reach of the game. */
-u8 D_800907D8[2 * DUEL_FIELD_SIDE_GRID_SLOT_COUNT];
-DisplayObject *G32 D_8009B188, *G32 D_8009B18C;
-u8 D_8009B19C, D_8009B1D4;
-u16 D_8009B210;
+DuelFieldGrid gDuel_abFieldGridCardRecordIndices;
+DisplayObject *G32 gDuel_pFlipLeftMarker, *G32 gDuel_pFlipRightMarker;
+u8 gDuel_bCardMoveSlot, gDuelCursor_PickFlags;
+u16 gDuel_wTrapPresentationMode;
 u8 D_800E9F2C[DUEL_SELECTION_SIDE_SIZE * 2], D_800E9F48[DUEL_SELECTION_SIDE_SIZE * 2];
-u8 D_8015C424[sizeof(DuelCardStagingDeckView)];
-DisplayObject *G32 D_800E9EF0[7];
+DuelCardStagingBuffer gDuel_abCardStagingBuffer;
+DisplayObjectWorkSlots gDisplayObject_apWorkSlots;
 s32 gDuel_adwCardStats[900];
 u8 gDuel_bCardViewerYOffset;
 u16 gDuel_wViewerCardID;
-u16 gInput_wPad1Held;
-u8 D_800EAE88[12];
-s16 D_8009B20C[2];
+volatile u16 gInput_awPadHeld[INPUT_PAD_COUNT];
+AiSelection gAi_Selection;
+u16 gDuel_wActionSubstate;
 static DisplayObject sprites[256];
 static int sprite_count, switches, setup_seen, info_record = -1;
 int Cards_ExodiaPiece(int id) { (void)id; return 1; }
@@ -90,46 +91,46 @@ void *DisplayObject_ConfigureSpriteResource(struct DisplayObject *object, s32 a,
     (void)a; (void)b; (void)c; (void)color; (void)texture;
     return object;
 }
-void DisplayObject_InterpolatePositionCosine(DisplayObjectPosition *object, s32 x, s32 y, s32 step)
+void DisplayObject_InterpolatePositionCosine(DisplayObject *object, s32 x, s32 y, s32 step)
 {
     (void)object; (void)x; (void)y; (void)step;
 }
-void DisplayObject_ReleaseIfPresent(void *object) { (void)object; }
-void DisplayObject_SavePosition(DisplayObjectSnapshot *object) { (void)object; }
+void DisplayObject_ReleaseIfPresent(struct DisplayObject *object) { (void)object; }
+void DisplayObject_SavePosition(DisplayObject *object) { (void)object; }
 void DisplayObject_SelectOrderingTable1(DisplayObject *object) { (void)object; }
-s32 DisplayObject_SetDepthOffset(DisplayObject *object, s8 value) { object->field_16 = value; return 0; }
+s32 DisplayObject_SetDepthOffset(DisplayObject *object, s8 value) { object->depth_offset = value; return 0; }
 void DuelCard_DeactivateRecord(DuelCardRecord *record) { (void)record; }
 void DuelScene_UpdateTurnSwitch(void) { switches++; }
-void DuelSelection_LinkDisplayObject(DisplayParent *parent, volatile DisplayObject *object)
+void DuelSelection_LinkDisplayObject(DuelSelectionRecord *parent, volatile DisplayObject *object)
 {
     (void)parent; (void)object;
 }
 s32 Duel_CheckQuitInput(void) { return 0; }
-void Duel_ClearHandSlots(void) { memset(D_800EA030, 0, sizeof D_800EA030); }
+void Duel_ClearHandSlots(void) { memset(gDuelHand_aSlots, 0, sizeof gDuelHand_aSlots); }
 s32 Duel_GetCardViewerRequestId(DuelCardRecord *card) { (void)card; return 0; }
-u8 *func_80017F04(DuelCardRecord *card, s32 x, s32 y) { (void)card; (void)x; (void)y; return 0; }
-void func_8001B780(DuelHandStackState *state) { (void)state; }
+DisplayObject *Duel_CreateCardDisplayObject(DuelCardRecord *card, s32 x, s32 y) { (void)card; (void)x; (void)y; return 0; }
+void DuelHand_PositionSelectionCursor(DuelSelectionRecord *state) { (void)state; }
 /* The pick number onto the cursor's card, past the fifth slot too, as the
  * game does with this mod's hook in place. */
-void func_8001B7AC(DuelHandStackState *state)
+void DuelHand_CreateSelectionOrderMarker(DuelSelectionRecord *state)
 {
-    state->count++;
-    Ehp_Slot(state->slot_index)->active_09 = state->count;
+    state->ordered_pick_count++;
+    Ehp_Slot((s8)state->hand_cursor_slot)->selection_order = state->ordered_pick_count;
 }
-void func_8001B938(DuelSelectionRecord *selection) { (void)selection; }
-void func_80023144(DuelFieldDisplaySource *source, s32 index) { (void)source; info_record = index; }
-s32 func_800235C0(void) { return 0; }
-s32 func_80024060(DuelCursorStatus *object) { (void)object; return 1; }
+void Duel_BeginFieldPlacementSelection(DuelSelectionRecord *selection) { (void)selection; }
+void DuelField_CreateCardInfoTextBox(DuelSelectionRecord *source, s32 index) { (void)source; info_record = index; }
+s32 Duel_UpdateDisplayTransition(void) { return 0; }
+s32 DuelCursor_UpdateFromInput(DuelSelectionRecord *object) { (void)object; return 1; }
 /* A side's snapshot as the disc writes it: an empty field, the hand packed,
  * the upcoming deck with its deck indices, then a terminator. */
-void func_80027DF8(AiActiveCard *out, s32 who)
+void Ai_ExportSideSnapshot(AiActiveCard *out, s32 who)
 {
     int i;
     memset(out, 0, 2 * DUEL_FIELD_ROW_SIZE * sizeof *out);
     out += 2 * DUEL_FIELD_ROW_SIZE;
     for (i = 0; i < HAND_SIZE; i++)
-        if (D_800E9FF0[who].hand[i] >= 0) (out++)->card_id = deck[D_800E9FF0[who].hand[i]].id;
-    for (i = D_800E9FF0[who].deck_draw_cursor; i < DECK_SIZE; i++, out++) {
+        if (gDuel_aSideStates[who].hand[i] >= 0) (out++)->card_id = deck[gDuel_aSideStates[who].hand[i]].id;
+    for (i = gDuel_aSideStates[who].deck_draw_cursor; i < DECK_SIZE; i++, out++) {
         out->card_id = deck[who * DECK_SIZE + i].id;
         out->deck_index = (u8)(who * DECK_SIZE + i);
     }
@@ -146,31 +147,31 @@ static int to_placement, decide;
 
 void DuelScene_UpdateDrawPhase(void)
 {
-    DuelSideState *side = &D_800E9FF0[D_8009B1D5];
+    DuelSideState *side = &gDuel_aSideStates[gDuel_bActiveSide];
     int i, n = 0;
     s8 kept[HAND_SIZE];
     draws++;
     if (gDuel_wSceneStateFlags & STATE_STARTED) {
-        if (!D_8009B162) gDuel_wSceneStateFlags = 3;
+        if (!gDuel_wDisplayTransitionFlags) gDuel_wSceneStateFlags = 3;
         return;
     }
     gDuel_wSceneStateFlags |= STATE_STARTED;
     if (side->swords_turns_remaining) side->swords_turns_remaining--;
     side->rank.turns_taken++;
     for (i = 0; i < DUEL_CARD_RECORD_COUNT; i++)
-        D_801A7AD8[i].flags &= ~DUEL_CARD_FLAG_USED_THIS_TURN;
+        gDuel_aCardRecords[i].status.f.flags &= ~DUEL_CARD_FLAG_USED_THIS_TURN;
     for (i = 0; i < HAND_SIZE; i++) {
         kept[i] = side->hand[i];
         side->hand[i] = -1;
-        D_800EA030[i].object = 0;
+        gDuelHand_aSlots[i].object = 0;
     }
     for (i = 0; i < HAND_SIZE; i++)
         if (kept[i] >= 0) {
             side->hand[n] = kept[i];
-            D_800EA030[n].object = (u8 *)&objects[n];
+            gDuelHand_aSlots[n].object = (u8 *)&objects[n];
             n++;
         }
-    D_8009B162 = 2;
+    gDuel_wDisplayTransitionFlags = 2;
 }
 void DuelScene_UpdateDrawResolution(void) { resolutions++; gDuel_wSceneStateFlags = STATE_HAND; }
 static int startups;
@@ -181,10 +182,10 @@ void DuelScene_UpdateHandActions(void)
     hands++;
     if (!(gDuel_wSceneStateFlags & STATE_STARTED)) {
         gDuel_wSceneStateFlags |= STATE_STARTED;
-        D_8009B174 = D_8009B360[D_8009B1D5] < 0 ? HAND_IDLE : 2;
+        gDuel_bSceneSubStep = gDuel_bSide0ControllerSelector[gDuel_bActiveSide] < 0 ? HAND_IDLE : 2;
         return;
     }
-    seen_pressed = gInput_wPad1Pressed;
+    seen_pressed = gInput_awPadPressed[0];
     if (to_placement) {
         to_placement = 0;
         gDuel_wSceneStateFlags = STATE_PLACEMENT;
@@ -192,27 +193,27 @@ void DuelScene_UpdateHandActions(void)
     }
     if (decide) {
         decide = 0;
-        *(u16 *)D_8009B20C = 1;
+        gDuel_wActionSubstate = 1;
         return;
     }
     /* The retail idle step colours all five slots on its first frame. */
-    if ((D_8009B174 & 0xF) == HAND_IDLE && !(D_8009B174 & HAND_STEP_DONE)) {
-        D_8009B174 |= HAND_STEP_DONE;
+    if ((gDuel_bSceneSubStep & 0xF) == HAND_IDLE && !(gDuel_bSceneSubStep & HAND_STEP_DONE)) {
+        gDuel_bSceneSubStep |= HAND_STEP_DONE;
         for (i = 0; i < HAND_SIZE; i++) {
-            assert(D_800EA030[i].object);
-            ((DisplayObject *)D_800EA030[i].object)->field_0C = DUEL_DISPLAY_COLOR_NORMAL;
+            assert(gDuelHand_aSlots[i].object);
+            ((DisplayObject *)gDuelHand_aSlots[i].object)->rgb.word = DUEL_DISPLAY_COLOR_NORMAL;
         }
     }
-    seen_repeat = gInput_wPad1Repeat;
+    seen_repeat = gInput_awPadRepeat[0];
 }
 void DuelScene_UpdateFieldActions(void)
 {
     fields++;
     gDuel_wSceneStateFlags |= STATE_STARTED;
 }
-void func_8001B8B8(DuelSelectionRecord *side) { (void)side; dims++; }
-s32 Ai_GetHandSize(void) { return 20; }
-void Duel_ApplyCardObjectFlags(DuelCardDisplayObject *object) { (void)object; applied++; }
+void DuelHand_RefreshSelectionColors(DuelSelectionRecord *side) { (void)side; dims++; }
+s32 Ai_GetHandSearchCount(void) { return 20; }
+void Duel_ApplyCardObjectFlags(DisplayObject *object) { (void)object; applied++; }
 /* The disc's record setup, as far as the position goes: a second-side record
  * takes a position below 40 as that side's deck. With this mod installed
  * the game's calls reach it through the mod's hook (setup in big_hand.c). */
@@ -224,17 +225,17 @@ static u8 *setup_record(s32 index, s32 position)
     if (position & 0x80) position = (position & 0x7F) + DECK_SIZE;
     assert(position >= 0 && position < 2 * DECK_SIZE);
     deck[position].deck_index = (s8)position;
-    D_801A7AD8[record].data = (u8 *)&deck[position];
-    D_801A7AD8[record].card_id = deck[position].id;
-    D_801A7AD8[record].flags = DUEL_CARD_FLAG_OCCUPIED;
-    return (u8 *)&D_801A7AD8[record];
+    gDuel_aCardRecords[record].data = (u8 *)&deck[position];
+    gDuel_aCardRecords[record].card_id = deck[position].id;
+    gDuel_aCardRecords[record].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
+    return (u8 *)&gDuel_aCardRecords[record];
 }
-u8 *Duel_SetupCardRecord(s32 index, s32 position) { return setup(index, position); }
-DuelCardDisplayObject *func_80018004(DuelCardRecord *record, s32 x, s32 y)
+DuelCardRecord *Duel_SetupCardRecord(s32 index, s32 position) { return (DuelCardRecord *)setup(index, position); }
+DisplayObject *Duel_CreateHandCardDisplayObject(DuelCardRecord *record, s32 x, s32 y)
 {
     (void)record; (void)x; (void)y;
     assert(drawn < 1024);
-    return &drawn_objects[drawn++];
+    return (DisplayObject *)&drawn_objects[drawn++];
 }
 void Duel_UpdateDrawCardSlide(DisplayObject *object) { (void)object; }
 void *DisplayObject_FindAllocatedByTag(s32 tag) { (void)tag; return 0; }
@@ -377,7 +378,7 @@ static void limits_ten(int side, int *max, int *keep)
     *max = 10;
     *keep = 6;
 }
-/* The host's words in the player's language (API 31), as a lang file of
+/* The host's words in the player's language (API 36), as a lang file of
  * the mod's would give them; what it does not have stays English. */
 static const char *fake_text(const MemoriesModHost *h, const char *english)
 {
@@ -388,7 +389,7 @@ static const char *fake_text(const MemoriesModHost *h, const char *english)
     if (!strcmp(english, "Hand limit: discard %u cards")) return "Limite da m\xC3\xA3o: descarte %u cartas";
     return english;
 }
-/* The picture as the host places it (API 31): a 16:9 window, 1706 wide,
+/* The picture as the host places it (API 36): a 16:9 window, 1706 wide,
  * the picture 4:3 in its middle. */
 static void fake_picture_point(const MemoriesModHost *h, int x, int y, int *cx, int *cy)
 {
@@ -406,15 +407,15 @@ static s32 (*step_window)(void);
 static void new_turn(int side, int cpu)
 {
     int i;
-    memset(D_800EA030, 0, sizeof D_800EA030);
-    memset(D_801A7AD8, 0, sizeof D_801A7AD8);
-    D_8009B1D5 = side;
-    D_8009B1C8 = &D_800E9FF0[side];
-    D_8009B360[side] = cpu ? 1 : -1;
-    for (i = 0; i < HAND_SIZE; i++) D_800E9FF0[side].hand[i] = i;
-    D_800E9FF0[0].life_points.signed_value = D_800E9FF0[1].life_points.signed_value = 8000;
+    memset(gDuelHand_aSlots, 0, sizeof gDuelHand_aSlots);
+    memset(gDuel_aCardRecords, 0, sizeof gDuel_aCardRecords);
+    gDuel_bActiveSide = side;
+    gDuel_pActiveSideState = &gDuel_aSideStates[side];
+    gDuel_bSide0ControllerSelector[side] = cpu ? 1 : -1;
+    for (i = 0; i < HAND_SIZE; i++) gDuel_aSideStates[side].hand[i] = i;
+    gDuel_aSideStates[0].life_points.signed_value = gDuel_aSideStates[1].life_points.signed_value = 8000;
     gDuel_wSceneStateFlags = STATE_DRAW;
-    D_8009B162 = 0;
+    gDuel_wDisplayTransitionFlags = 0;
     draws = resolutions = hands = fields = 0;
 }
 /* Run the scene from the draw to the hand's first idle frame. */
@@ -422,7 +423,7 @@ static void to_hand(void)
 {
     step_draw();
     assert(gDuel_wSceneStateFlags == (STATE_DRAW | STATE_STARTED));
-    D_8009B162 = 0;                      /* the panel has slid in */
+    gDuel_wDisplayTransitionFlags = 0;                      /* the panel has slid in */
     step_draw();
     assert(gDuel_wSceneStateFlags == 3);
     for (int frames = 0; (gDuel_wSceneStateFlags & STATE_MASK) == 3; frames++) {
@@ -437,7 +438,7 @@ static void to_hand(void)
 static void draw_through(void)
 {
     step_draw();
-    D_8009B162 = 0;
+    gDuel_wDisplayTransitionFlags = 0;
     step_draw();
     for (int frames = 0; (gDuel_wSceneStateFlags & STATE_MASK) == 3; frames++) {
         assert(frames < 1000);
@@ -457,16 +458,16 @@ static void player_hand(int count)
     memset(hand_record(), 0, DUEL_SELECTION_SIDE_SIZE);        /* as the hand state's setup leaves it */
     memset(drawn_objects, 0, sizeof drawn_objects);              /* the last hand's objects are gone */
     drawn = sprite_count = 0;
-    ((DisplayParent *)hand_record())->position_base = &panel_object;
+    hand_record()->info_panel = &panel_object;
     for (k = HAND_SIZE; k < count; k++) S.xhand[0][k - HAND_SIZE] = (s8)k;
-    D_800E9FF0[0].deck_draw_cursor = (u8)count;
+    gDuel_aSideStates[0].deck_draw_cursor = (u8)count;
     to_hand();
 }
 static void press(u16 pressed, u16 held, u16 repeat)
 {
-    gInput_wPad1Pressed = pressed; gInput_wPad1Held = held; gInput_wPad1Repeat = repeat;
+    gInput_awPadPressed[0] = pressed; gInput_awPadHeld[0] = held; gInput_awPadRepeat[0] = repeat;
     step_hand();
-    gInput_wPad1Pressed = gInput_wPad1Held = gInput_wPad1Repeat = 0;
+    gInput_awPadPressed[0] = gInput_awPadHeld[0] = gInput_awPadRepeat[0] = 0;
 }
 #define PAD_LEFT 0x8000
 #define PAD_UP 0x1000
@@ -476,16 +477,16 @@ static void press(u16 pressed, u16 held, u16 repeat)
 static DisplayObject placed;
 static void play(int slot)
 {
-    placed.field_6A = (u8)Ehp_Record(D_8009B1D5, slot);
-    if (!D_801A7AD8[placed.field_6A].card_id) D_801A7AD8[placed.field_6A].card_id = 1;
-    D_800E9EF0[0] = &placed;
-    D_800E9EF0[1] = 0;
+    placed.kind_index.card_record_index = (u8)Ehp_Record(gDuel_bActiveSide, slot);
+    if (!gDuel_aCardRecords[placed.kind_index.card_record_index].card_id) gDuel_aCardRecords[placed.kind_index.card_record_index].card_id = 1;
+    gDisplayObject_apWorkSlots.slots[0] = &placed;
+    gDisplayObject_apWorkSlots.slots[1] = 0;
     if ((gDuel_wSceneStateFlags & (STATE_MASK | STATE_STARTED)) == (STATE_HAND | STATE_STARTED)) {
         to_placement = 1;
         step_hand();
     }
-    memset(D_800EA030, 0, sizeof D_800EA030);
-    D_800E9FF0[D_8009B1D5].hand[slot] = -1;
+    memset(gDuelHand_aSlots, 0, sizeof gDuelHand_aSlots);
+    gDuel_aSideStates[gDuel_bActiveSide].hand[slot] = -1;
     gDuel_wSceneStateFlags = STATE_FIELD;
     step_field();
 }
@@ -503,7 +504,7 @@ int main(void)
     fake_host.now_us = fake_now_us;
     assert(MemoriesModInit(&fake_host, &mod));
     mod_overlay = mod.overlay;
-    assert(helper_hand && helper_hand(0) == &D_800EA030[0] && helper_hand(4) == &D_800EA030[4] && !helper_hand(5));
+    assert(helper_hand && helper_hand(0) == &gDuelHand_aSlots[0] && helper_hand(4) == &gDuelHand_aSlots[4] && !helper_hand(5));
     for (int i = 0; i < 80; i++) deck[i].id = (s16)(100 + i);     /* monsters (their stats say type 0) */
     step_startup = (Step)startup;
     step_draw = (Step)draw; step_resolution = (Step)resolution;
@@ -512,11 +513,11 @@ int main(void)
 
     /* The player's turn: the first play sends the field back to the draw. */
     new_turn(0, 0);
-    D_800E9FF0[0].swords_turns_remaining = 2;
+    gDuel_aSideStates[0].swords_turns_remaining = 2;
     to_hand();
-    assert(S.plays == 1 && D_800E9FF0[0].rank.turns_taken == 1 && D_800E9FF0[0].swords_turns_remaining == 1);
-    D_801A7AD8[6].flags = DUEL_CARD_FLAG_OCCUPIED | DUEL_CARD_FLAG_USED_THIS_TURN;
-    D_801A7AD8[6].object = (DisplayObject *)&objects[0];
+    assert(S.plays == 1 && gDuel_aSideStates[0].rank.turns_taken == 1 && gDuel_aSideStates[0].swords_turns_remaining == 1);
+    gDuel_aCardRecords[6].status.f.flags = DUEL_CARD_FLAG_OCCUPIED | DUEL_CARD_FLAG_USED_THIS_TURN;
+    gDuel_aCardRecords[6].object = (DisplayObject *)&objects[0];
     play(1);
     assert(fields == 0 && gDuel_wSceneStateFlags == STATE_DRAW && S.redraw);
 
@@ -524,39 +525,39 @@ int main(void)
     applied = resolutions = 0;
     to_hand();
     assert(resolutions == 0 && !S.redraw && S.plays == 2);
-    assert(D_800E9FF0[0].rank.turns_taken == 1 && D_800E9FF0[0].swords_turns_remaining == 1);
-    assert(D_801A7AD8[6].flags & DUEL_CARD_FLAG_USED_THIS_TURN);
+    assert(gDuel_aSideStates[0].rank.turns_taken == 1 && gDuel_aSideStates[0].swords_turns_remaining == 1);
+    assert(gDuel_aCardRecords[6].status.f.flags & DUEL_CARD_FLAG_USED_THIS_TURN);
     assert(applied == 1);
-    assert(D_800EA030[3].object && !D_800EA030[4].object);   /* compacted to four */
+    assert(gDuelHand_aSlots[3].object && !gDuelHand_aSlots[4].object);   /* compacted to four */
 
     /* The cursor cannot step right off the last card; it can elsewhere. */
     side = hand_record();
-    side->field_0E = 3;
-    gInput_wPad1Repeat = PAD_RIGHT;
+    side->hand_cursor_slot = 3;
+    gInput_awPadRepeat[0] = PAD_RIGHT;
     step_hand();
-    assert(!(seen_repeat & PAD_RIGHT) && gInput_wPad1Repeat == PAD_RIGHT);
-    side->field_0E = 2;
+    assert(!(seen_repeat & PAD_RIGHT) && gInput_awPadRepeat[0] == PAD_RIGHT);
+    side->hand_cursor_slot = 2;
     step_hand();
     assert(seen_repeat & PAD_RIGHT);
-    gInput_wPad1Repeat = 0;
+    gInput_awPadRepeat[0] = 0;
 
     /* Dimming skips the empty slot. */
     dims = 0;
-    side->field_15 = 0;
+    side->ordered_pick_count = 0;
     step_dim(side);
-    assert(dims == 0 && objects[2].field_0C == DUEL_DISPLAY_COLOR_NORMAL &&
-           objects[0].field_0C == DUEL_DISPLAY_COLOR_DIMMED);
+    assert(dims == 0 && objects[2].rgb.word == DUEL_DISPLAY_COLOR_NORMAL &&
+           objects[0].rgb.word == DUEL_DISPLAY_COLOR_DIMMED);
 
     /* START: the panel slides away, then the field, with no third hand. */
-    gInput_wPad1Pressed = PAD_BUTTON_START;
+    gInput_awPadPressed[0] = PAD_BUTTON_START;
     step_hand();
-    gInput_wPad1Pressed = 0;
-    assert(S.skipping && S.done && D_8009B162 == PANEL_SLIDE_OUT);
-    assert(D_8009B1B4 == (DuelCardPickCursor *)side);
+    gInput_awPadPressed[0] = 0;
+    assert(S.skipping && S.done && gDuel_wDisplayTransitionFlags == PANEL_SLIDE_OUT);
+    assert(gDuel_pActiveSelectionRecord == (DuelSelectionRecord *)side);
     hands = 0;
     step_hand();
     assert(hands == 0 && gDuel_wSceneStateFlags == (STATE_HAND | STATE_STARTED));
-    D_8009B162 = 0;
+    gDuel_wDisplayTransitionFlags = 0;
     step_hand();
     assert(gDuel_wSceneStateFlags == STATE_FIELD);
     step_field();
@@ -576,33 +577,33 @@ int main(void)
 
     /* The CPU's extra hand keeps its window to the cards in hand. */
     new_turn(1, 1);
-    gAiScript_State.script_base = D_801A8000;
+    gAiScript_State.script_base = gFile_StagingBuffer.bytes;
     to_hand();
     assert(step_window() == 20);
     play(4);
     to_hand();
     assert(step_window() == 4);
-    gAiScript_State.script_base = D_801A9800;   /* the field script: untouched */
+    gAiScript_State.script_base = gAiScript_abFieldScript;   /* the field script: untouched */
     assert(step_window() == 20);
 
     /* START does nothing in the first hand. */
     new_turn(0, 0);
     to_hand();
-    gInput_wPad1Pressed = PAD_BUTTON_START;
+    gInput_awPadPressed[0] = PAD_BUTTON_START;
     step_hand();
     assert(!S.skipping);
-    gInput_wPad1Pressed = 0;
+    gInput_awPadPressed[0] = 0;
     /* Unless another mod makes playing a card optional: then START ends the
      * first hand too, and no other hand follows this turn. */
     provided->set_optional_play(optional_answer);
     optional = 1;
     new_turn(0, 0);
     to_hand();
-    gInput_wPad1Pressed = PAD_BUTTON_START;
+    gInput_awPadPressed[0] = PAD_BUTTON_START;
     step_hand();
-    gInput_wPad1Pressed = 0;
-    assert(S.skipping && S.done && D_8009B162 == PANEL_SLIDE_OUT);
-    D_8009B162 = 0;
+    gInput_awPadPressed[0] = 0;
+    assert(S.skipping && S.done && gDuel_wDisplayTransitionFlags == PANEL_SLIDE_OUT);
+    gDuel_wDisplayTransitionFlags = 0;
     step_hand();
     assert(gDuel_wSceneStateFlags == STATE_FIELD);
     step_field();
@@ -610,9 +611,9 @@ int main(void)
     optional = 0;
     new_turn(0, 0);
     to_hand();
-    gInput_wPad1Pressed = PAD_BUTTON_START;
+    gInput_awPadPressed[0] = PAD_BUTTON_START;
     step_hand();
-    gInput_wPad1Pressed = 0;
+    gInput_awPadPressed[0] = 0;
     assert(!S.skipping);
     provided->set_optional_play(0);
 
@@ -627,13 +628,13 @@ int main(void)
     sides_setting = 0;
     new_turn(0, 0);
     to_hand();
-    memset(D_800E9FF0[0].hand, -1, HAND_SIZE);
+    memset(gDuel_aSideStates[0].hand, -1, HAND_SIZE);
     gDuel_wSceneStateFlags = STATE_FIELD;
     step_field();
     assert(fields == 1);
     new_turn(0, 0);
     to_hand();
-    D_800E9FF0[1].life_points.signed_value = 0;
+    gDuel_aSideStates[1].life_points.signed_value = 0;
     play(0);
     assert(fields == 1);
     monsters_setting = 1;
@@ -646,57 +647,57 @@ int main(void)
     monsters_setting = 3;
     new_turn(0, 0);
     to_hand();
-    D_800E9FF0[0].hand[0] = -1;
+    gDuel_aSideStates[0].hand[0] = -1;
     gDuel_wSceneStateFlags = STATE_FIELD;
-    D_8009B162 = 3;
+    gDuel_wDisplayTransitionFlags = 3;
     step_field();
     assert(gDuel_wSceneStateFlags == STATE_FIELD && fields == 0);
-    D_8009B162 = 0;
+    gDuel_wDisplayTransitionFlags = 0;
     step_field();
     assert(gDuel_wSceneStateFlags == STATE_DRAW);
     to_hand();
     play(1);
     assert(gDuel_wSceneStateFlags == STATE_DRAW && S.plays == 2);
     to_hand();
-    assert(S.plays == 3 && D_800EA030[2].object && !D_800EA030[3].object);
+    assert(S.plays == 3 && gDuelHand_aSlots[2].object && !gDuelHand_aSlots[3].object);
 
     /* A panel move that never ends does not hold the hand back for good. */
     monsters_setting = 2;
     new_turn(0, 0);
     to_hand();
-    D_800E9FF0[0].hand[0] = -1;
+    gDuel_aSideStates[0].hand[0] = -1;
     gDuel_wSceneStateFlags = STATE_FIELD;
-    D_8009B162 = 3;
+    gDuel_wDisplayTransitionFlags = 3;
     for (int frame = 0; frame < SETTLE_FRAMES; frame++) {
         step_field();
         assert(gDuel_wSceneStateFlags == STATE_FIELD);
     }
     step_field();
     assert(gDuel_wSceneStateFlags == STATE_DRAW && fields == 0);
-    D_8009B162 = 0;
+    gDuel_wDisplayTransitionFlags = 0;
     to_hand();                                 /* the extra hand comes up */
     assert(S.hands == 2);
 
     /* Another mod's turn draws: one card, into the first empty slot. */
     assert(provided && provided->version == EXTRA_HAND_API_VERSION);
     /* API 9: the slots on screen, the five's own first. */
-    assert(provided->screen_slot(0) == (const void *)&D_800EA030[0] && provided->screen_slot(4) == (const void *)&D_800EA030[4]);
+    assert(provided->screen_slot(0) == (const void *)&gDuelHand_aSlots[0] && provided->screen_slot(4) == (const void *)&gDuelHand_aSlots[4]);
     assert(!provided->screen_slot(-1) && !provided->screen_slot(40));
     provided->set_turn_draws(draw_one);
     monsters_setting = 1;
     new_turn(0, 0);
-    D_800E9FF0[0].rank.turns_taken = 4;
-    D_800E9FF0[0].deck_draw_cursor = 10;
-    D_800E9FF0[0].hand[1] = D_800E9FF0[0].hand[3] = -1;    /* three cards kept */
+    gDuel_aSideStates[0].rank.turns_taken = 4;
+    gDuel_aSideStates[0].deck_draw_cursor = 10;
+    gDuel_aSideStates[0].hand[1] = gDuel_aSideStates[0].hand[3] = -1;    /* three cards kept */
     to_hand();
-    assert(D_800E9FF0[0].deck_draw_cursor == 11 && D_800E9FF0[0].hand[3] == 10);
-    assert(D_800E9FF0[0].hand[4] < 0 && D_800EA030[3].object && !D_800EA030[4].object);
+    assert(gDuel_aSideStates[0].deck_draw_cursor == 11 && gDuel_aSideStates[0].hand[3] == 10);
+    assert(gDuel_aSideStates[0].hand[4] < 0 && gDuelHand_aSlots[3].object && !gDuelHand_aSlots[4].object);
     /* A full hand has no room: the turn's card waits instead, and a notice
      * says it was drawn, for three seconds. */
     fake_clock = 1000000;
     new_turn(0, 0);
     to_hand();
-    assert(D_800E9FF0[0].deck_draw_cursor == 11 && provided->queued(0) == 1);
+    assert(gDuel_aSideStates[0].deck_draw_cursor == 11 && provided->queued(0) == 1);
     assert(hint_signature() & 1u << 26);
     overlay_lines();
     assert(drew_at("Hand full (5 cards)") >= 0);
@@ -712,35 +713,35 @@ int main(void)
     gDuel_wSceneStateFlags = STATE_FIELD;      /* the card's use returns to the field */
     step_field();
     assert(gDuel_wSceneStateFlags == STATE_DRAW && fields == 1);
-    D_800E9FF0[0].hand[2] = -1;                /* stand-in: the card was used */
+    gDuel_aSideStates[0].hand[2] = -1;                /* stand-in: the card was used */
     to_hand();
     assert(S.plays == 1 && S.hands == 2);
-    assert(D_800E9FF0[0].deck_draw_cursor == 13 && provided->queued(0) == 1 && hand_count() == 5);
+    assert(gDuel_aSideStates[0].deck_draw_cursor == 13 && provided->queued(0) == 1 && hand_count() == 5);
     provided->bonus_hand(2);
     play(0);
     assert(gDuel_wSceneStateFlags == STATE_DRAW);
     to_hand();
-    assert(D_800E9FF0[0].deck_draw_cursor == 14 && provided->queued(0) == 2);
+    assert(gDuel_aSideStates[0].deck_draw_cursor == 14 && provided->queued(0) == 2);
     /* The next turn draws its card and the waiting ones as room allows. */
-    D_800E9FF0[0].hand[0] = D_800E9FF0[0].hand[1] = -1;
+    gDuel_aSideStates[0].hand[0] = gDuel_aSideStates[0].hand[1] = -1;
     gDuel_wSceneStateFlags = STATE_DRAW;
     to_hand();
-    assert(D_800E9FF0[0].deck_draw_cursor == 16 && provided->queued(0) == 1 && hand_count() == 5);
+    assert(gDuel_aSideStates[0].deck_draw_cursor == 16 && provided->queued(0) == 1 && hand_count() == 5);
     /* The disc's refill again once nothing sets the draws. */
     provided->set_turn_draws(0);
     new_turn(0, 0);
-    D_800E9FF0[0].hand[0] = -1;
+    gDuel_aSideStates[0].hand[0] = -1;
     to_hand();
     assert(resolutions == 1);
 
     /* Drawing from an empty deck loses, as the turn's draw does. */
     provided->set_turn_draws(draw_one);
     new_turn(1, 1);
-    D_800E9FF0[1].rank.turns_taken = 6;
-    D_800E9FF0[1].deck_draw_cursor = DECK_SIZE;
-    D_800E9FF0[1].hand[0] = -1;
+    gDuel_aSideStates[1].rank.turns_taken = 6;
+    gDuel_aSideStates[1].deck_draw_cursor = DECK_SIZE;
+    gDuel_aSideStates[1].hand[0] = -1;
     step_draw();
-    D_8009B162 = 0;
+    gDuel_wDisplayTransitionFlags = 0;
     step_draw();
     for (int frames = 0; gDuel_wSceneStateFlags == 3 || gDuel_wSceneStateFlags == (3 | STATE_STARTED); frames++) {
         assert(frames < 50);
@@ -753,9 +754,9 @@ int main(void)
      * retail draw resolution would deal past the fifth slot. */
     provided->set_turn_draws(0);
     new_turn(0, 0);
-    D_800E9FF0[0].deck_draw_cursor = 12;
+    gDuel_aSideStates[0].deck_draw_cursor = 12;
     to_hand();
-    assert(resolutions == 0 && D_800E9FF0[0].deck_draw_cursor == 12 && hand_count() == HAND_SIZE);
+    assert(resolutions == 0 && gDuel_aSideStates[0].deck_draw_cursor == 12 && hand_count() == HAND_SIZE);
 
     /* Another mod passes for the CPU (version 3), from inside its hand
      * script: the hand slides away as START's does, then the field, and no
@@ -765,19 +766,19 @@ int main(void)
     new_turn(1, 1);
     to_hand();
     provided->pass_hand();
-    assert(S.skipping && S.done && D_8009B162 == PANEL_SLIDE_OUT);
-    assert(D_8009B1B4 == (DuelCardPickCursor *)hand_record());
+    assert(S.skipping && S.done && gDuel_wDisplayTransitionFlags == PANEL_SLIDE_OUT);
+    assert(gDuel_pActiveSelectionRecord == (DuelSelectionRecord *)hand_record());
     hands = 0;
     step_hand();
     assert(hands == 0 && gDuel_wSceneStateFlags == (STATE_HAND | STATE_STARTED));
-    D_8009B162 = 0;
+    gDuel_wDisplayTransitionFlags = 0;
     step_hand();
     assert(gDuel_wSceneStateFlags == STATE_FIELD);
     step_field();
     assert(fields == 1 && !S.pending);
     S.skipping = S.done = 0;
     provided->pass_hand();
-    assert(!S.skipping && !S.done && D_8009B162 == 0);
+    assert(!S.skipping && !S.done && gDuel_wDisplayTransitionFlags == 0);
     monsters_setting = 2;
 
     /* A new duel starts with nothing left over from the last one: the side
@@ -812,24 +813,24 @@ int main(void)
     monsters_setting = 1;
     drawn = 0;
     new_turn(0, 0);
-    D_800E9FF0[0].rank.turns_taken = 4;
-    D_800E9FF0[0].deck_draw_cursor = 10;
+    gDuel_aSideStates[0].rank.turns_taken = 4;
+    gDuel_aSideStates[0].deck_draw_cursor = 10;
     to_hand();
-    assert(D_800E9FF0[0].deck_draw_cursor == 11 && Ehp_Count(0) == 6 && Ehp_Extras(0) == 1);
-    assert(S.xhand[0][0] == 10 && Ehp_Record(0, 5) == 15 && D_801A7AD8[15].data == (u8 *)&deck[10]);
+    assert(gDuel_aSideStates[0].deck_draw_cursor == 11 && Ehp_Count(0) == 6 && Ehp_Extras(0) == 1);
+    assert(S.xhand[0][0] == 10 && Ehp_Record(0, 5) == 15 && gDuel_aCardRecords[15].data == (u8 *)&deck[10]);
     assert(S.layout == 6 && S.xslot[0].object && provided->hand_slots() == 6 && provided->hand_card(5) == 110);
-    assert(helper_hand(4) == &D_800EA030[4] && helper_hand(5) == &S.xslot[0] && !helper_hand(6));
+    assert(helper_hand(4) == &gDuelHand_aSlots[4] && helper_hand(5) == &S.xslot[0] && !helper_hand(6));
     assert(Ehp_Record(1, 7) == 2);                       /* the second side borrows the first's */
     /* The next turn packs: gaps in the five fill from past the fifth, in order. */
-    D_800E9FF0[0].hand[1] = D_800E9FF0[0].hand[3] = -1;
+    gDuel_aSideStates[0].hand[1] = gDuel_aSideStates[0].hand[3] = -1;
     S.xhand[0][1] = 11;
-    D_800E9FF0[0].deck_draw_cursor = 12;
+    gDuel_aSideStates[0].deck_draw_cursor = 12;
     gDuel_wSceneStateFlags = STATE_DRAW;
-    D_8009B162 = 0;
+    gDuel_wDisplayTransitionFlags = 0;
     to_hand();
     {
         static const s8 packed[5] = {0, 2, 4, 10, 11};
-        assert(!memcmp(D_800E9FF0[0].hand, packed, 5) && S.xhand[0][0] == 12 && S.xhand[0][1] < 0);
+        assert(!memcmp(gDuel_aSideStates[0].hand, packed, 5) && S.xhand[0][0] == 12 && S.xhand[0][1] < 0);
         assert(Ehp_Count(0) == 6 && S.layout == 6);
     }
     /* Without limits the hand stays at five: the card waits. */
@@ -844,22 +845,22 @@ int main(void)
     /* Record setup: during the first side's turn, a borrowed record (15-19)
      * with a position below 40 reaches the disc 40 short, for its addition
      * to give the first side's card back; anything else passes as is. */
-    D_8009B1D5 = 0;
+    gDuel_bActiveSide = 0;
     setup(15, 7);
-    assert(setup_seen == 7 - DECK_SIZE && D_801A7AD8[15].data == (u8 *)&deck[7]);
+    assert(setup_seen == 7 - DECK_SIZE && gDuel_aCardRecords[15].data == (u8 *)&deck[7]);
     setup(0x80 | 4, 9);
-    assert(setup_seen == 9 - DECK_SIZE && D_801A7AD8[19].data == (u8 *)&deck[9]);
+    assert(setup_seen == 9 - DECK_SIZE && gDuel_aCardRecords[19].data == (u8 *)&deck[9]);
     setup(15, 45);
     assert(setup_seen == 45);
     setup(5, 7);
     assert(setup_seen == 7);
     setup(20, 7);
     assert(setup_seen == 7);                             /* a field record of the second side */
-    D_8009B1D5 = 1;
+    gDuel_bActiveSide = 1;
     setup(15, 7);
-    assert(setup_seen == 7 && D_801A7AD8[15].data == (u8 *)&deck[47]);
+    assert(setup_seen == 7 && gDuel_aCardRecords[15].data == (u8 *)&deck[47]);
     setup(2, 45);
-    assert(setup_seen == 45 && D_801A7AD8[2].data == (u8 *)&deck[45]);
+    assert(setup_seen == 45 && gDuel_aCardRecords[2].data == (u8 *)&deck[45]);
 
     /* The CPU's snapshot: the cards past the fifth right after the hand,
      * numbered like deck cards, the deck and its terminator moved down. */
@@ -867,10 +868,10 @@ int main(void)
         AiActiveCard out[60];
         static const s8 five[5] = {40, 41, 42, 43, 44};
         memset(out, 0x55, sizeof out);
-        memcpy(D_800E9FF0[1].hand, five, 5);
+        memcpy(gDuel_aSideStates[1].hand, five, 5);
         memset(S.xhand[1], -1, EHP_EXTRA);
         S.xhand[1][0] = 45; S.xhand[1][1] = 46;
-        D_800E9FF0[1].deck_draw_cursor = 7;
+        gDuel_aSideStates[1].deck_draw_cursor = 7;
         snapshot(out, 1);
         assert(out[10].card_id == 140 && out[14].card_id == 144);
         assert(out[15].card_id == 145 && out[15].deck_index == 45 && out[16].card_id == 146 && out[16].deck_index == 46);
@@ -883,12 +884,12 @@ int main(void)
     }
 
     /* The hand script's window takes in the cards past the fifth. */
-    D_8009B1D5 = 1;
+    gDuel_bActiveSide = 1;
     S.xhand[1][0] = 45; S.xhand[1][1] = 46;
-    gAiScript_State.script_base = D_801A8000;
+    gAiScript_State.script_base = gFile_StagingBuffer.bytes;
     gDuel_wSceneStateFlags = STATE_HAND | STATE_STARTED;
     assert(step_window() == 22);
-    gAiScript_State.script_base = D_801A9800;
+    gAiScript_State.script_base = gAiScript_abFieldScript;
     assert(step_window() == 20);
 
     /* The layout: five as the disc spaces them, more spread over the same width. */
@@ -899,9 +900,9 @@ int main(void)
      * once, the rest packed, and the turn switch runs the same frame. */
     {
         static const s8 five[5] = {40, 41, 42, 43, 44}, kept[5] = {40, 41, 43, 44, 45};
-        D_8009B1D5 = 1;
-        D_8009B360[1] = 1;
-        memcpy(D_800E9FF0[1].hand, five, 5);
+        gDuel_bActiveSide = 1;
+        gDuel_bSide0ControllerSelector[1] = 1;
+        memcpy(gDuel_aSideStates[1].hand, five, 5);
         memset(S.xhand[1], -1, EHP_EXTRA);
         S.xhand[1][0] = 45; S.xhand[1][1] = 46; S.xhand[1][2] = 47;
         gDuel_adwCardStats[deck[42].id - 1] = 1;          /* 10/0 */
@@ -910,52 +911,52 @@ int main(void)
         switches = 0;
         turn_switch();
         assert(switches == 1 && !S.discard && Ehp_Count(1) == 6);
-        assert(!memcmp(D_800E9FF0[1].hand, kept, 5) && S.xhand[1][0] == 47 && S.xhand[1][1] < 0);
+        assert(!memcmp(gDuel_aSideStates[1].hand, kept, 5) && S.xhand[1][0] == 47 && S.xhand[1][1] < 0);
     }
     /* The player's: the hand comes up, two cards are marked (one past the
      * fifth), a confirm with too few is refused, then they go with the panel. */
     {
         static const s8 five[5] = {0, 1, 2, 3, 4}, kept[5] = {1, 2, 3, 4, 5};
-        DuelSelectionRecord *record = (DuelSelectionRecord *)D_800E9F10;
-        D_8009B1D5 = 0;
-        D_8009B360[0] = -1;
+        DuelSelectionRecord *record = (DuelSelectionRecord *)gDuel_abSelectionSides;
+        gDuel_bActiveSide = 0;
+        gDuel_bSide0ControllerSelector[0] = -1;
         drawn = sprite_count = 0;
-        memcpy(D_800E9FF0[0].hand, five, 5);
+        memcpy(gDuel_aSideStates[0].hand, five, 5);
         memset(S.xhand[0], -1, EHP_EXTRA);
         S.xhand[0][0] = 5; S.xhand[0][1] = 6; S.xhand[0][2] = 7;
         gDuel_wSceneStateFlags = 10;
         switches = 0;
         turn_switch();
         assert(switches == 0 && S.discard && S.discard_left == 2 && S.layout == 8);
-        assert(D_8009B162 == 2 && D_8009B1B4 == (DuelCardPickCursor *)record && record->hand == D_800EA030);
-        assert(D_800EA030[4].object && S.xslot[2].object && D_801A7AD8[17].data == (u8 *)&deck[7]);
+        assert(gDuel_wDisplayTransitionFlags == 2 && gDuel_pActiveSelectionRecord == (DuelSelectionRecord *)record && record->hand == gDuelHand_aSlots);
+        assert(gDuelHand_aSlots[4].object && S.xslot[2].object && gDuel_aCardRecords[17].data == (u8 *)&deck[7]);
         turn_switch();                                   /* the panel still sliding in */
         assert(switches == 0 && !record->cursor_object);
-        D_8009B162 = 0;
+        gDuel_wDisplayTransitionFlags = 0;
         turn_switch();
         assert(record->cursor_object && info_record == 0);
-        gInput_wPad1Pressed = 0x1000;                    /* UP: the first card */
+        gInput_awPadPressed[0] = 0x1000;                    /* UP: the first card */
         turn_switch();
-        gInput_wPad1Pressed = PAD_BUTTON_CROSS;          /* one of two: refused */
+        gInput_awPadPressed[0] = PAD_BUTTON_CROSS;          /* one of two: refused */
         turn_switch();
-        assert(switches == 0 && D_8009B162 == 0 && record->field_15 == 1);
-        gInput_wPad1Pressed = 0;
-        gInput_wPad1Repeat = PAD_RIGHT;
+        assert(switches == 0 && gDuel_wDisplayTransitionFlags == 0 && record->ordered_pick_count == 1);
+        gInput_awPadPressed[0] = 0;
+        gInput_awPadRepeat[0] = PAD_RIGHT;
         for (int i = 0; i < 6; i++) turn_switch();
-        gInput_wPad1Repeat = 0;
-        assert(record->field_0E == 6 && info_record == Ehp_Record(0, 6));
-        gInput_wPad1Pressed = 0x1000;
+        gInput_awPadRepeat[0] = 0;
+        assert(record->hand_cursor_slot == 6 && info_record == Ehp_Record(0, 6));
+        gInput_awPadPressed[0] = 0x1000;
         turn_switch();
-        gInput_wPad1Pressed = PAD_BUTTON_CROSS;
+        gInput_awPadPressed[0] = PAD_BUTTON_CROSS;
         turn_switch();
-        gInput_wPad1Pressed = 0;
-        assert(D_8009B162 == 8 && switches == 0 && Ehp_Count(0) == 6);
+        gInput_awPadPressed[0] = 0;
+        assert(gDuel_wDisplayTransitionFlags == 8 && switches == 0 && Ehp_Count(0) == 6);
         turn_switch();                                   /* the panel sliding away */
         assert(switches == 0);
-        D_8009B162 = 0;
+        gDuel_wDisplayTransitionFlags = 0;
         turn_switch();
         assert(switches == 1 && !S.discard && !S.layout);
-        assert(!memcmp(D_800E9FF0[0].hand, kept, 5) && S.xhand[0][0] == 7 && S.xhand[0][1] < 0);
+        assert(!memcmp(gDuel_aSideStates[0].hand, kept, 5) && S.xhand[0][0] == 7 && S.xhand[0][1] < 0);
         /* Six or fewer: no discard. */
         switches = 0;
         gDuel_wSceneStateFlags = 10;
@@ -966,12 +967,12 @@ int main(void)
     /* Exodia over every slot: three pieces in the five, two past them. */
     {
         static const s8 five[5] = {0, 1, 2, 3, 4};
-        D_8009B1D5 = 0;
-        D_8009B1C8 = &D_800E9FF0[0];
+        gDuel_bActiveSide = 0;
+        gDuel_pActiveSideState = &gDuel_aSideStates[0];
         for (int i = 0; i < 7; i++) deck[i].id = (s16)(200 + i);
         deck[1].id = EXODIA_FIRST_CARD_ID; deck[3].id = EXODIA_FIRST_CARD_ID + 1; deck[4].id = EXODIA_FIRST_CARD_ID + 2;
         deck[5].id = EXODIA_FIRST_CARD_ID + 3; deck[6].id = EXODIA_FIRST_CARD_ID + 4;
-        memcpy(D_800E9FF0[0].hand, five, 5);
+        memcpy(gDuel_aSideStates[0].hand, five, 5);
         memset(S.xhand[0], -1, EHP_EXTRA);
         S.xhand[0][0] = 5; S.xhand[0][1] = 6;
         assert(exodia() == 1);
@@ -1000,24 +1001,24 @@ int main(void)
         assert(S.monsters == 1 && gDuel_wSceneStateFlags == STATE_DRAW);    /* a magic card is left */
         to_hand();
         me = hand_record();
-        me->field_15 = 0;
-        me->field_0E = 0;                          /* a monster */
-        gInput_wPad1Pressed = PAD_BUTTON_CROSS;
+        me->ordered_pick_count = 0;
+        me->hand_cursor_slot = 0;                          /* a monster */
+        gInput_awPadPressed[0] = PAD_BUTTON_CROSS;
         step_hand();
-        assert(!(seen_pressed & PAD_BUTTON_CROSS) && gInput_wPad1Pressed == PAD_BUTTON_CROSS);
-        me->field_0E = 1;                          /* the magic card */
+        assert(!(seen_pressed & PAD_BUTTON_CROSS) && gInput_awPadPressed[0] == PAD_BUTTON_CROSS);
+        me->hand_cursor_slot = 1;                          /* the magic card */
         step_hand();
         assert(seen_pressed & PAD_BUTTON_CROSS);
-        me->field_0E = 0;                          /* marked: the monster with the magic card */
-        me->field_15 = 2;
-        D_800EA030[0].active_09 = 1;
-        D_800EA030[1].active_09 = 2;
+        me->hand_cursor_slot = 0;                          /* marked: the monster with the magic card */
+        me->ordered_pick_count = 2;
+        gDuelHand_aSlots[0].selection_order = 1;
+        gDuelHand_aSlots[1].selection_order = 2;
         step_hand();
         assert(!(seen_pressed & PAD_BUTTON_CROSS));
-        D_800EA030[0].active_09 = D_800EA030[1].active_09 = 0;
-        me->field_15 = 0;
-        gInput_wPad1Pressed = 0;
-        D_800E9FF0[0].hand[1] = -1;                /* the magic card used: monsters only now */
+        gDuelHand_aSlots[0].selection_order = gDuelHand_aSlots[1].selection_order = 0;
+        me->ordered_pick_count = 0;
+        gInput_awPadPressed[0] = 0;
+        gDuel_aSideStates[0].hand[1] = -1;                /* the magic card used: monsters only now */
         gDuel_wSceneStateFlags = STATE_FIELD;
         step_field();
         assert(fields == 1 && S.monsters == 1);
@@ -1027,16 +1028,16 @@ int main(void)
         play(0);
         assert(gDuel_wSceneStateFlags == STATE_DRAW);
         to_hand();
-        *(u16 *)D_8009B20C = 0x8000;
-        memset(D_800EAE88, 0, sizeof D_800EAE88);
-        D_800EAE88[0] = AI_HAND_SLOT_FIRST;        /* slot 0: a monster */
+        gDuel_wActionSubstate = 0x8000;
+        memset(gAi_Selection.bytes, 0, sizeof gAi_Selection.bytes);
+        gAi_Selection.bytes[0] = AI_HAND_SLOT_FIRST;        /* slot 0: a monster */
         decide = 1;
         step_hand();
-        assert(S.skipping && S.done && D_8009B162 == PANEL_SLIDE_OUT);
+        assert(S.skipping && S.done && gDuel_wDisplayTransitionFlags == PANEL_SLIDE_OUT);
         S.skipping = S.done = 0;
-        D_8009B162 = 0;
-        *(u16 *)D_8009B20C = 0x8000;
-        D_800EAE88[0] = AI_HAND_SLOT_FIRST + 1;    /* slot 1: the magic card */
+        gDuel_wDisplayTransitionFlags = 0;
+        gDuel_wActionSubstate = 0x8000;
+        gAi_Selection.bytes[0] = AI_HAND_SLOT_FIRST + 1;    /* slot 1: the magic card */
         decide = 1;
         step_hand();
         assert(!S.skipping && !S.done);
@@ -1060,37 +1061,37 @@ int main(void)
         new_turn(0, 0);
         to_hand();
         side = hand_record();
-        side->field_15 = 0;
+        side->ordered_pick_count = 0;
         hands = 0;
-        gInput_wPad1Pressed = PAD_BUTTON_START; step_hand();
+        gInput_awPadPressed[0] = PAD_BUTTON_START; step_hand();
         assert(S.menu == 1 && !S.skipping && hands == 0);
         assert(provided->version >= 7 && provided->menu_open());   /* the menu says it is open */
         assert(Ehp_PhaseItems(0, items) == 2 && items[0] == PHASE_BATTLE && items[1] == PHASE_END);
-        gInput_wPad1Pressed = PAD_DIRECTION_DOWN; step_hand(); assert(S.menu == 2);
-        gInput_wPad1Pressed = PAD_DIRECTION_UP; step_hand(); assert(S.menu == 1);
-        gInput_wPad1Pressed = PAD_BUTTON_CIRCLE; step_hand(); assert(S.menu == 0 && !S.skipping);
+        gInput_awPadPressed[0] = PAD_DIRECTION_DOWN; step_hand(); assert(S.menu == 2);
+        gInput_awPadPressed[0] = PAD_DIRECTION_UP; step_hand(); assert(S.menu == 1);
+        gInput_awPadPressed[0] = PAD_BUTTON_CIRCLE; step_hand(); assert(S.menu == 0 && !S.skipping);
         assert(!provided->menu_open());
-        gInput_wPad1Pressed = PAD_BUTTON_START; step_hand();
-        gInput_wPad1Pressed = PAD_BUTTON_CROSS; step_hand();
-        gInput_wPad1Pressed = 0;
-        assert(!S.menu && S.skipping && !S.to_end && D_8009B162 == PANEL_SLIDE_OUT && hands == 0);
-        D_8009B162 = 0; step_hand();
+        gInput_awPadPressed[0] = PAD_BUTTON_START; step_hand();
+        gInput_awPadPressed[0] = PAD_BUTTON_CROSS; step_hand();
+        gInput_awPadPressed[0] = 0;
+        assert(!S.menu && S.skipping && !S.to_end && gDuel_wDisplayTransitionFlags == PANEL_SLIDE_OUT && hands == 0);
+        gDuel_wDisplayTransitionFlags = 0; step_hand();
         assert(gDuel_wSceneStateFlags == STATE_FIELD);
 
         new_turn(0, 0);
         to_hand();
-        gInput_wPad1Pressed = PAD_BUTTON_START; step_hand();
-        gInput_wPad1Pressed = PAD_DIRECTION_DOWN; step_hand();
-        gInput_wPad1Pressed = PAD_BUTTON_CROSS; step_hand();
-        gInput_wPad1Pressed = 0;
+        gInput_awPadPressed[0] = PAD_BUTTON_START; step_hand();
+        gInput_awPadPressed[0] = PAD_DIRECTION_DOWN; step_hand();
+        gInput_awPadPressed[0] = PAD_BUTTON_CROSS; step_hand();
+        gInput_awPadPressed[0] = 0;
         assert(S.skipping && S.to_end);
-        D_8009B162 = 0; step_hand();
+        gDuel_wDisplayTransitionFlags = 0; step_hand();
         assert(gDuel_wSceneStateFlags == STATE_TURN_SWITCH && !S.to_end);
 
         phases_on = 0;
         new_turn(0, 0);
         to_hand();
-        gInput_wPad1Pressed = PAD_BUTTON_START; step_hand(); gInput_wPad1Pressed = 0;
+        gInput_awPadPressed[0] = PAD_BUTTON_START; step_hand(); gInput_awPadPressed[0] = 0;
         assert(!S.menu && S.skipping);
         phases_on = 1;
         new_turn(1, 1);
@@ -1110,21 +1111,21 @@ int main(void)
         phases_on = 1;
         new_turn(0, 0);
         to_hand();
-        gInput_wPad1Pressed = PAD_BUTTON_START; step_hand();
-        gInput_wPad1Pressed = PAD_BUTTON_CROSS; step_hand();
-        gInput_wPad1Pressed = 0;
-        D_8009B162 = 0; step_hand();
+        gInput_awPadPressed[0] = PAD_BUTTON_START; step_hand();
+        gInput_awPadPressed[0] = PAD_BUTTON_CROSS; step_hand();
+        gInput_awPadPressed[0] = 0;
+        gDuel_wDisplayTransitionFlags = 0; step_hand();
         assert(gDuel_wSceneStateFlags == STATE_FIELD);
         step_field();
         assert(gDuel_wSceneStateFlags == (STATE_FIELD | STATE_STARTED));
-        D_8009B174 = 3 | 0x80;                             /* the player walks the field */
+        gDuel_bSceneSubStep = 3 | 0x80;                             /* the player walks the field */
         fields = 0;
-        gInput_wPad1Pressed = PAD_BUTTON_START; step_field();
+        gInput_awPadPressed[0] = PAD_BUTTON_START; step_field();
         assert(S.menu == 1 && fields == 0);
         assert(Ehp_PhaseItems(1, items) == 2 && items[0] == PHASE_MAIN2 && items[1] == PHASE_END);
-        gInput_wPad1Pressed = PAD_BUTTON_CROSS; step_field();
-        gInput_wPad1Pressed = 0;
-        assert(!S.menu && S.main2 == 1 && D_8009B174 == 0xB && fields == 0);
+        gInput_awPadPressed[0] = PAD_BUTTON_CROSS; step_field();
+        gInput_awPadPressed[0] = 0;
+        assert(!S.menu && S.main2 == 1 && gDuel_bSceneSubStep == 0xB && fields == 0);
         step_field();
         assert(fields == 1);                               /* the field closes itself */
         S.monsters = 1;
@@ -1136,11 +1137,11 @@ int main(void)
         to_hand();
         assert(resolutions == 0 && S.monsters == 1 && S.main2 == 2);
         assert(Ehp_PhaseItems(0, items) == 1 && items[0] == PHASE_END);
-        gInput_wPad1Pressed = PAD_BUTTON_START; step_hand();
-        gInput_wPad1Pressed = PAD_BUTTON_CROSS; step_hand();
-        gInput_wPad1Pressed = 0;
+        gInput_awPadPressed[0] = PAD_BUTTON_START; step_hand();
+        gInput_awPadPressed[0] = PAD_BUTTON_CROSS; step_hand();
+        gInput_awPadPressed[0] = 0;
         assert(S.to_end);
-        D_8009B162 = 0; step_hand();
+        gDuel_wDisplayTransitionFlags = 0; step_hand();
         assert(gDuel_wSceneStateFlags == STATE_TURN_SWITCH);
 
         /* As in the GX games a phase lasts until the player leaves it: with
@@ -1161,7 +1162,7 @@ int main(void)
         play(0);
         assert(gDuel_wSceneStateFlags == STATE_DRAW && S.redraw && fields == 0);
         to_hand();
-        for (int i = 1; i < HAND_SIZE; i++) D_800E9FF0[0].hand[i] = -1;
+        for (int i = 1; i < HAND_SIZE; i++) gDuel_aSideStates[0].hand[i] = -1;
         play(0);
         assert(gDuel_wSceneStateFlags == STATE_TURN_SWITCH && fields == 0);
         assert(Ehp_PhaseItems(1, items) == 1 && items[0] == PHASE_END);
@@ -1178,7 +1179,7 @@ int main(void)
         to_hand();
         overlay_lines();
         assert(drew("Main Phase 1   START: phases") && !drew("START: play no card this turn"));
-        gInput_wPad1Pressed = PAD_BUTTON_START; step_hand(); gInput_wPad1Pressed = 0;
+        gInput_awPadPressed[0] = PAD_BUTTON_START; step_hand(); gInput_awPadPressed[0] = 0;
         overlay_lines();
         /* The menu: a panel in the middle of the screen, as in the GX
          * games, the phase on top, the entry under the cursor on a bar,
@@ -1193,21 +1194,21 @@ int main(void)
         }
         assert(on_bar("Attack") && !on_bar("End turn"));
         /* The duel's first turn: no attack, so the entry is the field. */
-        D_8009B16C = 0x1000;
+        gDuel_wOutcomeFlags = 0x1000;
         overlay_lines();
         assert(drew("Go to the field") && !drew("Attack") && on_bar("Go to the field"));
-        D_8009B16C = 0;
+        gDuel_wOutcomeFlags = 0;
         before = hint_signature();
-        gInput_wPad1Pressed = PAD_DIRECTION_DOWN; step_hand(); gInput_wPad1Pressed = 0;
+        gInput_awPadPressed[0] = PAD_DIRECTION_DOWN; step_hand(); gInput_awPadPressed[0] = 0;
         assert(hint_signature() != before);
         overlay_lines();
         assert(!on_bar("Attack") && on_bar("End turn"));
-        gInput_wPad1Pressed = PAD_BUTTON_CIRCLE; step_hand(); gInput_wPad1Pressed = 0;
-        gInput_wPad1Pressed = PAD_BUTTON_START; step_hand();
-        gInput_wPad1Pressed = PAD_BUTTON_CROSS; step_hand(); gInput_wPad1Pressed = 0;
-        D_8009B162 = 0; step_hand();
+        gInput_awPadPressed[0] = PAD_BUTTON_CIRCLE; step_hand(); gInput_awPadPressed[0] = 0;
+        gInput_awPadPressed[0] = PAD_BUTTON_START; step_hand();
+        gInput_awPadPressed[0] = PAD_BUTTON_CROSS; step_hand(); gInput_awPadPressed[0] = 0;
+        gDuel_wDisplayTransitionFlags = 0; step_hand();
         step_field();
-        D_8009B174 = 3 | 0x80;
+        gDuel_bSceneSubStep = 3 | 0x80;
         overlay_lines();
         assert(text_count == 1 && drew("Battle Phase   START: phases"));
         phases_on = 0;
@@ -1221,7 +1222,7 @@ int main(void)
     /* The hints sit under the strip above the FIELD box (the picture's
      * lines 0-23), where View > Fusion helper draws, centred between the
      * FIELD box (to x 67) and the life points (from x 248). */
-    D_8009B1D5 = 0; D_8009B360[0] = -1;
+    gDuel_bActiveSide = 0; gDuel_bSide0ControllerSelector[0] = -1;
     S.discard = 1; S.discard_left = 1;
     box_count = 0;
     mod.overlay();
@@ -1245,13 +1246,13 @@ int main(void)
         provided->set_hand_limits(limits_forty);
         provided->set_turn_draws(draw_many);
         new_turn(1, 1);
-        for (k = 0; k < HAND_SIZE; k++) D_800E9FF0[1].hand[k] = (s8)(DECK_SIZE + k);
-        D_800E9FF0[1].deck_draw_cursor = HAND_SIZE;
+        for (k = 0; k < HAND_SIZE; k++) gDuel_aSideStates[1].hand[k] = (s8)(DECK_SIZE + k);
+        gDuel_aSideStates[1].deck_draw_cursor = HAND_SIZE;
         drawn = 0;
         draw_through();
         assert(gDuel_wSceneStateFlags == STATE_HAND);
         assert(Ehp_Count(1) == EHP_HAND && S.queued[1] == 0 && S.layout == EHP_VIEW && S.view == 0);
-        assert(D_800E9FF0[1].deck_draw_cursor == DECK_SIZE);
+        assert(gDuel_aSideStates[1].deck_draw_cursor == DECK_SIZE);
         for (k = 0; k < EHP_EXTRA; k++) assert(S.xhand[1][k] == DECK_SIZE + HAND_SIZE + k);
         for (k = 0; k < EHP_BORROWED; k++) assert(S.xslot[k].object);
         assert(drawn == EHP_BORROWED);             /* cards 6-10 made; nothing past the tenth */
@@ -1266,9 +1267,9 @@ int main(void)
         assert(!exodia());
         for (k = 0; k < 80; k++) deck[k].id = (s16)(100 + k);
         /* The CPU's discard down to six, over all forty. */
-        D_800E9FF0[1].hand[3] = -1;
+        gDuel_aSideStates[1].hand[3] = -1;
         cpu_discard(1, Ehp_Count(1) - 6);
-        assert(Ehp_Count(1) == 6 && D_800E9FF0[1].hand[3] >= 0 && S.xhand[1][1] < 0);
+        assert(Ehp_Count(1) == 6 && gDuel_aSideStates[1].hand[3] >= 0 && S.xhand[1][1] < 0);
         provided->set_hand_limits(NULL);
         provided->set_turn_draws(NULL);
         memset(S.xhand, -1, sizeof S.xhand);
@@ -1284,41 +1285,41 @@ int main(void)
         assert(Ehp_Count(0) == 23 && S.layout == EHP_VIEW && S.view == 0);
         assert(helper_hand(9) == &S.xslot[4] && !helper_hand(10));
         press(PAD_UP, PAD_UP, 0);                                   /* hand card 0 marked */
-        assert(S.mark[0] == 1 && Ehp_Mark(0) == 1 && D_800EA030[0].active_09 == 1 && side->field_15 == 1);
-        side->field_0E = 9;
+        assert(S.mark[0] == 1 && Ehp_Mark(0) == 1 && gDuelHand_aSlots[0].selection_order == 1 && side->ordered_pick_count == 1);
+        side->hand_cursor_slot = 9;
         press(0, 0, PAD_RIGHT);
-        assert(S.view == 1 && (s8)side->field_0E == 9 && Ehp_Cursor() == 10);
-        assert(D_801A7AD8[Ehp_Record(0, 9)].card_id == deck[10].id);  /* hand card 10 at the right end */
-        assert(D_801A7AD8[Ehp_Record(0, 0)].card_id == deck[1].id);   /* hand card 1 at the left */
-        assert(D_800EA030[0].active_09 == 0 && S.mark[0] == 1);         /* the mark kept off screen */
+        assert(S.view == 1 && (s8)side->hand_cursor_slot == 9 && Ehp_Cursor() == 10);
+        assert(gDuel_aCardRecords[Ehp_Record(0, 9)].card_id == deck[10].id);  /* hand card 10 at the right end */
+        assert(gDuel_aCardRecords[Ehp_Record(0, 0)].card_id == deck[1].id);   /* hand card 1 at the left */
+        assert(gDuelHand_aSlots[0].selection_order == 0 && S.mark[0] == 1);         /* the mark kept off screen */
         for (k = 0; k < 20; k++) press(0, 0, PAD_RIGHT);
         assert(S.view == 13 && Ehp_Cursor() == 22);                     /* stops at the last card */
-        side->field_0E = 0;
+        side->hand_cursor_slot = 0;
         for (k = 0; k < 13; k++) press(0, 0, PAD_LEFT);
-        assert(S.view == 0 && D_800EA030[0].active_09 == 1);            /* back: its number again */
+        assert(S.view == 0 && gDuelHand_aSlots[0].selection_order == 1);            /* back: its number again */
         press(0, 0, PAD_LEFT);
-        assert(S.view == 0 && (s8)side->field_0E == 0);
+        assert(S.view == 0 && (s8)side->hand_cursor_slot == 0);
         /* Unmarking renumbers by hand card, off the window too. */
-        side->field_0E = 4;
+        side->hand_cursor_slot = 4;
         press(PAD_UP, PAD_UP, 0);                                   /* hand card 4: 2 */
-        side->field_0E = 9;
+        side->hand_cursor_slot = 9;
         press(0, 0, PAD_RIGHT);
         press(0, 0, PAD_RIGHT);
         press(PAD_UP, PAD_UP, 0);                                   /* hand card 11: 3 */
-        assert(S.mark[4] == 2 && S.mark[11] == 3 && side->field_15 == 3);
-        side->field_0E = 2;                                          /* hand card 4 */
+        assert(S.mark[4] == 2 && S.mark[11] == 3 && side->ordered_pick_count == 3);
+        side->hand_cursor_slot = 2;                                          /* hand card 4 */
         press(0x4000, 0x4000, 0);                                    /* DOWN */
-        assert(S.mark[0] == 1 && S.mark[4] == 0 && S.mark[11] == 2 && side->field_15 == 2);
-        assert(Ehp_Slot(9)->active_09 == 2 && Ehp_Mark(11) == 2);
+        assert(S.mark[0] == 1 && S.mark[4] == 0 && S.mark[11] == 2 && side->ordered_pick_count == 2);
+        assert(Ehp_Slot(9)->selection_order == 2 && Ehp_Mark(11) == 2);
 
         /* A draw past the window moves it on to the card coming in. */
         player_hand(10);
         provided->set_turn_draws(draw_three);
         new_turn(0, 0);
-        ((DisplayParent *)hand_record())->position_base = &panel_object;
+        hand_record()->info_panel = &panel_object;
         draw_through();
         assert(Ehp_Count(0) == 13 && S.view == 3 && S.layout == EHP_VIEW);
-        assert(Ehp_Get(0, 12) == 12 && D_801A7AD8[Ehp_Record(0, 9)].card_id == deck[12].id);
+        assert(Ehp_Get(0, 12) == 12 && gDuel_aCardRecords[Ehp_Record(0, 9)].card_id == deck[12].id);
         provided->set_turn_draws(NULL);
         provided->set_hand_limits(NULL);
         memset(S.xhand, -1, sizeof S.xhand);
@@ -1332,39 +1333,39 @@ int main(void)
         player_hand(23);
         side = hand_record();
         press(PAD_UP, PAD_UP, 0);                                   /* hand card 0: 1 */
-        side->field_0E = 9;
+        side->hand_cursor_slot = 9;
         for (k = 0; k < 6; k++) press(0, 0, PAD_RIGHT);
         assert(S.view == 6);
         press(PAD_UP, PAD_UP, 0);                                   /* hand card 15: 2 */
-        assert(S.mark[0] == 1 && S.mark[15] == 2 && side->field_15 == 2);
+        assert(S.mark[0] == 1 && S.mark[15] == 2 && side->ordered_pick_count == 2);
         assert(confirm_has_monster(side));
         gDuel_adwCardStats[deck[0].id - 1] = gDuel_adwCardStats[deck[15].id - 1] = magic;
         assert(!confirm_has_monster(side));
         gDuel_adwCardStats[deck[0].id - 1] = gDuel_adwCardStats[deck[15].id - 1] = 50;
         id0 = Ehp_CardId(Ehp_Get(0, 0));
         id15 = Ehp_CardId(Ehp_Get(0, 15));
-        memset(D_800907D8, DUEL_CARD_SIDE_RECORD_COUNT - 1, sizeof D_800907D8);   /* empty zones */
-        D_801A7AD8[DUEL_CARD_SIDE_RECORD_COUNT - 1].flags = 0;
-        D_8009B1B4 = SIDE_CURSOR(D_800E9F48);
-        D_8009B1B4->row = 2;
-        D_8009B1B4->col = 0;
-        confirm(side, Ehp_Slot((s8)side->field_0E));
-        assert(D_8009B174 == 6 && !D_800E9EF0[2]);
-        assert(D_800E9EF0[0] == (DisplayObject *)Ehp_Slot(0)->object && Ehp_Slot(0)->active_09 == 1);
-        assert(D_801A7AD8[Ehp_Record(0, 0)].card_id == id0);           /* hand card 0, in hand card 6's place */
-        assert(D_800E9EF0[1] == (DisplayObject *)Ehp_Slot(9)->object && Ehp_Slot(9)->active_09 == 2);
-        assert(D_801A7AD8[Ehp_Record(0, 9)].card_id == id15);
+        memset(gDuel_abFieldGridCardRecordIndices.flat, DUEL_CARD_SIDE_RECORD_COUNT - 1, sizeof gDuel_abFieldGridCardRecordIndices);   /* empty zones */
+        gDuel_aCardRecords[DUEL_CARD_SIDE_RECORD_COUNT - 1].status.f.flags = 0;
+        gDuel_pActiveSelectionRecord = SIDE_RECORD(2);
+        gDuel_pActiveSelectionRecord->row = 2;
+        gDuel_pActiveSelectionRecord->col = 0;
+        confirm(side, Ehp_Slot((s8)side->hand_cursor_slot));
+        assert(gDuel_bSceneSubStep == 6 && !gDisplayObject_apWorkSlots.slots[2]);
+        assert(gDisplayObject_apWorkSlots.slots[0] == (DisplayObject *)Ehp_Slot(0)->object && Ehp_Slot(0)->selection_order == 1);
+        assert(gDuel_aCardRecords[Ehp_Record(0, 0)].card_id == id0);           /* hand card 0, in hand card 6's place */
+        assert(gDisplayObject_apWorkSlots.slots[1] == (DisplayObject *)Ehp_Slot(9)->object && Ehp_Slot(9)->selection_order == 2);
+        assert(gDuel_aCardRecords[Ehp_Record(0, 9)].card_id == id15);
         assert(Ehp_Get(0, 0) < 0 && Ehp_Get(0, 15) < 0 && Ehp_Count(0) == 21);
 
         /* No mark: the card under the cursor, in the window. */
         player_hand(23);
         side = hand_record();
-        side->field_0E = 9;
+        side->hand_cursor_slot = 9;
         for (k = 0; k < 6; k++) press(0, 0, PAD_RIGHT);
-        side->field_0E = 2;
+        side->hand_cursor_slot = 2;
         assert(Ehp_Cursor() == 8 && confirm_has_monster(side));
         confirm(side, Ehp_Slot(2));
-        assert(D_800E9EF0[0] == (DisplayObject *)Ehp_Slot(2)->object && !D_800E9EF0[1]);
+        assert(gDisplayObject_apWorkSlots.slots[0] == (DisplayObject *)Ehp_Slot(2)->object && !gDisplayObject_apWorkSlots.slots[1]);
         assert(Ehp_Get(0, 8) < 0 && Ehp_Count(0) == 22);
         provided->set_hand_limits(NULL);
         memset(S.xhand, -1, sizeof S.xhand);
@@ -1379,36 +1380,36 @@ int main(void)
         player_hand(23);
         assert(Ehp_Discard() && S.discard == DISCARD_PANEL_IN && S.discard_left == 17);
         assert(S.layout == EHP_VIEW && S.view == 0 && S.xslot[4].object);
-        D_8009B162 = 0;
+        gDuel_wDisplayTransitionFlags = 0;
         assert(Ehp_Discard() && S.discard == DISCARD_PICK);
         side = hand_record();
         for (k = 0; k < 17; k++) {
-            gInput_wPad1Pressed = PAD_UP;
+            gInput_awPadPressed[0] = PAD_UP;
             assert(Ehp_Discard());
-            gInput_wPad1Pressed = 0;
-            gInput_wPad1Repeat = PAD_RIGHT;
+            gInput_awPadPressed[0] = 0;
+            gInput_awPadRepeat[0] = PAD_RIGHT;
             assert(Ehp_Discard());
-            gInput_wPad1Repeat = 0;
+            gInput_awPadRepeat[0] = 0;
         }
-        assert(side->field_15 == 17 && S.view == 8 && S.mark[16] == 17 && !S.mark[17]);
-        gInput_wPad1Pressed = PAD_UP;                               /* no more than 17 */
+        assert(side->ordered_pick_count == 17 && S.view == 8 && S.mark[16] == 17 && !S.mark[17]);
+        gInput_awPadPressed[0] = PAD_UP;                               /* no more than 17 */
         Ehp_Discard();
-        gInput_wPad1Pressed = 0;
-        assert(side->field_15 == 17 && !S.mark[18]);
+        gInput_awPadPressed[0] = 0;
+        assert(side->ordered_pick_count == 17 && !S.mark[18]);
         /* The window back to the start shows the first marks' numbers. */
-        side->field_0E = 0;
+        side->hand_cursor_slot = 0;
         for (k = 0; k < 8; k++) {
-            gInput_wPad1Repeat = PAD_LEFT;
+            gInput_awPadRepeat[0] = PAD_LEFT;
             Ehp_Discard();
         }
-        gInput_wPad1Repeat = 0;
-        assert(S.view == 0 && D_800EA030[2].active_09 == 3 && D_800EA030[2].child && S.xslot[4].active_09 == 10 &&
-               !S.xslot[4].child);
-        gInput_wPad1Pressed = PAD_BUTTON_CONFIRM_MASK;
+        gInput_awPadRepeat[0] = 0;
+        assert(S.view == 0 && gDuelHand_aSlots[2].selection_order == 3 && gDuelHand_aSlots[2].order_marker && S.xslot[4].selection_order == 10 &&
+               !S.xslot[4].order_marker);
+        gInput_awPadPressed[0] = PAD_BUTTON_CONFIRM_MASK;
         Ehp_Discard();
-        gInput_wPad1Pressed = 0;
+        gInput_awPadPressed[0] = 0;
         assert(S.discard == DISCARD_PANEL_OUT);
-        D_8009B162 = 0;
+        gDuel_wDisplayTransitionFlags = 0;
         for (steps = 0; Ehp_Discard(); steps++) assert(steps < 4);
         assert(Ehp_Count(0) == 6 && S.discard == DISCARD_NONE);
         for (k = 0; k < 6; k++) assert(Ehp_Get(0, k) == 17 + k);
@@ -1428,7 +1429,7 @@ int main(void)
         assert(drew("13") && !drew("0") && text_x[drew_at("13")] > 1180 && text_middle[drew_at("13")] > 600);
         for (int i = 0; i < text_count; i++) assert(strncmp(texts[i], "Cards ", 6));
         sig = hint_signature();
-        side->field_0E = 9;
+        side->hand_cursor_slot = 9;
         press(0, 0, PAD_RIGHT);
         assert(hint_signature() != sig);
         overlay_lines();
@@ -1443,7 +1444,7 @@ int main(void)
         /* 40 cards at the end of the window: the largest place there is. */
         player_hand(40);
         side = hand_record();
-        side->field_0E = 9;
+        side->hand_cursor_slot = 9;
         for (int k = 0; k < 30; k++) press(0, 0, PAD_RIGHT);
         assert(S.view == 30);
         overlay_lines();
@@ -1468,12 +1469,12 @@ int main(void)
         provided->set_hand_limits(limits_forty);
         player_hand(23);
         side = hand_record();
-        side->field_0E = 9;
+        side->hand_cursor_slot = 9;
         for (k = 0; k < 6; k++) press(0, 0, PAD_RIGHT);
         press(PAD_UP, PAD_UP, 0);                                   /* hand card 15 */
         assert(provided->hand_slots() == 23 && provided->hand_card(22) == deck[22].id && !provided->hand_card(23));
         assert(provided->hand_mark(15) == 1 && !provided->hand_mark(9));
-        side->field_0E = 2;
+        side->hand_cursor_slot = 2;
         assert(provided->hand_cursor() == 8);
         player_hand(HAND_SIZE);
         assert(provided->hand_slots() == HAND_SIZE && provided->hand_cursor() == 0);
@@ -1482,9 +1483,9 @@ int main(void)
     }
 
     /* The mod's words in the player's language, from a host that has them
-     * (API 31); a host before it keeps them English, as every check above. */
+     * (API 36); a host before it keeps them English, as every check above. */
     {
-        fake_host.api = 31;
+        fake_host.api = 36;
         fake_host.text = fake_text;
         fake_host.picture_point = fake_picture_point;
         provided->set_hand_limits(limits_forty);
@@ -1493,10 +1494,10 @@ int main(void)
         player_hand(23);
         overlay_lines();
         assert(drew("13") && text_x[drew_at("13")] > 213 + 1180 && drew("Fase Principal 1   START: fases"));
-        gInput_wPad1Pressed = PAD_BUTTON_START; step_hand(); gInput_wPad1Pressed = 0;
+        gInput_awPadPressed[0] = PAD_BUTTON_START; step_hand(); gInput_awPadPressed[0] = 0;
         overlay_lines();
         assert(drew("Passar a vez") && !drew("End turn"));
-        gInput_wPad1Pressed = PAD_BUTTON_CIRCLE; step_hand(); gInput_wPad1Pressed = 0;
+        gInput_awPadPressed[0] = PAD_BUTTON_CIRCLE; step_hand(); gInput_awPadPressed[0] = 0;
         S.discard = 1;
         S.discard_left = 3;
         overlay_lines();

@@ -11,7 +11,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from . import bust as bustm, duelist_rules, file_dialogs, pngio, roster, tower, tower_art
+from . import bust as bustm, duelist_rules, file_dialogs, images, pngio, roster, tower, tower_art
 from .tabs import Tab
 from .widgets import ScrolledForm
 
@@ -246,7 +246,7 @@ class TowerTab(Tab):
         box.bind("<<ComboboxSelected>>", lambda e: self._preview())
         ttk.Button(frame, text="Scene", command=lambda: self._insert(f"[scene: {self.stage_scene.get()}]")).grid(
             row=0, column=1, sticky="w", padx=4)
-        ttk.Button(frame, text="Scene PNG...", command=self._scene_png).grid(row=0, column=2, sticky="w")
+        ttk.Button(frame, text="Scene image...", command=self._scene_png).grid(row=0, column=2, sticky="w")
         self.stage_character = tk.StringVar(value="1")
         characters = [str(n) for n in range(1, tower.CHARACTERS + 1) if n not in tower.EMPTY_CHARACTERS]
         box = ttk.Combobox(frame, textvariable=self.stage_character, values=characters, state="readonly", width=6)
@@ -267,7 +267,7 @@ class TowerTab(Tab):
                    command=lambda: self._insert(f"[{self.stage_side.get()}: opponent]")).pack(side="left", padx=4)
         ttk.Button(buttons, text="Nobody", command=lambda: self._insert(f"[{self.stage_side.get()}: none]")).pack(
             side="left")
-        ttk.Button(buttons, text="Character PNG...", command=self._character_png).pack(side="left", padx=4)
+        ttk.Button(buttons, text="Character image...", command=self._character_png).pack(side="left", padx=4)
         self.stage_flip = tk.BooleanVar()
         ttk.Checkbutton(buttons, text="flip", variable=self.stage_flip).pack(side="left")
         # A duelist's bust in one of its expressions (the Duelists tab's Bust).
@@ -387,23 +387,24 @@ class TowerTab(Tab):
         self._insert(f"[{self.stage_side.get()}: {words}]")
 
     def _mod_png(self, title: str):
-        """A PNG for the mod: its path inside the mod's folder, or, from
-        elsewhere, copied into the mod's tower/ when it is saved."""
-        path = file_dialogs.askopenfilename(parent=self, title=title,
-                                            filetypes=[("PNG pictures", "*.png"), ("All files", "*")])
+        """A picture for the mod, kept as a PNG: its path inside the mod's
+        folder, or, from elsewhere, copied into the mod's tower/ when it is
+        saved."""
+        path = file_dialogs.askopenfilename(parent=self, title=title, filetypes=images.filetypes())
         if not path or self.project is None:
             return None
         return self.use_png(path)
 
     def use_png(self, path):
         try:
-            data = Path(path).read_bytes()
-            pngio.decode(data)
+            raw = Path(path).read_bytes()
+            png = images.kind(raw) == "PNG"
+            data = images.read_png(path)       # a PNG, or another picture made one
         except (OSError, pngio.PngError) as problem:
             messagebox.showerror("Picture", f"{path} cannot be used: {problem}", parent=self)
             return None
         source = getattr(self.project, "source_dir", None)
-        if source:
+        if source and png and Path(path).suffix.lower() == ".png":   # a PNG already in the mod stays where it is
             try:
                 return Path(path).resolve().relative_to(Path(source).resolve()).as_posix()
             except ValueError:

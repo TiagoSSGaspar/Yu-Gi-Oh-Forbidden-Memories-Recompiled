@@ -89,6 +89,24 @@ def darwin_program_dir_cases(out, compiler, flags):
     return 4
 
 
+def game_function(out, source, signature, prologue, name):
+    """One game function cut out of the grouped unit that holds it (upstream
+    folds small units into large ones a host cannot compile whole), as
+    CMakeLists.txt's memories_game_text does: `prologue`, then the
+    definition that starts with `signature` through its closing brace."""
+    text = (ROOT / source).read_text(encoding="utf-8").replace("\r\n", "\n")
+    start = text.index(signature)
+    depth, at = 0, text.index("{", start)
+    for at in range(at, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[at], 0)
+        if depth == 0:
+            break
+    path = out / f"{name}.c"
+    path.write_text(f"/* From {source} (test_native.py, game_function). */\n{prologue}{text[start:at + 1]}\n",
+                    encoding="utf-8")
+    return str(path.relative_to(ROOT)).replace("\\", "/")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sanitize", action="store_true")
@@ -112,6 +130,10 @@ def main():
     ]
     if args.sanitize:
         flags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
+    rand_get_interval = game_function(out, "src/game/util.c", "s32 Rand_GetInterval(",
+                                      '#include "types.h"\n#include "psyq/rand.h"\n', "rand_get_interval")
+    util_compare_s16 = game_function(out, "src/game/duel_scene.c", "int Util_CompareS16(",
+                                     '#include "types.h"\n', "util_compare_s16")
     cases = [
         ("state-requests", ["tests/pc/state_requests_test.c", "src/pc/guest/state_requests.c"], [], [None]),
         ("ot-chain", ["tests/pc/ot_chain_test.c"], [], [None]),
@@ -208,6 +230,21 @@ def main():
             [None],
         ),
         (
+            # A start state from another process frees no block only a static
+            # holds, once those blocks are on the host heap (issue #573).
+            "state-host-heap",
+            [
+                "tests/pc/state_host_heap_test.c",
+                "src/pc/guest/translated_state_memory.c",
+                "src/pc/guest/translated_state_symbols.c",
+                "src/pc/guest/translated_runtime.c",
+                "src/pc/guest/state_io.c",
+                "src/pc/memory.c",
+            ],
+            [],
+            [None],
+        ),
+        (
             "state-io",
             ["tests/pc/state_io_test.c", "src/pc/guest/state_io.c"],
             [],
@@ -238,8 +275,8 @@ def main():
                 "tests/pc/core_test.c",
                 "src/pc/memory.c",
                 "src/pc/rng.c",
-                "src/game/rand_get_interval.c",
-                "src/game/util_compare_s16.c",
+                rand_get_interval,
+                util_compare_s16,
             ],
             ["-Drand=Memories_Rand", "-Dsrand=Memories_Srand"],
             [None],
@@ -321,7 +358,7 @@ def main():
             # The mixer's golden stream (CMakeLists.txt pc_spu_mix): the
             # same digests on Apple Clang for arm64, with the game's -fwrapv.
             "spu-mix",
-            ["tests/pc/spu_mix_test.c", "src/pc/audio/spu.c"],
+            ["tests/pc/spu_mix_test.c", "src/pc/audio/spu.c", "src/pc/audio/spu_reverb.c"],
             ["-O2", "-fwrapv"],
             [None],
         ),
@@ -348,7 +385,7 @@ def main():
             # to the decompiled game unit in the core test.
             unit_flags = (
                 extra
-                if name != "core" or source == "src/game/rand_get_interval.c"
+                if name != "core" or source == rand_get_interval
                 else []
             )
             subprocess.run(
@@ -448,6 +485,9 @@ def main():
         "-Wno-language-extension-token",
         "-Wno-gnu-folding-constant",
         "-Wno-pointer-to-int-cast",
+        # The headers upstream grouped bring Psy-Q's old declarations (CMakeLists.txt, MEMORIES_GAME_HEADER_WARNINGS).
+        "-Wno-strict-prototypes",
+        "-Wno-incompatible-library-redeclaration",
         "-DMEMORIES_PC",
         "-fms-extensions",
         "-isysroot",

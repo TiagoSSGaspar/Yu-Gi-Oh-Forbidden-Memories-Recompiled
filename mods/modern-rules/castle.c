@@ -15,18 +15,32 @@
 #include "types.h"
 #include "game/duel_card.h"
 #include "game/duel_card_layout.h"
-#include "game/duel_card_display_state.h"
-#include "game/duel_deck_card.h"
-#include "game/duel_display.h"
+#include "game/duel_scene.h"
 #include "game/duel_grid.h"
-#include "game/duel_scene_state.h"
-#include "game/duel_selection_layout.h"
 #define D_8009B360_AS_SIDE_ARRAY
-#include "game/duel_side_state.h"
-#include "unmatched.h"
+#include "game/ai_script.h"
+#include "game/duel_session_controls.h"
+#include "game/ai.h"
+#include "game/main.h"
+#include "game/file_transfer.h"
+#include "game/duel_effect_object_pool.h"
+#include "game/main_mode_state.h"
+#include "game/build_deck.h"
+#include "game/duel_effect_text.h"
+#include "game/text_stream_commands.h"
+#include "game/game_over.h"
+#include "game/mem_card.h"
+#include "game/model.h"
+#include "game/movie_pipeline.h"
+#include "game/display_asset_banks.h"
+#include "game/paired_player_name_glyphs.h"
+#include "game/sound.h"
+#include "game/direct_polygon_renderers.h"
+#include "game/shared_primitive_renderers.h"
 #include "castle.h"
 #include "spells.h"
 #include "state.h"
+#include "../extra-hand-plays/game_views.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -46,11 +60,11 @@ static unsigned (*next_signature)(void);
 
 static int on(void) { return host && host->applied(host) && host->setting(host, "dark_castle", 1); }
 static int deck_of(DuelCardRecord *card) { return card->data ? (u8)((DuelDeckCardRecord *)card->data)->deck_index : 0xFF; }
-static int turns(int side) { return D_800E9FF0[side].rank.turns_taken; }
+static int turns(int side) { return gDuel_aSideStates[side].rank.turns_taken; }
 
 static int lit(int side, int r)
 {
-    return C.lit_record[side] == r && C.lit_deck[side] == deck_of(&D_801A7AD8[r]) && C.lit_turn[side] <= turns(side);
+    return C.lit_record[side] == r && C.lit_deck[side] == deck_of(&gDuel_aCardRecords[r]) && C.lit_turn[side] <= turns(side);
 }
 
 /* The side's face-up castle still dark, or -1. */
@@ -59,8 +73,8 @@ static int dark_castle(int side)
     int col;
     for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++) {
         int r = MONSTER_RECORD(side, col);
-        DuelCardRecord *card = &D_801A7AD8[r];
-        if ((card->flags & DUEL_CARD_FLAG_OCCUPIED) && !(card->flags & DUEL_CARD_FLAG_FACE_DOWN) &&
+        DuelCardRecord *card = &gDuel_aCardRecords[r];
+        if ((card->status.f.flags & DUEL_CARD_FLAG_OCCUPIED) && !(card->status.f.flags & DUEL_CARD_FLAG_FACE_DOWN) &&
             card->card_id == DARK_CASTLE && !lit(side, r))
             return r;
     }
@@ -74,15 +88,15 @@ int Castle_Hides(int r)
     side = r / DUEL_CARD_SIDE_RECORD_COUNT;
     at = r % DUEL_CARD_SIDE_RECORD_COUNT;
     if (at < DUEL_FIELD_ROW_SIZE || at >= 2 * DUEL_FIELD_ROW_SIZE) return 0;
-    if (!(D_801A7AD8[r].flags & DUEL_CARD_FLAG_OCCUPIED) || D_801A7AD8[r].card_id == DARK_CASTLE) return 0;
+    if (!(gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) || gDuel_aCardRecords[r].card_id == DARK_CASTLE) return 0;
     return dark_castle(side) >= 0;
 }
 
 int Castle_Refuses(int row, int col)
 {
-    int side = D_8009B1D5 & 1;
+    int side = gDuel_bActiveSide & 1;
     if (row != THEIR_ROW || col < 0 || col >= DUEL_FIELD_ROW_SIZE) return 0;
-    return Castle_Hides(D_800907D8[row * DUEL_FIELD_ROW_SIZE + col + side * DUEL_FIELD_SIDE_GRID_SLOT_COUNT]);
+    return Castle_Hides(gDuel_abFieldGridCardRecordIndices.flat[row * DUEL_FIELD_ROW_SIZE + col + side * DUEL_FIELD_SIDE_GRID_SLOT_COUNT]);
 }
 
 /* Swords of Revealing Light: the side whose turn it is lights the other
@@ -91,22 +105,22 @@ static void effect(MemoriesModEvent *e)
 {
     int side, r;
     if (e->phase != MEMORIES_AFTER || e->c || e->a != SWORDS || !on()) return;
-    side = !(D_8009B1D5 & 1);
+    side = !(gDuel_bActiveSide & 1);
     if ((r = dark_castle(side)) < 0) return;
     C.lit_record[side] = (s8)r;
-    C.lit_deck[side] = (u8)deck_of(&D_801A7AD8[r]);
+    C.lit_deck[side] = (u8)deck_of(&gDuel_aCardRecords[r]);
     C.lit_turn[side] = (u8)turns(side);
 }
 
 /* The line while the player's attack aims into the dark. */
-static const char *T(const char *english) { return host->api >= 31 ? host->text(host, english) : english; }
+static const char *T(const char *english) { return host->api >= 36 ? host->text(host, english) : english; }
 static int aiming_dark(void)
 {
     DuelSelectionRecord *target;
-    if ((gDuel_wSceneStateFlags & SCENE_MASK) != SCENE_FIELD || (D_8009B174 & 0xF) != FIELD_TARGETING ||
-        (D_8009B1D5 & 1) || D_8009B360[0] >= 0)
+    if ((gDuel_wSceneStateFlags & SCENE_MASK) != SCENE_FIELD || (gDuel_bSceneSubStep & 0xF) != FIELD_TARGETING ||
+        (gDuel_bActiveSide & 1) || gDuel_bSide0ControllerSelector[0] >= 0)
         return 0;
-    target = (DuelSelectionRecord *)(D_800E9F10 + 3 * DUEL_SELECTION_RECORD_SIZE);
+    target = &gDuel_abSelectionSides[0].records[3];
     return Castle_Refuses(target->row, target->col);
 }
 static void overlay(void)
@@ -118,7 +132,7 @@ static void overlay(void)
     text = T("In the dark: it cannot be attacked");
     host->overlay_size(host, &width, &height, &scale);
     if (scale < 1) scale = 1;
-    if (host->api >= 31) {
+    if (host->api >= 36) {
         host->picture_point(host, 160, 34, &cx, &cy);
     } else {
         cx = width / 2;
@@ -145,7 +159,7 @@ static void draw_field(void)
     u8 dark[DUEL_CARD_RECORD_COUNT];
     int r, any = 0;
     for (r = 0; r < DUEL_CARD_RECORD_COUNT; r++) {
-        DuelCardDisplayObject *object = (DuelCardDisplayObject *)D_801A7AD8[r].object;
+        DuelCardDisplayObject *object = (DuelCardDisplayObject *)gDuel_aCardRecords[r].object;
         dark[r] = 0;
         int aimed = Spells_Aimed(r);
         if (!object || (!aimed && !Castle_Hides(r)) ||
@@ -160,7 +174,7 @@ static void draw_field(void)
     ((void (*)(void))original_draw)();
     if (!any) return;
     for (r = 0; r < DUEL_CARD_RECORD_COUNT; r++)
-        if (dark[r]) ((DuelCardDisplayObject *)D_801A7AD8[r].object)->color = saved[r];
+        if (dark[r]) ((DuelCardDisplayObject *)gDuel_aCardRecords[r].object)->color = saved[r];
 }
 
 int Castle_Install(const MemoriesModHost *from, MemoriesMod *mod)

@@ -2,7 +2,7 @@
 rem build-mod.bat: build a Memories code mod (every .c in its folder) into its
 rem objects. Double-click it, or drag the mod's folder onto it, or run it:
 rem
-rem     build-mod.bat my-mod                  the objects: my-mod\NAME.o, NAME.x86_64-windows.o, NAME.aarch64-translated.o
+rem     build-mod.bat my-mod                  the objects: my-mod\NAME.o, NAME.x86_64-windows.o, NAME.x86_64-linux.o, NAME.aarch64-translated.o
 rem     build-mod.bat my-mod --target i386    anything after the folder goes to tools\build_mod.py
 rem     build-mod.bat --setup                 only fetch the tools (below), then stop
 rem
@@ -167,9 +167,9 @@ echo Usage: build-mod.bat MOD_FOLDER [build_mod.py options]
 echo        build-mod.bat --setup
 echo.
 echo Builds the code mod in MOD_FOLDER (its mod.json and .c files) for the 32-bit
-echo games (NAME.o), the 64-bit Windows game (NAME.x86_64-windows.o) and the
-echo Android app (NAME.aarch64-translated.o), next to the mod's files. Options
-echo after the folder go to tools\build_mod.py (--target, --out, ...). With no
+echo games (NAME.o), the 64-bit Windows and Linux games (NAME.x86_64-windows.o,
+echo NAME.x86_64-linux.o) and the Android app (NAME.aarch64-translated.o), next
+echo to the mod's files. Options after the folder go to tools\build_mod.py (--target, --out, ...). With no
 echo folder it asks, so you can double-click it or drag a folder onto it.
 echo.
 echo First run: downloads Python %PYTHON_VERSION% (about %PYTHON_MEGABYTES% MB, from python.org) and

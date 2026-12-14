@@ -7,15 +7,16 @@
  * plays as before. */
 #include "hand_internal.h"
 #define D_8009B360_AS_SIDE_ARRAY
-#include "game/duel_side_state.h"
-#include "game/duel_scene_state.h"
+#include "game/duel_scene.h"
+#include "game/ai_script.h"
+#include "game/duel_session_controls.h"
 #include "game/input.h"
 
 #define STATE_DRAW 2
 
 static ExtraHandPhases phases;
 
-static int human(void) { return D_8009B360[D_8009B1D5] < 0; }
+static int human(void) { return gDuel_bSide0ControllerSelector[gDuel_bActiveSide] < 0; }
 
 void Ehp_SetPhases(ExtraHandPhases fn) { phases = fn; }
 int Ehp_Phases(void) { return phases && phases() && human(); }
@@ -27,7 +28,7 @@ int Ehp_PhaseItems(int field, int items[2])
 {
     int n = 0;
     if (field) {
-        if (Ehp_Count(D_8009B1D5) > 0) items[n++] = PHASE_MAIN2;
+        if (Ehp_Count(gDuel_bActiveSide) > 0) items[n++] = PHASE_MAIN2;
     } else if (S.main2 != 2) {
         items[n++] = PHASE_BATTLE;
     }
@@ -41,7 +42,7 @@ int Ehp_PhaseItems(int field, int items[2])
 int Ehp_PhaseMenu(int field)
 {
     int items[2], n = Ehp_PhaseItems(field, items), item;
-    u16 pressed = gInput_wPad1Pressed;
+    u16 pressed = gInput_awPadPressed[0];
     if (!S.menu) {
         if (!(pressed & PAD_BUTTON_START)) return 0;
         S.menu = 1;

@@ -7,7 +7,8 @@
  * (src/game/mem_card_dialog_runtime.c). On the port those two hand the
  * request to this menu instead: the player picks a slot with the pad (or hovers and clicks it with the
  * mouse, SaveMenu_Pointer), is
- * asked before an existing save is overwritten, and the poll returns what
+ * asked before an existing save is overwritten (or deleted: Triangle, in the
+ * Save game list, asks "Delete this save?"), and the poll returns what
  * the card dialog would have: 1 done, 2 failed, 3 cancelled.
  *
  * The menu is drawn in the port's overlay (hud.c calls SaveMenu_Draw), so
@@ -16,7 +17,7 @@
 #include "save_slots.h"
 #include "pc/platform/menu.h"
 
-/* The dialog steps of the retail table D_80090F9C. */
+/* The dialog steps of the retail table gMemCardDialog_apfnSteps. */
 enum {
     SAVE_MENU_LOAD = 0,            /* load the player's save */
     SAVE_MENU_LOAD_PAIR = 1,       /* load one side of a two-player trade or duel */
@@ -26,6 +27,7 @@ enum {
 
 /* Pad bits as the game reads them (src/game/input.h). */
 enum {
+    SAVE_MENU_PAD_TRIANGLE = 0x10, /* the Save game list: delete a save */
     SAVE_MENU_PAD_CANCEL = 0x20,   /* circle */
     SAVE_MENU_PAD_CONFIRM = 0x40,  /* cross */
     SAVE_MENU_PAD_START = 0x800,

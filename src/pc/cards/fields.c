@@ -3,6 +3,7 @@
  * renderer can select it independently of the rules it gives monsters. */
 #include "fields.h"
 #include "pc/compat/fs.h"
+#include "pc/guest/state.h"
 #include "pc/mods/json.h"
 #include "pc/mods/mods.h"
 #include "pc/platform/paths.h"
@@ -174,7 +175,7 @@ void Fields_Start(int field)
     Fields_Activate(field);
     active_pending = 0;
 }
-/* func_80024DC8 (a new duel's common setup, every entry point) calls this
+/* Main_StartDuel (a new duel's common setup, every entry point) calls this
  * the moment it resets gDuel_bTerrain: the field bank otherwise has no
  * signal that a new duel even started, and active_field would carry a
  * previous duel's field (even its id, were a later mod to reuse it).
@@ -204,6 +205,30 @@ void Fields_Observe(void)
         return;
     }
     Fields_ResetActive();
+}
+
+/* The retail game stores only gDuel_bTerrain, which is deliberately the
+ * carrier package for an added field.  Keep the logical id in the native
+ * state too, otherwise a restored state has the right floor geometry but
+ * loses its field's rules, name and texture bank.  active_pending goes with
+ * it: a state made while a change_field is still playing its terrain effect
+ * resumes that effect, and its commit is the field's own (Fields_Observe).
+ * In any other state it is 0, so the next retail terrain effect clears the
+ * field. */
+void Fields_State(MemoriesState *state)
+{
+    int saved[2] = {active_field, active_pending};
+    MemoriesStateField field = {saved, sizeof(saved)};
+    if (!Memories_StateLoading(state)) {
+        Memories_StateChunk(state, "fields", &field, 1);
+        return;
+    }
+    Fields_ResetActive(); /* Old states have no chunk; never retain live state. */
+    if (Memories_StateChunk(state, "fields", &field, 1) && saved[0] >= 1 && Fields_Declared(saved[0])) {
+        active_field = saved[0];
+        active_pending = saved[1] != 0;
+        TexturePack_SelectGroup(saved[0] > FIELDS_RETAIL ? (unsigned)saved[0] : 0);
+    }
 }
 int Fields_Carrier(int field) { return field <= FIELDS_RETAIL ? field : 1 + (field - FIELDS_RETAIL - 1) % FIELDS_RETAIL; }
 int Fields_UnmirrorCentre(void)

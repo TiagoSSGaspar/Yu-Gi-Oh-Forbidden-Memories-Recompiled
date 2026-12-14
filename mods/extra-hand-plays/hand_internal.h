@@ -4,10 +4,10 @@
  * past five cards (big_hand.c). */
 #include "types.h"
 #include "game/card_constants.h"
-#include "game/duel_hand.h"
-#include "game/duel_selection_layout.h"
+#include "game/duel_scene.h"
 #include "pc/mods/modapi.h"
 #include "extra_hand_plays.h"
+#include "game_views.h"
 
 /* Hand cards (0 up) are the side's hand, up to a whole deck; screen slots
  * (0 to 9) are what is drawn of it: screen slot i shows hand card S.view + i. */
@@ -44,7 +44,7 @@ typedef struct {
     u8 view;      /* the hand card on screen slot 0: the window's first (the player's only; 0 for the CPU) */
     u8 mark[EHP_HAND]; /* the player's marks by hand card: 0 none, else the order marked */
     s8 xhand[2][EHP_EXTRA]; /* each side's hand cards past the fifth: combined deck indices, packed, -1 empty */
-    DuelHandSlot xslot[EHP_BORROWED]; /* screen slots past the fifth, as D_800EA030 for the five */
+    DuelHandSlot xslot[EHP_BORROWED]; /* screen slots past the fifth, as gDuelHand_aSlots for the five */
 } EhpState;
 
 extern EhpState ehp_state;
@@ -61,7 +61,7 @@ s8 Ehp_Get(int side, int card);     /* the deck index of a hand card, -1 empty *
 void Ehp_Set(int side, int card, s8 deck_index);
 DuelHandSlot *Ehp_Slot(int slot);   /* a screen slot, for the side whose turn it is */
 const void *Ehp_ScreenSlot(int slot);   /* the same, NULL past the slots laid out */
-int Ehp_Record(int side, int slot); /* a screen slot's D_801A7AD8 record */
+int Ehp_Record(int side, int slot); /* a screen slot's gDuel_aCardRecords record */
 void Ehp_SetupRecord(int record, int deck_index);
 int Ehp_LayoutX(int slot, int count); /* the slot's x on the panel, laid out for `count` cards */
 void Ehp_Pack(int side);            /* cards past the fifth into empty slots of the five, in order */

@@ -371,6 +371,7 @@ typedef struct Sound {
     int kind, id, mod;
     int loop;
     uint32_t loop_start;
+    uint32_t loop_end;      /* a looping sound jumps back to loop_start on reaching this frame (clip.count: the file's end) */
     int gain;               /* Q12, from "volume" */
     const char *mod_id;     /* the mod's, alive until exit */
 } Sound;
@@ -538,7 +539,7 @@ void AudioReplace_MusicLevel(int left, int right, int full)
 static void play_sfx(const Sound *sound, int volume, int pan, int again)
 {
     int left, right, tries, channel = 0;
-    /* The driver's own pan law (func_8004803C): one side falls off
+    /* The driver's own pan law (SD_StartSoundEffectVoice): one side falls off
      * linearly as the sound moves to the other. */
     volume = volume < 0 ? 0 : volume > 255 ? 255 : volume;
     left = right = volume * GAIN_ONE / 255;
@@ -633,7 +634,7 @@ void AudioReplace_Reset(int id)
     music_sound = xa_sound = NULL;
     music_muted = 0;
     xa_mute_on = 0;
-    if (id >= 0) music_start(id & 0xFFFF, 0);
+    if (id >= 0) music_start(id & 0xFFFF, 1); /* traced: a load's restart shows in MEMORIES_TRACE=mods */
     block_clock(0, &previous);
 }
 
@@ -659,7 +660,7 @@ static Sound *load_entry(const char *directory, int kind, const JsonValue *value
 {
     const char *file = NULL;
     char path[PATH_MAX_], why[160];
-    long volume = 100, loop_start = 0;
+    long volume = 100, loop_start = 0, loop_end = 0;
     int loop = kind == AUDIO_MUSIC;
     unsigned char *data;
     size_t size = 0;
@@ -670,6 +671,7 @@ static Sound *load_entry(const char *directory, int kind, const JsonValue *value
         file = Json_String(Json_Member(value, "file"), NULL);
         loop = Json_Bool(Json_Member(value, "loop"), loop);
         loop_start = Json_Number(Json_Member(value, "loop_start"), 0);
+        loop_end = Json_Number(Json_Member(value, "loop_end"), 0);
         volume = Json_Number(Json_Member(value, "volume"), 100);
     }
     if (!file || !*file) {
@@ -680,8 +682,8 @@ static Sound *load_entry(const char *directory, int kind, const JsonValue *value
         snprintf(error, error_size, "audio %s %s: %s is outside the mod", kind_names[kind], key, file);
         return NULL;
     }
-    if (volume < 0 || volume > VOLUME_MAX || loop_start < 0) {
-        snprintf(error, error_size, "audio %s %s: volume is 0-%d, loop_start not negative", kind_names[kind], key,
+    if (volume < 0 || volume > VOLUME_MAX || loop_start < 0 || loop_end < 0) {
+        snprintf(error, error_size, "audio %s %s: volume is 0-%d, loop_start and loop_end not negative", kind_names[kind], key,
                  VOLUME_MAX);
         return NULL;
     }
@@ -706,6 +708,11 @@ static Sound *load_entry(const char *directory, int kind, const JsonValue *value
     sound->kind = kind;
     sound->loop = loop;
     sound->loop_start = (uint32_t)loop_start < sound->clip.count ? (uint32_t)loop_start : 0;
+    /* loop_end 0, or past the end of the file, is the file's end; one at or before the loop's start leaves no loop to play,
+     * so it is ignored too. */
+    sound->loop_end = loop_end > 0 && (uint32_t)loop_end < sound->clip.count && (uint32_t)loop_end > sound->loop_start
+                          ? (uint32_t)loop_end
+                          : sound->clip.count;
     sound->gain = (int)(volume * GAIN_ONE / 100);
     return sound;
 }
@@ -964,7 +971,7 @@ void AudioReplace_MixFrame(int out[6])
         bus = i == CHANNEL_MUSIC ? 0 : i == CHANNEL_XA ? 4 : 2;
         out[bus] += frame[0] * mix_gain[i][0] / GAIN_ONE;
         out[bus + 1] += frame[1] * mix_gain[i][1] / GAIN_ONE;
-        if (++channel->position >= sound->clip.count) {
+        if (++channel->position >= (sound->loop ? sound->loop_end : sound->clip.count)) {
             if (sound->loop) channel->position = sound->loop_start;
             else channel->sound = NULL;
         }

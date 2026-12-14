@@ -44,6 +44,12 @@ static const SettingInfo info[SET_COUNT] = {
     /* 1: the Build Deck's chest has one row for a card and its variants, L3 and R3 stepping through them
      * (build_deck_fold.h). Nothing differs while no mod adds a variant. */
     [SET_BUILD_DECK_FOLD_VARIANTS] = {"build_deck_fold_variants", NULL, "MEMORIES_BUILD_DECK_FOLD_VARIANTS", NULL, 1, 0, 1},
+    /* Game > Skip the intro movie: the title opens at once at start, and stays open when nobody presses a button
+     * (title_screen.c), as with a mod's "skip_intro". */
+    [SET_SKIP_INTRO] = {"skip_intro", NULL, "MEMORIES_SKIP_INTRO", NULL, 0, 0, 1},
+    /* Audio > Campaign music in Free Duel: a duel from the Free Duel grid plays
+     * the song the opponent's campaign duel does (free_duel/campaign_music.c). */
+    [SET_CAMPAIGN_DUEL_MUSIC] = {"campaign_duel_music", NULL, "MEMORIES_CAMPAIGN_DUEL_MUSIC", NULL, 0, 0, 1},
     /* Help > updates (update_check.h): look for a newer release at start
      * (on unless the player turns it off: it only tells, never installs)
      * and count pre-releases as newer. */
@@ -118,6 +124,9 @@ static const SettingInfo info[SET_COUNT] = {
     [SET_WINDOW_Y] = {"window_y", NULL, "MEMORIES_WINDOW_Y", NULL, -1, -16384, 16384},
     /* 0 the console's Gaussian filter, 1 a sharper cubic (SpuInterpolation). */
     [SET_AUDIO_INTERPOLATION] = {"audio_interpolation", NULL, "MEMORIES_AUDIO_INTERPOLATION", NULL, 0, 0, 1},
+    /* Audio > Reverb: 1 the console's reverb on the music (spu_reverb.h), 0
+     * the dry mix the port had before it. */
+    [SET_AUDIO_REVERB] = {"audio_reverb", NULL, "MEMORIES_AUDIO_REVERB", NULL, 1, 0, 1},
     /* Pixels drawn per VRAM word each way (soft_gpu.h, SoftGpu_SetScale): 1 is the console's. */
     [SET_INTERNAL_SCALE] = {"internal_scale", NULL, "MEMORIES_INTERNAL_SCALE", NULL, 1, 1, 8},
     /* 1: Game > Deck slots and F6 keep and switch decks (src/pc/saves/deck_menu.c). */
@@ -512,12 +521,17 @@ int Settings_InReplay(SettingId id)
     case SET_CARD_DROPS: case SET_DECK_SLOTS: case SET_CHEAT_LIFE_POINTS: case SET_CHEAT_SHOW_HAND:
     case SET_CHEAT_FREE_SPENDING: case SET_CARD_BROWSE: case SET_JP_BUTTONS: case SET_LANGUAGE:
     case SET_LIBRARY_ALL_CARDS: case SET_LIBRARY_FOLD_VARIANTS: case SET_BUILD_DECK_FOLD_VARIANTS:
-    case SET_CARD_PASSWORDS: case SET_OPPONENT_NAME:
+    case SET_CARD_PASSWORDS: case SET_OPPONENT_NAME: case SET_SKIP_INTRO: case SET_CAMPAIGN_DUEL_MUSIC:
     case SET_ASPECT: case SET_DUEL_HUD_EDGES: case SET_HD_TEXT:
         return 1;
     default:
         return 0;
     }
+}
+
+int Settings_Default(SettingId id)
+{
+    return id >= 0 && id < SET_COUNT ? info[id].def : 0;
 }
 
 int Settings_IdForKey(const char *key)

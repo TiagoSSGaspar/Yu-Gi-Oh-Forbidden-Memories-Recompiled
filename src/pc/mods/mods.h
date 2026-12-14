@@ -116,6 +116,10 @@ int Mods_ModuleMips(int mod);
 void Mods_HoldModuleNotes(int hold);
 /* The mods' rand seed (mod_libc.c), its size in *size: save states carry it. */
 void *Mods_RandSeed(unsigned *size);
+/* The mods' random sequence itself (mod_libc.c): what a code mod's rand is,
+ * and what a script's yfm.random draws from (lua_yfm.c). */
+int Mods_ModRand(void);
+void Mods_ModSrand(unsigned seed);
 
 int Mods_Count(void);
 const char *Mods_Id(int mod);
@@ -546,6 +550,8 @@ int Mods_RuntimeOption(int mod, int option);
  * pack, whose parts may follow the setting, is loaded again. */
 void Mods_OptionChanged(int mod, int option);
 unsigned Mods_CodeHash(int mod);
+/* Its Lua script's bytes, the same on every target; 0 without one. */
+unsigned Mods_ScriptHash(int mod);
 unsigned Mods_Signature(void);
 
 /* A replay's mod set (notes/replays.md, Mods). The port's alone (recorder.c; none of it is lent to mods,

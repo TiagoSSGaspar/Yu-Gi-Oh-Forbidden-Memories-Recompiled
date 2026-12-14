@@ -6,7 +6,7 @@
  * without when find gives NULL. */
 
 /* One more of a standing monster: where on the field (the field's own units,
- * as D_800908A0 gives the zones) and its turn from the monster's own
+ * as gDuel_aCardSlotGroundPositions gives the zones) and its turn from the monster's own
  * facing (MODEL_ANGLE_FULL_TURN is a whole turn). */
 typedef struct {
     short x, z, yaw;

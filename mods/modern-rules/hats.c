@@ -9,7 +9,7 @@
  * hat by its zone, as Kaiba does: a decoy dies with no damage, the monster
  * fights as itself.
  * - The decoys are made from the trap's own deck card, spent as it sprang
- *   (func_80024D34, as the ritual makes a card): it holds the hats' picture,
+ *   (Duel_SetupFieldCardFromDeck, as the ritual makes a card): it holds the hats' picture,
  *   so a decoy turned over shows hats, never the monster hidden.
  * - A decoy does nothing: it does not attack or change its position
  *   (DuelCard_CanActThisTurn), fuses with nothing and takes no equip
@@ -20,20 +20,33 @@
 #include "types.h"
 #include "game/display_object.h"
 #include "game/display_object_work_slots.h"
-#include "game/duel_apply_card_object_flags.h"
+#include "game/duel_scene.h"
 #include "game/duel_card.h"
-#include "game/duel_card_can_act_this_turn.h"
 #include "game/duel_card_layout.h"
-#include "game/duel_card_record_lifecycle.h"
-#include "game/duel_deck_card.h"
-#include "game/duel_side_state.h"
-#include "game/duel_trap_resolution.h"
+#include "game/ai_script.h"
+#include "game/duel_session_controls.h"
 #include "game/sound.h"
 #include "pc/cards/monster_effects_duel.h"
-#include "unmatched.h"
+#include "game/ai.h"
+#include "game/main.h"
+#include "game/file_transfer.h"
+#include "game/duel_effect_object_pool.h"
+#include "game/main_mode_state.h"
+#include "game/build_deck.h"
+#include "game/duel_effect_text.h"
+#include "game/text_stream_commands.h"
+#include "game/game_over.h"
+#include "game/mem_card.h"
+#include "game/model.h"
+#include "game/movie_pipeline.h"
+#include "game/display_asset_banks.h"
+#include "game/paired_player_name_glyphs.h"
+#include "game/direct_polygon_renderers.h"
+#include "game/shared_primitive_renderers.h"
 #include "hats.h"
 #include "spells.h"
 #include "state.h"
+#include "../extra-hand-plays/game_views.h"
 #include <string.h>
 
 #define T (gModernRules_State.hats)
@@ -55,7 +68,7 @@ static int card_id(const char *identity, int *cached)
 static int is_hats(int id) { return id > 0 && id == card_id("modern-rules:magical_hats:1", &hats_id); }
 int Hats_IsDecoy(int id) { return id > 0 && host && id == card_id("modern-rules:magical_hat:1", &hat_id); }
 
-static int occupied(int r) { return (D_801A7AD8[r].flags & DUEL_CARD_FLAG_OCCUPIED) != 0; }
+static int occupied(int r) { return (gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) != 0; }
 static int deck_of(DuelCardRecord *card) { return card->data ? (u8)((DuelDeckCardRecord *)card->data)->deck_index : 0xFF; }
 static unsigned roll(unsigned n)
 {
@@ -69,13 +82,13 @@ static unsigned roll(unsigned n)
 static s32 select_trap(u8 *attacker)
 {
     s32 sprang = ((s32 (*)(u8 *))original_select)(attacker);
-    if (sprang && on() && D_8009B22A == FAKE_TRAP && D_8009B1B8 < DUEL_CARD_RECORD_COUNT &&
-        is_hats(D_801A7AD8[D_8009B1B8].card_id)) {
-        DisplayObject *attacked = D_800E9EF0[1];
+    if (sprang && on() && gDuel_wSelectedTrapCardId == FAKE_TRAP && gDuel_bSelectedTrapSlot < DUEL_CARD_RECORD_COUNT &&
+        is_hats(gDuel_aCardRecords[gDuel_bSelectedTrapSlot].card_id)) {
+        DisplayObject *attacked = gDisplayObject_apWorkSlots.slots[1];
         T.pending = 1;
-        T.side = (s8)!(D_8009B1D5 & 1);
-        T.trap_deck = (u8)deck_of(&D_801A7AD8[D_8009B1B8]);
-        T.real = (s8)(attacked ? attacked->field_6A : -1);
+        T.side = (s8)!(gDuel_bActiveSide & 1);
+        T.trap_deck = (u8)deck_of(&gDuel_aCardRecords[gDuel_bSelectedTrapSlot]);
+        T.real = (s8)(attacked ? attacked->kind_index.card_record_index : -1);
     }
     return sprang;
 }
@@ -83,15 +96,15 @@ static s32 select_trap(u8 *attacker)
 /* A decoy made on record `r` from the trap's deck card. */
 static void decoy(int r)
 {
-    DuelCardRecord *card = &D_801A7AD8[r];
+    DuelCardRecord *card = &gDuel_aCardRecords[r];
     DuelDeckCardRecord *deck = &gDuel_aDeckCardRecords[T.trap_deck];
     deck->id = (u16)card_id("modern-rules:magical_hat:1", &hat_id);
-    func_80024D34(r, T.trap_deck);
+    Duel_SetupFieldCardFromDeck(r, T.trap_deck);
     card->card_id = (s16)deck->id;
-    card->flags = (u16)((card->flags | DUEL_CARD_FLAG_OCCUPIED | DUEL_CARD_FLAG_FACE_DOWN |
+    card->status.f.flags = (u16)((card->status.f.flags | DUEL_CARD_FLAG_OCCUPIED | DUEL_CARD_FLAG_FACE_DOWN |
                          DUEL_CARD_FLAG_DEFENSE_POSITION) & ~DUEL_CARD_FLAG_USED_THIS_TURN);
     card->stat_modifier = card->defense_modifier = 0;
-    if (card->object) Duel_ApplyCardObjectFlags((DuelCardDisplayObject *)card->object);
+    if (card->object) Duel_ApplyCardObjectFlags(card->object);
     T.decoy[T.decoy_count++] = (s8)r;
 }
 
@@ -112,9 +125,9 @@ static void raise(void)
         Spells_Move(real, at[j]);
         real = at[j];
     }
-    card = &D_801A7AD8[real];
-    card->flags |= DUEL_CARD_FLAG_FACE_DOWN | DUEL_CARD_FLAG_DEFENSE_POSITION;
-    if (card->object) Duel_ApplyCardObjectFlags((DuelCardDisplayObject *)card->object);
+    card = &gDuel_aCardRecords[real];
+    card->status.f.flags |= DUEL_CARD_FLAG_FACE_DOWN | DUEL_CARD_FLAG_DEFENSE_POSITION;
+    if (card->object) Duel_ApplyCardObjectFlags(card->object);
     T.decoy_count = 0;
     for (i = 0; i < n; i++)
         if (at[i] != real) decoy(at[i]);
@@ -127,7 +140,7 @@ static void raise(void)
 static int decoy_here(int i)
 {
     int r = T.decoy[i];
-    return occupied(r) && Hats_IsDecoy(D_801A7AD8[r].card_id);
+    return occupied(r) && Hats_IsDecoy(gDuel_aCardRecords[r].card_id);
 }
 
 int Hats_Hold(void)
@@ -138,12 +151,12 @@ int Hats_Hold(void)
         if (on()) raise();
     }
     if (!T.active) return 0;
-    if (occupied(T.real) && deck_of(&D_801A7AD8[(int)T.real]) == T.real_deck) return 0;
+    if (occupied(T.real) && deck_of(&gDuel_aCardRecords[(int)T.real]) == T.real_deck) return 0;
     /* The monster hidden among the hats has left: the decoys go. */
     for (i = 0; i < T.decoy_count; i++) {
         if (!decoy_here(i)) continue;
         MonsterEffects_Placed(T.decoy[i], 0);
-        DuelCard_RemoveFromField(&D_801A7AD8[(int)T.decoy[i]]);
+        DuelCard_RemoveFromField(&gDuel_aCardRecords[(int)T.decoy[i]]);
     }
     T.decoy_count = 0;
     T.active = 0;

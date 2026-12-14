@@ -35,7 +35,13 @@
 
 /* An address in the report, and the registers line. The 64-bit Windows
  * build's long is 32 bits: its addresses are printed as uintptr_t, whole. */
-#if defined(_WIN32) && defined(__x86_64__)
+#if defined(__x86_64__) && !defined(_WIN32)
+/* x86-64 Linux (linux-x64): uintptr_t is unsigned long, but a host address
+ * is 64 bits and the i386 line below prints 8 hex digits. */
+#include <inttypes.h>
+#define ADDRESS "%016" PRIxPTR
+#define REGISTERS "registers: RIP=0x" ADDRESS " RSP=0x" ADDRESS " RBP=0x" ADDRESS "\n"
+#elif defined(_WIN32) && defined(__x86_64__)
 #include <inttypes.h>
 #define ADDRESS "%08" PRIxPTR
 #define REGISTERS "registers: RIP=0x" ADDRESS " RSP=0x" ADDRESS " RBP=0x" ADDRESS "\n"
@@ -115,7 +121,7 @@ static void symbol_line(int index, uintptr_t address)
 #else
     if (!name && Symbols_Module(address, module, sizeof(module), &offset)) name = module;
 #endif
-#if defined(_WIN32) && defined(__x86_64__)
+#if defined(__x86_64__)
     if (name) length = snprintf(text, sizeof(text), "  #%d 0x" ADDRESS " %s+0x%" PRIxPTR "\n", index, address, name,
                                 offset);
     else length = snprintf(text, sizeof(text), "  #%d 0x" ADDRESS "\n", index, address);

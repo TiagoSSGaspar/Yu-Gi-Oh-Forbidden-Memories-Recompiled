@@ -226,7 +226,7 @@ class DuelPage(ttk.Frame):
                 entry.bind("<Return>", lambda e, k=key: self.typed(k))
                 entry.bind("<FocusOut>", lambda e, k=key: self.typed(k))
         pictures = ttk.Frame(form)
-        ttk.Button(pictures, text="Choose PNG...", command=self.choose_image).pack(side="left")
+        ttk.Button(pictures, text="Choose image...", command=self.choose_image).pack(side="left")
         self.remove_image = ttk.Button(pictures, text="Game's", command=self.clear_image)
         self.remove_image.pack(side="left", padx=(4, 0))
         self.picture_row = line("Picture", pictures)

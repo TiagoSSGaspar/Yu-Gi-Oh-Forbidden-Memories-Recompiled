@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
-"""Build the game for sharing: archives for Windows (32-bit and 64-bit) and Linux.
+"""Build the game for sharing: archives for Windows and Linux (32-bit and 64-bit).
 
-    python3 tools/pc/package.py                # all three, into dist/
+    python3 tools/pc/package.py                # all four, into dist/
     python3 tools/pc/package.py windows-x64    # the 64-bit Windows one only
 
-Packing all three where the 64-bit Windows game cannot be built (no
+Packing all four where the 64-bit Windows game cannot be built (no
 x86_64-w64-mingw32-clang 21 or later) skips that one with a message and
-packs the other two, whose SDKs then need its export list from a build of
+packs the others, whose SDKs then need its export list from a build of
 the same tree made elsewhere (below); asking for windows-x64 by name stops
-there instead.
+there instead. The same goes for linux-x64, which is built on Linux only.
 
 Each archive is a folder a player unpacks and runs: the executable, the mods
-the release ships (the same object files for both systems), the mod SDK,
+the release ships (the same object files for both 32-bit systems), the mod SDK,
 the official European languages' text (languages/, Game > Language), the
 symbol table save states and crash reports use, an empty "game" folder for
 the player's own disc image, and README.txt (tools/pc/release). Nothing else
 from the game's discs is included.
 
-The Linux executable is built against Debian 11's libraries
-(tools/pc/build_linux_sysroot.py), as every Linux build is, so it runs on
+The Linux executables are built against Debian 11's libraries
+(tools/pc/build_linux_sysroot.py), as every Linux build is, so they run on
 other people's Linux. Every build is smoke tested before it is packed.
 
 The 64-bit Windows archive (-windows-x64.zip, notes/pc-build.md "64-bit
@@ -26,21 +26,22 @@ Windows") unpacks to a folder of its own (yfm-redecomp-<version>-x64). Its
 mods are the same, with each code mod's x86_64-windows object in place of
 the 32-bit one, its SDK the same (build_mod.py builds every target), and
 its README's Mods section says that a code mod needs a 64-bit build
-there.
+there. The 64-bit Linux archive (-linux-x64.tar.gz, "64-bit Linux") differs
+from the 32-bit Linux one in the same ways.
 
 Every archive's SDK carries the export list of each target build_mod.py
-builds for (sdk/exports.<target>.txt: i386, x86_64-windows,
+builds for (sdk/exports.<target>.txt: i386, x86_64-windows, x86_64-linux,
 aarch64-translated, with the Android game's guest-pass tables beside its
 list: TRANSLATION_TABLES), so it checks every object it makes, not only the
 one for the game beside it.
 A game build writes only its own target's list; the others come from those
 targets' game builds of the same tree (their <build>/source, which
 build_game32.py writes, must be this build's): tmp/pc/win32 (or game32),
-tmp/pc/win64 and tmp/pc/android-arm64-v8a, or the build folders
+tmp/pc/win64, tmp/pc/linux64 and tmp/pc/android-arm64-v8a, or the build folders
 --exports-from names (CI, where each is built in its own job and only its
 sdk/exports.<target>.txt and source are handed on). Packing stops when one
 is missing (before anything is built) or from another tree (after the
-builds). So packing the default three needs the Android build of the same
+builds). So packing the default four needs the Android build of the same
 tree first (build_game32.py --target android-arm64-v8a --release; notes/
 pc-release.md, "Local commands").
 
@@ -87,21 +88,23 @@ NAME = "yfm-redecomp"
 BUILDS = {"windows": ("tmp/pc/win32", "memories-pc.exe", ["SDL3.dll", "memories-pc.pdb"]),
           "windows-x64": ("tmp/pc/win64", "memories-pc.exe", ["SDL3.dll", "memories-pc.pdb"]),
           "linux": ("tmp/pc/game32", "memories-pc", []),
+          "linux-x64": ("tmp/pc/linux64", "memories-pc", []),
           "android-arm64": ("tmp/pc/android-arm64-v8a", "memories-arm64-v8a.apk", [])}
 SUFFIX = {"windows": "-windows.zip", "windows-x64": "-windows-x64.zip", "linux": "-linux.tar.gz",
+          "linux-x64": "-linux-x64.tar.gz",
           "android-arm64": "-android-arm64.apk"}
 # build_game32.py's --target for a system, where it is not the same name.
 TARGETS = {"android-arm64": "android-arm64-v8a"}
-# The archive's top folder: the two Windows archives unpacked side by side
+# The archive's top folder: a system's two archives unpacked side by side
 # must not mix (one game's mod objects beside the other executable).
-FOLDER = {"windows-x64": "-x64"}
+FOLDER = {"windows-x64": "-x64", "linux-x64": "-x64"}
 # The mod target each system's game loads (build_mod.py's TARGETS), and the
 # builds another system's archive takes that target's export list from, in
 # the order they are looked in (the 32-bit Windows game's for i386 first).
 MOD_TARGET = {"windows": "i386", "linux": "i386", "windows-x64": "x86_64-windows",
-              "android-arm64": "aarch64-translated"}
-SDK_TARGETS = ("i386", "x86_64-windows", "aarch64-translated")
-EXPORT_BUILDS = {"i386": ["windows", "linux"], "x86_64-windows": ["windows-x64"],
+              "linux-x64": "x86_64-linux", "android-arm64": "aarch64-translated"}
+SDK_TARGETS = ("i386", "x86_64-windows", "x86_64-linux", "aarch64-translated")
+EXPORT_BUILDS = {"i386": ["windows", "linux"], "x86_64-windows": ["windows-x64"], "x86_64-linux": ["linux-x64"],
                  "aarch64-translated": ["android-arm64"]}
 # What build_mod.py also needs of the Android game to build its object (the
 # guest pass's tables, build_game32.write_sdk), beside its export list.
@@ -110,13 +113,68 @@ TRANSLATION_TABLES = ("mod_translation.json", "mod_signatures.json")
 # pins they download (the launchers carry the same values; test_sdk_launchers.py).
 SDK_LAUNCHERS = ("build-mod.bat", "build-mod.sh", "toolchain-pins.json")
 LAUNCHER_SH = "build-mod.sh"
-# What the README's Mods section adds for the 64-bit Windows game, before
+# What the README's Mods section adds for a 64-bit game (SYSTEM, TARGET), before
 # its paragraph on installing mods (tools/pc/release/README.txt).
-X64_MODS = """This is the 64-bit Windows game. A mod that contains code needs a 64-bit
-build of it here (a <name>.x86_64-windows.o beside its 32-bit <name>.o);
+X64_MODS = """This is the 64-bit SYSTEM game. A mod that contains code needs a 64-bit
+build of it here (a <name>.TARGET.o beside its 32-bit <name>.o);
 the mods above come with theirs. One that has only the 32-bit build stays
 off, with "needs a 64-bit build of this mod" beside it in Game > Mods: play
 it with the 32-bit game, or ask its author for the 64-bit build.
+
+"""
+# What it adds after the introduction, before "Getting started": which of the
+# two Windows archives this is, and what does not cross between them (they
+# share one user folder, so the rest does).
+X64_INTRO = """Two Windows games
+-----------------
+
+This is the 64-bit Windows game: the archive whose name ends in
+-windows-x64.zip, which unpacks into a folder whose name ends in -x64.
+The 32-bit game (-windows.zip) runs on 32-bit and 64-bit Windows alike;
+take it if this one does not start.
+
+Keep each in its own folder. A memories-pc.exe beside the other game's
+SDL3.dll does not start ("The application was unable to start correctly
+(0xc000007b)"): unpack the archive again into a new folder.
+
+Both keep their files in the same user folder (Your files, below):
+settings, memory-card saves and your mods are shared, not one set per
+game. What does not cross between them:
+  - Save states (F5/F7): a state holds the game's memory as one build laid
+    it out, so the other game refuses it by name ("was saved by the 32-bit
+    game, and this one is 64-bit"). Keep an in-game save (a memory card
+    save) before switching: it is the game's own data, not the build's.
+  - Replays that start from a save state: the same. Replays recorded from
+    boot play on both.
+  - Code mods without a 64-bit object (Mods, below).
+
+"""
+LINUX_X64_INTRO = """Two Linux games
+---------------
+
+This is the 64-bit Linux game: the archive whose name ends in
+-linux-x64.tar.gz, which unpacks into a folder whose name ends in -x64.
+It needs no 32-bit libraries, so take this one unless it does not start;
+the 32-bit game (-linux.tar.gz) needs the 32-bit (i386) C library and
+graphics driver.
+
+Both keep their files in the same user folder (Your files, below):
+settings, memory-card saves and your mods are shared, not one set per
+game. What does not cross between them:
+  - Save states (F5/F7): a state holds the game's memory as one build laid
+    it out, so the other game refuses it by name ("was saved by the Linux
+    build, and this one is Linux x64"). Keep an in-game save (a memory card
+    save) before switching: it is the game's own data, not the build's.
+  - Replays that start from a save state: the same. Replays recorded from
+    boot play on both.
+  - Code mods without a 64-bit object (Mods, below).
+
+"""
+# In place of the README's Linux paragraph on the 32-bit game's libraries.
+LINUX_X64_NEEDS = """This is a 64-bit program. It needs the system's C library (glibc 2.29 or
+later: Debian 11, Ubuntu 20.04 or newer), its graphics driver and, for
+sound, PulseAudio (PipeWire's own will do) or ALSA. It needs no 32-bit
+libraries.
 
 """
 GAME_README = """Start memories-pc and choose your own ROM in the welcome screen.
@@ -148,6 +206,12 @@ def x64_toolchain_missing():
     return None
 
 
+def linux_x64_missing():
+    """Why the 64-bit Linux game cannot be built here, or None. Its compiler
+    is fetched when there is none (build_game32.py linux_clang)."""
+    return None if sys.platform.startswith("linux") else "it is built on Linux"
+
+
 def build(system, label, skip_smoke=False):
     command = [sys.executable, "tools/pc/build_game32.py", "--target", TARGETS.get(system, system),
                "--backend", "sdl", "--release", "--build", BUILDS[system][0]]
@@ -159,7 +223,8 @@ def build(system, label, skip_smoke=False):
               ("(no disc required)" if skip_smoke else "(the smoke test runs desktop games only)"))
         return
     smoke = [sys.executable, "tools/pc/smoke.py"]
-    smoke += ["--windows"] if system == "windows" else ["--executable", os.path.join(BUILDS[system][0], BUILDS[system][1])]
+    smoke += ([f"--{system}"] if system != "linux"
+              else ["--executable", os.path.join(BUILDS[system][0], BUILDS[system][1])])
     if subprocess.run(smoke, cwd=ROOT).returncode:
         sys.exit(f"package: the {system} build failed its smoke test; nothing was packed")
 
@@ -236,11 +301,11 @@ def build_command(target):
             f"--build {BUILDS[system][0]}")
 
 
-def exports_unavailable(systems, exports_from=(), skipped=None):
+def exports_unavailable(systems, exports_from=(), skipped=()):
     """Before anything is built: why an SDK of `systems` could not get
     another target's export list (none of `systems` builds that target, and
     no folder has a list of it), or None. Whether a list is of this tree is
-    checked after the builds (sdk_exports)."""
+    checked after the builds (sdk_exports). `skipped`: {system: why}."""
     for folder in exports_from:
         if not os.path.isdir(folder):
             return f"--exports-from {folder}: no such folder"
@@ -252,8 +317,8 @@ def exports_unavailable(systems, exports_from=(), skipped=None):
             if target in built or any(os.path.isfile(os.path.join(folder, "sdk", f"exports.{target}.txt"))
                                       for folder in export_folders(target, exports_from)):
                 continue
-            why = (f"{EXPORT_BUILDS[target][0]} is skipped ({skipped})" if skipped and target == "x86_64-windows"
-                   else f"{EXPORT_BUILDS[target][0]} is not packed here")
+            builder = EXPORT_BUILDS[target][0]
+            why = f"{builder} is skipped ({skipped[builder]})" if builder in skipped else f"{builder} is not packed here"
             return (f"the {system} SDK needs the {target} game's export list: {why}, and no build has one "
                     f"({', '.join(shown(folder) for folder in export_folders(target, exports_from))}). "
                     f"Build it ({build_command(target)}) or name a build of this tree with --exports-from")
@@ -261,7 +326,7 @@ def exports_unavailable(systems, exports_from=(), skipped=None):
 
 
 # What starts a program of each system (the guest pass in an SDK).
-PROGRAM_MAGIC = {"windows": b"MZ", "windows-x64": b"MZ", "linux": b"\x7fELF"}
+PROGRAM_MAGIC = {"windows": b"MZ", "windows-x64": b"MZ", "linux": b"\x7fELF", "linux-x64": b"\x7fELF"}
 GUEST_IR = "memories-guest-ir"
 
 
@@ -433,12 +498,19 @@ def stage(system, label, exports=None, guest_ir=None):
                  "table; this build directory is from before): build again")
     shutil.copy2(variables, os.path.join(folder, "symbols"))
     shutil.copy2(os.path.join(ROOT, "tools/pc/release/README.txt"), folder)
-    if system == "windows-x64":
+    if system in ("windows-x64", "linux-x64"):
         with open(os.path.join(folder, "README.txt"), encoding="utf-8") as handle:
             text = handle.read()
+        at = text.index("Getting started")
+        text = text[:at] + (X64_INTRO if system == "windows-x64" else LINUX_X64_INTRO) + text[at:]
         at = text.index("To install someone else's mod")
+        text = text[:at] + X64_MODS.replace("SYSTEM", "Windows" if system == "windows-x64" else "Linux").replace(
+            "TARGET", MOD_TARGET[system]) + text[at:]
+        if system == "linux-x64":
+            at, end = text.index("This is a 32-bit program"), text.index("The build targets Debian 11")
+            text = text[:at] + LINUX_X64_NEEDS + text[end:]
         with open(os.path.join(folder, "README.txt"), "w", encoding="utf-8") as handle:
-            handle.write(text[:at] + X64_MODS + text[at:])
+            handle.write(text)
     shutil.copy2(os.path.join(ROOT, "LICENSE"), folder)
     with open(os.path.join(folder, "game", "README.txt"), "w", newline="\r\n" if system.startswith("windows") else "\n") as handle:
         handle.write(GAME_README)
@@ -516,7 +588,7 @@ def pack(system, folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("systems", nargs="*", help="windows, windows-x64, linux (default: those three), "
+    parser.add_argument("systems", nargs="*", help="windows, windows-x64, linux, linux-x64 (default: those four), "
                                                     "android-arm64 (the APK, release key only)")
     parser.add_argument("--no-build", action="store_true", help="pack what is already built")
     parser.add_argument("--skip-smoke", action="store_true", help="build without ROM-dependent gameplay tests (CI)")
@@ -532,30 +604,33 @@ def main():
                              "system it runs on; repeatable, each SDK takes the one of its system; default: the "
                              "one in tmp/pc/sdk-guest-ir)")
     options = parser.parse_args()
-    systems = options.systems or ["windows", "windows-x64", "linux"]
+    systems = options.systems or ["windows", "windows-x64", "linux", "linux-x64"]
     if set(systems) - set(BUILDS):
-        parser.error("systems are windows, windows-x64, linux and android-arm64")
+        parser.error("systems are windows, windows-x64, linux, linux-x64 and android-arm64")
     if "android-arm64" in systems and release_key_missing():
         sys.exit(f"package: cannot pack android-arm64: {release_key_missing()}")
     label = options.version or version()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", label):
         parser.error("version must be 1-100 letters, numbers, dots, underscores or hyphens, starting with a letter or number")
-    if "windows-x64" not in systems:
-        missing = None
-    elif options.no_build:
-        executable = os.path.join(ROOT, BUILDS["windows-x64"][0], BUILDS["windows-x64"][1])
-        missing = None if os.path.isfile(executable) else f"{os.path.relpath(executable, ROOT)} is not built"
-    else:
-        missing = x64_toolchain_missing()
-    if missing and options.systems:
-        sys.exit(f"package: cannot pack windows-x64: {missing}")
-    if missing:
-        # Packing everything: the other archives do not wait on it, when
-        # their SDKs can have its export list from elsewhere (a build of the
-        # same tree in tmp/pc/win64, or --exports-from).
-        print(f"package: windows-x64 skipped: {missing}; the other archives are packed", file=sys.stderr)
-        systems = [system for system in systems if system != "windows-x64"]
-    unavailable = (exports_unavailable(systems, options.exports_from, missing) or
+    skipped = {}
+    for system, toolchain_missing in (("windows-x64", x64_toolchain_missing), ("linux-x64", linux_x64_missing)):
+        if system not in systems:
+            continue
+        if options.no_build:
+            executable = os.path.join(ROOT, BUILDS[system][0], BUILDS[system][1])
+            missing = None if os.path.isfile(executable) else f"{os.path.relpath(executable, ROOT)} is not built"
+        else:
+            missing = toolchain_missing()
+        if missing and options.systems:
+            sys.exit(f"package: cannot pack {system}: {missing}")
+        if missing:
+            # Packing everything: the other archives do not wait on it, when
+            # their SDKs can have its export list from elsewhere (a build of
+            # the same tree in its folder, or --exports-from).
+            print(f"package: {system} skipped: {missing}; the other archives are packed", file=sys.stderr)
+            skipped[system] = missing
+            systems = [other for other in systems if other != system]
+    unavailable = (exports_unavailable(systems, options.exports_from, skipped) or
                    (None if options.no_guest_ir else guest_ir_unavailable(systems, options.guest_ir)))
     if not unavailable and (stale := model_labels_stale()):
         warn_labels_stale(stale)

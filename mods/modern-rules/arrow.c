@@ -20,25 +20,39 @@
  *
  * Polymerization and Living Arrow are magic cards with no effect of their
  * own (mod.json): outside the combo they are not played. An infected card is drawn green
- * (func_80015EF4, its display object's colour for the drawing only), and a
+ * (Duel_RenderFieldCard3D, its display object's colour for the drawing only), and a
  * line says what happened. */
 #include "types.h"
 #include "game/card_constants.h"
 #include "game/display_object.h"
 #include "game/duel_card.h"
 #include "game/duel_card_layout.h"
-#include "game/duel_check_quit_input.h"
-#include "game/duel_deck_card.h"
-#include "game/duel_effect.h"
-#include "game/duel_scene_state.h"
+#include "game/duel_scene.h"
+#include "game/duel_effect_states.h"
+#include "game/duel_effect_entry_state.h"
 #include "game/input.h"
 #include "psyq/libgte.h"
-#include "game/func_80015EF4.h"
 #define D_8009B360_AS_SIDE_ARRAY
-#include "game/duel_side_state.h"
+#include "game/ai_script.h"
+#include "game/duel_session_controls.h"
 #include "game/sound.h"
 #include "pc/cards/cards.h"
-#include "unmatched.h"
+#include "game/ai.h"
+#include "game/main.h"
+#include "game/file_transfer.h"
+#include "game/duel_effect_object_pool.h"
+#include "game/main_mode_state.h"
+#include "game/build_deck.h"
+#include "game/duel_effect_text.h"
+#include "game/text_stream_commands.h"
+#include "game/game_over.h"
+#include "game/mem_card.h"
+#include "game/model.h"
+#include "game/movie_pipeline.h"
+#include "game/display_asset_banks.h"
+#include "game/paired_player_name_glyphs.h"
+#include "game/direct_polygon_renderers.h"
+#include "game/shared_primitive_renderers.h"
 #include "arrow.h"
 #include "castle.h"
 #include "cpu.h"
@@ -99,7 +113,7 @@ static int living(int id)
     k = kind(id);
     return k < CARD_TYPE_MAGIC && k != CARD_TYPE_MACHINE && k != CARD_TYPE_ROCK;
 }
-static int attack_of(int r) { return Duel_CalcCardStats(&D_801A7AD8[r]) & 0xFFFF; }
+static int attack_of(int r) { return Duel_CalcCardStats(&gDuel_aCardRecords[r]) & 0xFFFF; }
 static int deck_of(const DuelCardRecord *card)
 {
     return card->data ? ((DuelDeckCardRecord *)card->data)->deck_index : -1;
@@ -108,9 +122,9 @@ static int deck_of(const DuelCardRecord *card)
 /* A target of `side`'s combo: the other side's face-up living monster. */
 static int target(int side, int r)
 {
-    const DuelCardRecord *card = &D_801A7AD8[r];
+    const DuelCardRecord *card = &gDuel_aCardRecords[r];
     return r / DUEL_CARD_SIDE_RECORD_COUNT != side &&
-           (card->flags & (DUEL_CARD_FLAG_OCCUPIED | DUEL_CARD_FLAG_FACE_DOWN)) == DUEL_CARD_FLAG_OCCUPIED &&
+           (card->status.f.flags & (DUEL_CARD_FLAG_OCCUPIED | DUEL_CARD_FLAG_FACE_DOWN)) == DUEL_CARD_FLAG_OCCUPIED &&
            living(card->card_id);
 }
 
@@ -154,7 +168,7 @@ static void say(int r, int loss)
 static void infect(int owner, int r, int loss, int zombie_card)
 {
     int zone = ZONE_OF(r);
-    DuelCardRecord *card = &D_801A7AD8[r];
+    DuelCardRecord *card = &gDuel_aCardRecords[r];
     A.card[zone] = card->card_id;
     A.deck[zone] = (u8)deck_of(card);
     A.owner[zone] = (s8)owner;
@@ -171,8 +185,8 @@ static void infect(int owner, int r, int loss, int zombie_card)
 /* Whether zone `zone` still holds the monster infected there. */
 static int still_there(int zone)
 {
-    const DuelCardRecord *card = &D_801A7AD8[RECORD_OF(zone)];
-    return A.card[zone] && (card->flags & DUEL_CARD_FLAG_OCCUPIED) && card->card_id == A.card[zone] &&
+    const DuelCardRecord *card = &gDuel_aCardRecords[RECORD_OF(zone)];
+    return A.card[zone] && (card->status.f.flags & DUEL_CARD_FLAG_OCCUPIED) && card->card_id == A.card[zone] &&
            deck_of(card) == A.deck[zone];
 }
 
@@ -189,7 +203,7 @@ void Arrow_TurnStarts(int side)
             continue;
         }
         if (A.owner[zone] == side) continue;   /* the infecting side's turn begins: not yet */
-        card = &D_801A7AD8[RECORD_OF(zone)];
+        card = &gDuel_aCardRecords[RECORD_OF(zone)];
         attack = attack_of(RECORD_OF(zone));
         lost = attack < A.loss[zone] ? attack : A.loss[zone];
         card->stat_modifier = (s16)(card->stat_modifier - lost);
@@ -229,8 +243,8 @@ static int picks_spent(void)
 
 int Arrow_Hand(void)
 {
-    u16 pressed = gInput_wPad1Pressed;
-    int side = D_8009B1D5 & 1, loss;
+    u16 pressed = gInput_awPadPressed[0];
+    int side = gDuel_bActiveSide & 1, loss;
     s8 picks[3];
     if (!on()) {
         A.aiming = 0;
@@ -263,9 +277,9 @@ int Arrow_Hand(void)
         }
         return 1;
     }
-    if (D_8009B360[D_8009B1D5] >= 0 || !(pressed & PAD_BUTTON_CONFIRM_MASK) || ehp->menu_open() ||
+    if (gDuel_bSide0ControllerSelector[gDuel_bActiveSide] >= 0 || !(pressed & PAD_BUTTON_CONFIRM_MASK) || ehp->menu_open() ||
         (gDuel_wSceneStateFlags & (STATE_MASK | STATE_STARTED | STATE_LOOKING)) != (STATE_HAND | STATE_STARTED) ||
-        (D_8009B174 & 0xF) != HAND_IDLE || !(D_8009B174 & HAND_STEP_DONE) || gDuel_bEffectState ||
+        (gDuel_bSceneSubStep & 0xF) != HAND_IDLE || !(gDuel_bSceneSubStep & HAND_STEP_DONE) || gDuel_bEffectState ||
         gDuel_bQuitDialogState)
         return 0;
     if (!combo(1, picks)) {
@@ -293,13 +307,13 @@ int Arrow_Hand(void)
 
 int Arrow_Cpu(void)
 {
-    int side = D_8009B1D5 & 1, col, best = -1, own = 0, loss, cards[3];
+    int side = gDuel_bActiveSide & 1, col, best = -1, own = 0, loss, cards[3];
     s8 picks[3];
     if (!on() || !(loss = combo(0, picks))) return 0;
     for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++) {
         int r = MONSTER_RECORD(side ^ 1, col), mine = MONSTER_RECORD(side, col);
         if (target(side, r) && (best < 0 || attack_of(r) > attack_of(best))) best = r;
-        if ((D_801A7AD8[mine].flags & DUEL_CARD_FLAG_OCCUPIED) && attack_of(mine) > own) own = attack_of(mine);
+        if ((gDuel_aCardRecords[mine].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) && attack_of(mine) > own) own = attack_of(mine);
     }
     /* A boss as soon as it can; a middle one when the target is stronger
      * than all of its own; a beginner never. */
@@ -320,7 +334,7 @@ static void ask_models(void);
 static void draw_card(void *record, POLY_GT4 *prim, POLY_FT4 *sprite, s32 *color)
 {
     DuelCardRecord *card = (DuelCardRecord *)record;
-    int r = (int)(card - D_801A7AD8), zone;
+    int r = (int)(card - gDuel_aCardRecords), zone;
     DisplayObject *object = (DisplayObject *)card->object;
     u32 kept;
     void (*original)(void *, POLY_GT4 *, POLY_FT4 *, s32 *) =
@@ -332,14 +346,14 @@ static void draw_card(void *record, POLY_GT4 *prim, POLY_FT4 *sprite, s32 *color
         original(record, prim, sprite, color);
         return;
     }
-    kept = object->field_0C;
-    object->field_0C = (kept & ~0xFFFFFFu) | (A.aiming && r == A.target ? 0x30C0C0u : INFECTED_COLOR);
+    kept = object->rgb.word;
+    object->rgb.word = (kept & ~0xFFFFFFu) | (A.aiming && r == A.target ? 0x30C0C0u : INFECTED_COLOR);
     original(record, prim, sprite, color);
-    object->field_0C = kept;
+    object->rgb.word = kept;
 }
 
 /* The line: the aim, or what the arrow just did. */
-static const char *T(const char *english) { return host->api >= 31 ? host->text(host, english) : english; }
+static const char *T(const char *english) { return host->api >= 36 ? host->text(host, english) : english; }
 static void name(int id, char *out, size_t size)
 {
     if (!Cards_NameUtf8(id, out, size)) snprintf(out, size, "#%d", id);
@@ -349,7 +363,7 @@ static int line(char *text, size_t size)
     char card[64];
     if (!on()) return 0;
     if (A.aiming && A.target >= 0) {
-        name(D_801A7AD8[(int)A.target].card_id, card, sizeof card);
+        name(gDuel_aCardRecords[(int)A.target].card_id, card, sizeof card);
         snprintf(text, size, T("Living Arrow: %s (ATK %d)  Left/Right, X: infect, O: cancel"), card,
                  attack_of(A.target));
         return 1;
@@ -361,7 +375,7 @@ static int line(char *text, size_t size)
         A.said_frames = 0;
         return 0;
     }
-    name(D_801A7AD8[(int)A.said].card_id, card, sizeof card);
+    name(gDuel_aCardRecords[(int)A.said].card_id, card, sizeof card);
     if (A.said_loss)
         snprintf(text, size, T("%s rots: -%d ATK"), card, A.said_loss);
     else
@@ -377,7 +391,7 @@ static void overlay(void)
     if (!line(text, sizeof text)) return;
     host->overlay_size(host, &width, &height, &scale);
     if (scale < 1) scale = 1;
-    if (host->api >= 31) {
+    if (host->api >= 36) {
         host->picture_point(host, 160, TEXT_Y, &cx, &cy);
     } else {
         cx = width / 2;
@@ -502,5 +516,5 @@ int Arrow_Install(const MemoriesModHost *from, MemoriesMod *mod, const ExtraHand
     next_signature = mod->overlay_signature;
     mod->overlay = overlay;
     mod->overlay_signature = overlay_signature;
-    return host->hook(host, (void *)func_80015EF4, (void *)draw_card, &original_draw_card);
+    return host->hook(host, (void *)Duel_RenderFieldCard3D, (void *)draw_card, &original_draw_card);
 }

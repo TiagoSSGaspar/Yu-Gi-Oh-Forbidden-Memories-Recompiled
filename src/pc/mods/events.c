@@ -170,14 +170,15 @@ int Mods_DamageLife(int side, int life, int damage, int kind)
     }
     if (event.result < 0)
         event.result = 0;
-    if (event.result > 32767)
-        event.result = 32767;
+    /* Life points are an unsigned halfword on the PC (LP16, types.h). */
+    if (event.result > 65535)
+        event.result = 65535;
     event.phase = MEMORIES_AFTER;
     Mods_Dispatch(&event);
     return event.result;
 }
 
-/* End-of-duel StarChip award (func_800218F0). Before hooks may edit a or
+/* End-of-duel StarChip award (DuelScene_UpdateResultRewards). Before hooks may edit a or
  * handle to skip; after sees result as the amount actually credited. */
 int Mods_AwardStarchips(unsigned *balance, int prize)
 {

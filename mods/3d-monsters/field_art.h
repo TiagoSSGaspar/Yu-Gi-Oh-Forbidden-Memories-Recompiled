@@ -9,5 +9,8 @@
 void FieldArt_Init(const MemoriesModHost *host);
 void FieldArt_DrawFrame(void);
 void FieldArt_Reset(void);
+/* Its frame counter, which a save state keeps. */
+unsigned FieldArt_Frame(void);
+void FieldArt_SetFrame(unsigned value);
 
 #endif

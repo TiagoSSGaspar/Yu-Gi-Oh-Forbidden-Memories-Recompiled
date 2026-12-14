@@ -31,7 +31,9 @@ static int misaligned_calls;
 
 int host_add(int a, int b)
 {
-#ifndef _WIN32
+#if defined(__x86_64__) && !defined(_WIN32)
+    if ((uintptr_t)__builtin_frame_address(0) & 15) misaligned_calls++; /* a is in a register */
+#elif !defined(_WIN32)
     if ((uintptr_t)&a & 15) misaligned_calls++;
 #endif
     return a + b;
@@ -286,7 +288,11 @@ int main(int argc, char **argv)
      * that does not say its ABI (build_mod.py tags it). */
     expect_failure(directory, "i386.o", "is 32-bit code");
     expect_failure(directory, "untagged.o", "no .memories.abi");
-    expect_failure(directory, "linux-abi.o", "was built for x86_64-linux");
+#ifdef _WIN32
+    expect_failure(directory, "other-abi.o", "was built for x86_64-linux");
+#else
+    expect_failure(directory, "other-abi.o", "was built for x86_64-windows");
+#endif
 #else
     expect_failure(directory, "pic.o", "position-independent");
 #endif

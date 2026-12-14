@@ -452,6 +452,54 @@ static void test_clips(void)
     assert(!sums[2] && !AudioReplace_PlayClip(6, b, 255, 0));
 }
 
+/* loop_end: a looping song jumps back to loop_start on reaching it, before the file's end; a loop_end that leaves no
+ * loop (at or before loop_start) or lies past the file is the file's end. */
+static void test_loop_end(void)
+{
+    static const char *manifest =
+        "{ \"music\": { \"0x360\": { \"file\": \"ramp.wav\", \"loop_start\": 2, \"loop_end\": 6 },"
+        "               \"0x361\": { \"file\": \"ramp.wav\", \"loop_start\": 2, \"loop_end\": 2 },"
+        "               \"0x362\": { \"file\": \"ramp.wav\", \"loop_start\": 2, \"loop_end\": 99 },"
+        "               \"0x363\": { \"file\": \"ramp.wav\", \"loop_end\": 4 },"
+        "               \"0x364\": { \"file\": \"ramp.wav\", \"loop\": false, \"loop_end\": 4 } } }";
+    char error[256];
+    JsonDocument *doc = Json_Parse(manifest, error, sizeof(error));
+    int16_t ramp[16];
+    int sums[6], last[6], i, n;
+    size_t size;
+    static const int song_360[] = {0, 1000, 2000, 3000, 4000, 5000, 2000, 3000, 4000, 5000, 2000};
+    static const int song_361[] = {0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 2000, 3000};
+    static const int song_363[] = {0, 1000, 2000, 3000, 0, 1000};
+    static const int song_364[] = {0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 0};
+    assert(doc);
+    for (i = 0; i < 8; i++) { ramp[i * 2] = (int16_t)(i * 1000); ramp[i * 2 + 1] = (int16_t)(i * 1000); }
+    size = make_wav(1, 16, 2, AUDIO_RATE, 8, 0, 0);
+    memcpy(wav + size - sizeof(ramp), ramp, sizeof(ramp));
+    write_file("ramp.wav", wav, size);
+    assert(AudioReplace_Load(9, "loops", root, Json_Root(doc), error, sizeof(error)) == 5 && !error[0]);
+    AudioReplace_MusicLevel(150, 150, 150);
+#define CHECK_SONG(id, expected) \
+    AudioReplace_MusicStart(id); \
+    for (n = 0; n < (int)(sizeof(expected) / sizeof((expected)[0])); n++) { \
+        mix(1, sums, last); \
+        assert(last[0] == (expected)[n]); \
+    }
+    CHECK_SONG(0x360, song_360);     /* 2..5 repeats: it never reaches frames 6 and 7 */
+    CHECK_SONG(0x361, song_361);     /* loop_end == loop_start: ignored, plays to the file's end, then back to 2 */
+    CHECK_SONG(0x362, song_361);     /* past the file: the file's end */
+    CHECK_SONG(0x363, song_363);     /* no loop_start: back to the very start at 4 */
+    AudioReplace_MusicStart(0x364);  /* loop false: loop_end is for loops only, it plays through once */
+    for (n = 0; n < (int)(sizeof(song_364) / sizeof(song_364[0])) - 1; n++) {
+        mix(1, sums, last);
+        assert(last[0] == song_364[n]);
+    }
+    mix(1, sums, last);
+    assert(last[0] == 0);
+#undef CHECK_SONG
+    AudioReplace_Unload(9);
+    Json_Free(doc);
+}
+
 int main(void)
 {
     char *made;
@@ -462,6 +510,7 @@ int main(void)
     assert(made);
     test_manifest();
     test_clips();
+    test_loop_end();
     printf("audio replacement: ok\n");
     return 0;
 }

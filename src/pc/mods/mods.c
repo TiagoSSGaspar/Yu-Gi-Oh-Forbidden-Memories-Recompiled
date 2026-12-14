@@ -33,6 +33,7 @@
 #include "events.h"
 #include "hooks.h"
 #include "model_rows.h"
+#include "lua_runtime.h"
 #include "mod_downloads.h"
 #include "pc/platform/paths.h"
 #include "pc/platform/settings.h"
@@ -154,6 +155,9 @@ typedef struct {
     const JsonValue *assets;     /* named image replacements from mod.json, or NULL */
     char asset_dir[PATH_MAX_];   /* "assets": a directory whose PNGs are named by their path */
     const JsonValue *audio;      /* the "audio" object: replacement sounds (src/pc/audio/replace.h) */
+    char script[PATH_MAX_];      /* "script": a Lua script, relative to the mod's directory (lua_runtime.h) */
+    unsigned script_hash;        /* its bytes */
+    MemoriesLua *lua;            /* its state, while the mod is applied and it had no error */
     int sounds;                  /* its code added sounds of its own (host->sound_add) */
     unsigned hud_hidden;         /* MEMORIES_HUD_* parts it hides (host->hide_hud) */
 } Mod;
@@ -185,6 +189,14 @@ static int disc_file_count, disc_layout_frozen, preparing_data;
 
 static Mod mods[MODS_MAX];
 static int mod_count;
+/* Each mod's settings as it was started with (Mods_RuntimeOption), taken once and kept. Here and not on the heap: on
+ * arm64 a heap block is in every save state, and a play from here's start state, saved in another process, freed the
+ * block under mods[] when a saved block's token met it (issue #573). For the whole session, every mod started in it:
+ * twice the settings a replay carries (REPLAY_OPTIONS_MAX); a mod past it fails to start, as when the block's malloc
+ * failed. */
+#define RUNTIME_OPTIONS_MAX 8192
+static int runtime_option_pool[RUNTIME_OPTIONS_MAX];
+static int runtime_options_used;
 static unsigned activation_sequence;
 static unsigned change_count;   /* Mods_Changes */
 static int scanned;
@@ -238,6 +250,11 @@ static int loaded[MODS_MAX], loaded_count;
 static volatile int overrides_live;
 static int override_low, override_high;
 static void activate(int index, int on);
+/* A script mod's callbacks (lua_runtime.h, at the bottom of this file). */
+static void lua_call_script(int i, const char *name);
+static void lua_release_script(int i);
+static void lua_start_script(int i);
+static unsigned read_script_hash(const Mod *mod);
 
 static unsigned hash_bytes(unsigned hash, const void *data, size_t size)
 {
@@ -1334,10 +1351,10 @@ static int overlay_pass(MenuCanvas *canvas, int scale, void (*text)(MenuCanvas *
     if (raster) stretch_age();
     started = callback_start();
     for (int i = 0; i < mod_count; i++) {
-        if (mods[i].active && mods[i].initialized && mods[i].hooks.overlay) {
-            overlay_unclip(); /* a mod's clip is its own */
-            mods[i].hooks.overlay();
-        }
+        overlay_unclip(); /* a mod's clip is its own */
+        if (mods[i].active && mods[i].initialized && mods[i].hooks.overlay) mods[i].hooks.overlay();
+        overlay_unclip();
+        lua_call_script(i, "overlay");
     }
     callback_end(raster ? CALLBACK_OVERLAY : CALLBACK_LISTED, started);
     overlay.canvas = overlay.whole = NULL;
@@ -1656,7 +1673,10 @@ unsigned Mods_OverlaySignature(unsigned frame)
     if (shut_down) return 0;
     for (int i = 0; i < mod_count; i++) {
         const MemoriesMod *hooks = &mods[i].hooks;
-        if (!mods[i].active || !mods[i].initialized || !hooks->overlay) continue;
+        if (!mods[i].active) continue;
+        if (mods[i].lua && MemoriesLua_Defines(mods[i].lua, "overlay"))
+            signature = (signature * 31u + (unsigned)i + 1u) * 2654435761u + frame;
+        if (!mods[i].initialized || !hooks->overlay) continue;
         signature = signature * 31u + (unsigned)i + 1u;
         signature = signature * 2654435761u + (hooks->overlay_signature ? hooks->overlay_signature() : frame);
     }
@@ -3903,7 +3923,11 @@ static int old_android_object(const Mod *mod)
 #endif
 #endif
 
-/* The fork's own host entries (text, picture_point) are API 31. They were
+/* The fork's own host entries (text, picture_point) are API 36. They were
+ * API 31 from 2026-12-08 to v1.4.0, at the same place in the table:
+ * upstream's API 31 to 35 added no entry, so a copy built then asks
+ * host->api >= 31, is told yes and finds them where they were, and nothing
+ * more is refused for it. They were
  * API 27 in the fork's builds of 2026-11-23, where upstream's text_capture is
  * now, API 23 in the fork's v1.2.0 and API 22 in the builds before it, where
  * upstream's packet_area and mouse are now: a copy of one of the fork's mods
@@ -4033,7 +4057,7 @@ static const char *const manifest_keys[] = {
     "settings", "fusions", "equips", "rituals", "drops", "decks", "duelists", "text", "font",
     "chest_overflow", "terrain_bonus", "trap_thresholds", "equip_bonus_default", "passwords", "starter",
     "starter_pools", "title", "menu", "limits", "guardian_stars", "attributes", "packs", "pack_shop",
-    "card_text_colors", "card_layout", "palette_ramps", "ui", "tower", "card_types", "fields", "models",
+    "card_text_colors", "card_layout", "palette_ramps", "ui", "tower", "card_types", "fields", "models", "script",
     "downloads",
 };
 
@@ -4334,7 +4358,7 @@ static int read_manifest(Mod *mod, const char *directory, const char *origin)
         const char *named = Json_String(Json_Member(libraries, OBJECT_LOADER_TARGET), NULL);
         text = Json_String(Json_Member(root, "library"), NULL);
         if (named && *named) text = named;
-        else if ((!text || !*text) && Manifest_HasCode(root)) text = mod->id;
+        else if ((!text || !*text) && Manifest_HasObject(root)) text = mod->id;
         if (text && *text) {
             if (!Paths_Contained(text)) {
                 mod->broken = 1;
@@ -4414,6 +4438,25 @@ static int read_manifest(Mod *mod, const char *directory, const char *origin)
     if (mod->audio && Json_TypeOf(mod->audio) != JSON_OBJECT) {
         mod->broken = 1;
         note(mod, "\"audio\" is not an object");
+    }
+    /* A Lua script is a file of the mod's: a string, contained in it, as the
+     * other file keys are ("textures", "assets", "library"). A mod may have
+     * one and no library at all. */
+    {
+        const JsonValue *script = Json_Member(root, "script");
+        if (script && Json_TypeOf(script) != JSON_STRING) {
+            mod->broken = 1;
+            note(mod, "\"script\" is not a file name");
+        } else if (Json_String(script, "")[0]) {
+            const char *name = Json_String(script, "");
+            if (!Paths_Contained(name)) {
+                mod->broken = 1;
+                note(mod, "\"script\": %s is outside the mod", name);
+            } else {
+                copy_text(mod->script, sizeof(mod->script), name);
+                mod->script_hash = read_script_hash(mod);
+            }
+        }
     }
     if (Json_Member(root, "cards") && Json_TypeOf(Json_Member(root, "cards")) != JSON_ARRAY) {
         mod->broken = 1;
@@ -5097,10 +5140,11 @@ static void activate_once(int index, int on)
     if (on) {
         int option_count = Mods_OptionCount(index);
         if (option_count && !mod->runtime_options) {
-            mod->runtime_options = malloc((size_t)option_count * sizeof(int));
-            if (!mod->runtime_options) {
+            if (option_count > RUNTIME_OPTIONS_MAX - runtime_options_used) {
                 mod->failed = 1; note(mod, "out of memory for settings"); drop_overrides(index); return;
             }
+            mod->runtime_options = runtime_option_pool + runtime_options_used;
+            runtime_options_used += option_count;
         }
 #ifdef MEMORIES_NO_CODE_MODS
         /* A game built without code mods (none is now: the arm64 game links
@@ -5179,6 +5223,7 @@ static void activate_once(int index, int on)
         mod->failed = 0;
         mod->active = 1;
         if (mod->hooks.applied) mod->hooks.applied(1);
+        lua_start_script(index); /* last: it sees the mod applied */
     } else {
         drop_overrides(index);
         /* The manifest's sounds, and those its code added (host->sound_add). */
@@ -5195,6 +5240,7 @@ static void activate_once(int index, int on)
         release_text(index);
         ahead_drop(mod);
         if (mod->hooks.applied) mod->hooks.applied(0);
+        lua_release_script(index);
     }
 }
 
@@ -5782,7 +5828,7 @@ static Mod *at(int index);
 static int untouched(const Mod *mod)
 {
     return !mod->active && !mod->initialized && !mod->data_prepared && !mod->runtime_options && !mod->sequence &&
-           !mod->object.image && !mod->object.native_handle;
+           !mod->object.image && !mod->object.native_handle && !mod->lua;
 }
 int Mods_InUse(int index) { return at(index) && !untouched(&mods[index]); }
 int Mods_Discover(const char *directory, int *later)
@@ -6277,7 +6323,7 @@ int Mods_LookOnly(int index)
     const JsonValue *root, *member;
     const Mod *mod = at(index);
     size_t i, k;
-    if (!mod || !mod->manifest || Mods_HasCode(index) || mod->library[0] || mod->fusions.found || mod->fusions.filled ||
+    if (!mod || !mod->manifest || Mods_HasCode(index) || mod->fusions.found || mod->fusions.filled ||
         mod->cards.found || mod->cards.filled)
         return 0;
     root = Json_Root(mod->manifest);
@@ -6559,6 +6605,7 @@ void Mods_Shutdown(void)
     }
     for (i = 0; i < mod_count; i++) {
         if (mods[i].initialized && mods[i].hooks.shutdown) mods[i].hooks.shutdown();
+        lua_release_script(i);
     }
 }
 
@@ -6764,6 +6811,127 @@ void Mods_Note(const char *id, const char *format, ...)
     Menu_TextTrim(mods[i].status);
 }
 
+/* --- a script (lua_runtime.h) ----------------------------------------
+ *
+ * A mod's "script" is a Lua file beside its manifest. It runs when the mod is
+ * applied, where a C mod's MemoriesModInit runs, and its init, frame, overlay
+ * and reset functions are called where a C mod's callbacks are. The Lua state
+ * is on the host heap: a save state holds the game, not it, and a load tells
+ * the script through reset().
+ *
+ * An error ends the script and nothing else: its state is closed, the reason
+ * is in the mod's status (the Mods window), and what else the mod brings (its
+ * data, its C code) stays applied. Applying the mod again starts it anew. */
+
+/* The host functions a script reaches are the C mod API's own (fill_host). */
+#define HOST(context) ((const MemoriesModHost *)(context))
+static void script_log(void *context, const char *text) { host_log(HOST(context), "%s", text); }
+static int script_log_enabled(void *context) { return host_log_enabled(HOST(context)); }
+static int script_setting(void *context, const char *key, int fallback) { return host_setting(HOST(context), key, fallback); }
+static void script_set_setting(void *context, const char *key, int value) { host_set_setting(HOST(context), key, value); }
+static void *script_open_data(void *context, const char *relative, const char *mode)
+{
+    return host_open_data(HOST(context), relative, mode);
+}
+static int script_close_data(void *context, void *file) { (void)context; return fclose(file); }
+static size_t script_read_data(void *context, void *file, void *out, size_t size)
+{
+    (void)context;
+    return fread(out, 1, size, file);
+}
+static size_t script_write_data(void *context, void *file, const void *data, size_t size)
+{
+    (void)context;
+    return fwrite(data, 1, size, file);
+}
+static unsigned short script_pad(void *context, int port) { return host_pad(HOST(context), port); }
+static int script_rand(void *context) { (void)context; return Mods_ModRand(); }
+static void script_overlay_size(void *context, int *width, int *height, int *scale)
+{
+    host_overlay_size(HOST(context), width, height, scale);
+}
+static void script_draw_text(void *context, int x, int middle, const char *text, unsigned long rgb, int scale)
+{
+    host_draw_text(HOST(context), x, middle, text, (uint32_t)rgb, scale);
+}
+static int script_text_width(void *context, const char *text, int scale)
+{
+    return host_text_width(HOST(context), text, scale);
+}
+static void script_fill(void *context, int x, int y, int w, int h, unsigned long rgb, unsigned alpha)
+{
+    host_fill(HOST(context), x, y, w, h, (uint32_t)rgb, alpha);
+}
+
+/* What a script may take: the limit of one script, or less where the mods'
+ * budget (a phone's) has less left beside the other scripts. */
+static size_t script_limit(void)
+{
+    long long left = ModBudget_Bytes();
+    size_t want = MemoriesLua_DefaultLimit();
+    for (int i = 0; i < mod_count; i++)
+        if (mods[i].lua) left -= (long long)MemoriesLua_Limit(mods[i].lua);
+    return left <= 0 ? 0 : left < (long long)want ? (size_t)left : want;
+}
+
+static void lua_release_script(int i)
+{
+    MemoriesLua_Free(mods[i].lua);
+    mods[i].lua = NULL;
+}
+
+static void lua_call_script(int i, const char *name)
+{
+    Mod *mod = &mods[i];
+    if (!mod->active || !mod->lua || MemoriesLua_Call(mod->lua, name, MEMORIES_LUA_CALLBACK_BUDGET)) return;
+    mod->failed = 1;
+    note(mod, "script error: %s", MemoriesLua_Status(mod->lua)->why);
+    lua_release_script(i);
+}
+
+/* The script's bytes: a changed script is another mod to a save state and to a
+ * replay (manager.c). 0 when there is none, or none that can be read. */
+static unsigned read_script_hash(const Mod *mod)
+{
+    size_t size = 0;
+    char why[256], *text = mod->script[0] ? MemoriesLua_ReadScript(mod->directory, mod->script, &size, why, sizeof(why)) : NULL;
+    unsigned hash = text ? hash_bytes(2166136261u, text, size) : 0;
+    free(text);
+    return hash;
+}
+
+/* Run the mod's script, if it has one, as the mod is applied. */
+static void lua_start_script(int i)
+{
+    Mod *mod = &mods[i];
+    MemoriesLuaHost host = {
+        .context = &mod->host, .mod_id = mod->id, .mod_directory = mod->directory, .log = script_log,
+        .log_enabled = script_log_enabled, .setting = script_setting, .set_setting = script_set_setting,
+        .open_data = script_open_data, .close_data = script_close_data, .read_data = script_read_data,
+        .write_data = script_write_data, .pad = script_pad, .rand = script_rand,
+        .overlay_size = script_overlay_size, .draw_text = script_draw_text, .text_width = script_text_width,
+        .fill = script_fill,
+    };
+    size_t limit;
+    if (!mod->script[0] || mod->lua) return;
+    mod->script_hash = read_script_hash(mod); /* it may have been edited since the last time */
+    say("%s runs %s", mod->id, mod->script);
+    if (!mod->initialized) fill_host(mod);
+    limit = script_limit();
+    if (!limit || !(mod->lua = MemoriesLua_New(&host, limit))) {
+        mod->failed = 1;
+        note(mod, "no memory left for its script");
+        return;
+    }
+    if (!MemoriesLua_Load(mod->lua, mod->script, MEMORIES_LUA_LOAD_BUDGET)) {
+        mod->failed = 1;
+        note(mod, "script error: %s", MemoriesLua_Status(mod->lua)->why);
+        lua_release_script(i);
+        return;
+    }
+    lua_call_script(i, "init");
+}
+
 void Mods_DrawFrame(void)
 {
     int i;
@@ -6773,6 +6941,7 @@ void Mods_DrawFrame(void)
     started = callback_start();
     for (i = 0; i < mod_count; i++) {
         if (mods[i].active && mods[i].initialized && mods[i].hooks.frame) mods[i].hooks.frame();
+        lua_call_script(i, "frame");
     }
     callback_end(CALLBACK_FRAME, started);
 }
@@ -6783,6 +6952,7 @@ void Mods_Reset(void)
     if (shut_down) return;
     for (i = 0; i < mod_count; i++) {
         if (mods[i].active && mods[i].initialized && mods[i].hooks.reset) mods[i].hooks.reset();
+        lua_call_script(i, "reset");
     }
 }
 
@@ -6849,6 +7019,7 @@ void Mods_ReplayDataNoteOpen(int index, const char *relative, const char *path, 
 void Mods_ReplayDataHook(void (*hook)(const char *id, int opt_out)) { replay_data_hook = hook; }
 
 int Mods_HasCode(int index) { return at(index) && Manifest_HasCode(Mods_Manifest(index)); }
+unsigned Mods_ScriptHash(int index) { return at(index) ? mods[index].script_hash : 0; }
 
 unsigned Mods_CodeHash(int index) { return at(index) ? mods[index].code_hash : 0; }
 

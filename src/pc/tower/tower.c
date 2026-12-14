@@ -25,7 +25,7 @@
 /* The game's bytes this module reads, declared plainly: this unit is
  * native, so the codegen spellings the game's headers select do not matter
  * (as title_jump.c does). */
-extern u8 D_8009B26C, D_8009B368, gDuel_bOpponentID;
+extern u8 gMain_bActiveModeState, gDuel_bPostDuelMainMode, gDuel_bOpponentID;
 extern u16 gDuel_awPlayerDeck[];
 
 #define MODE_ANIMATED_BATTLE 1      /* main_modes.h: the duel's 3D battle */
@@ -82,14 +82,14 @@ int Tower_Unlocked(void)
  * duel (or its 3D battle, mode 1) against the floor's opponent, on its way
  * back to the tower. A jump out of the duel leaves `armed` set, but the
  * next duel is armed by somebody else, who sets its own way back
- * (D_8009B368) and opponent. */
+ * (gDuel_bPostDuelMainMode) and opponent. */
 static const TowerFloor *fought(void)
 {
     const TowerConfig *tower = Tower_Config();
     const TowerFloor *floor;
-    int mode = D_8009B26C & 0x1F;
+    int mode = gMain_bActiveModeState & 0x1F;
     if (!tower || gTower.armed <= 0 || gTower.armed > tower->floor_count) return NULL;
-    if (D_8009B368 != TOWER_MODE || (mode != MODE_DUEL && mode != MODE_ANIMATED_BATTLE)) return NULL;
+    if (gDuel_bPostDuelMainMode != TOWER_MODE || (mode != MODE_DUEL && mode != MODE_ANIMATED_BATTLE)) return NULL;
     floor = &tower->floors[gTower.armed - 1];
     return gDuel_bOpponentID == (u8)floor->duelist ? floor : NULL;
 }
@@ -101,7 +101,7 @@ int Tower_DuelRules(void)
 
 int Tower_Active(void)
 {
-    return Tower_Config() && ((D_8009B26C & 0x1F) == TOWER_MODE || fought());
+    return Tower_Config() && ((gMain_bActiveModeState & 0x1F) == TOWER_MODE || fought());
 }
 
 int Tower_CardDrops(int wanted)
@@ -307,14 +307,12 @@ void Tower_SaveLoaded(const void *state)
  * load. None while a slot cannot be read (its token is not known). */
 static void forget_progress(unsigned written)
 {
-    unsigned live[SAVE_SLOT_COUNT], token;
+    unsigned live[SAVE_SLOT_TOKENS], token;
     char directory[1024], path[1024], *slash;
     struct dirent *item;
     DIR *folder;
-    int slot, i;
-    for (slot = 0; slot < SAVE_SLOT_COUNT; slot++) {
-        if (SaveSlots_ReadToken(slot, &live[slot])) return;
-    }
+    int i, count = SaveSlots_ProgressTokens(live);
+    if (count < 0) return;
     if (progress_path(directory, sizeof(directory), 1)) return;
     slash = strrchr(directory, '/');
     if (!slash) return;
@@ -322,7 +320,7 @@ static void forget_progress(unsigned written)
     if (!(folder = opendir(directory))) return;
     while ((item = readdir(folder)) != NULL) {
         int still = token_named(item->d_name, &token) ? token == written : 1;
-        for (i = 0; i < SAVE_SLOT_COUNT && !still; i++) still = live[i] == token;
+        for (i = 0; i < count && !still; i++) still = live[i] == token;
         if (!still && !progress_path(path, sizeof(path), token)) remove(path);
     }
     closedir(folder);

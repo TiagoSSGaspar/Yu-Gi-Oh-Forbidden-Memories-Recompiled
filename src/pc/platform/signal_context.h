@@ -1,8 +1,8 @@
 /* The registers a signal handler reads from its ucontext (Linux and Android),
  * named per architecture: the program counter, the stack pointer and the
  * frame pointer that crash reports walk from: 32-bit x86 (the desktop builds
- * and Android x86) and AArch64 (glibc and bionic share the kernel's
- * sigcontext names). The mod SDK
+ * and Android x86), x86-64 (linux-x64) and AArch64 (glibc and bionic share the
+ * kernel's sigcontext names). The mod SDK
  * (MEMORIES_MOD) has no system headers and no use for these: there the
  * header is empty, and compiles on its own as every SDK header must
  * (tools/pc/check_mod_abi.py). */
@@ -23,6 +23,13 @@
 #define SIGNAL_CONTEXT_PC(user) ((user)->uc_mcontext.gregs[REG_EIP])
 #define SIGNAL_CONTEXT_SP(user) ((user)->uc_mcontext.gregs[REG_ESP])
 #define SIGNAL_CONTEXT_FP(user) ((user)->uc_mcontext.gregs[REG_EBP])
+#elif defined(__x86_64__)
+/* x86-64 Linux (glibc's ucontext_t, from the kernel's sigcontext): gregs is
+ * indexed by REG_* (REG_RIP, REG_RSP, REG_RBP). x86-64 Windows has its own
+ * CONTEXT, read in win32.c. */
+#define SIGNAL_CONTEXT_PC(user) ((user)->uc_mcontext.gregs[REG_RIP])
+#define SIGNAL_CONTEXT_SP(user) ((user)->uc_mcontext.gregs[REG_RSP])
+#define SIGNAL_CONTEXT_FP(user) ((user)->uc_mcontext.gregs[REG_RBP])
 #elif defined(__aarch64__)
 /* AArch64 (Android arm64-v8a): X29 is the frame pointer; a frame record
  * holds the caller's X29 at [fp] and the return address at [fp+8]. */

@@ -12,10 +12,9 @@ changes said beside it.
 from __future__ import annotations
 
 import tkinter as tk
-from pathlib import Path
 from tkinter import messagebox, ttk
 
-from . import bust as bustm, file_dialogs, pngio, roster, tower
+from . import bust as bustm, file_dialogs, images, pngio, roster, tower
 from .gamedata import DUELIST_NAMES
 from .widgets import FormDialog, px, ui_font
 
@@ -259,15 +258,12 @@ class BustView:
             self.draw()
 
     def ask_png(self, title):
-        path = file_dialogs.askopenfilename(parent=self.frame, title=title,
-                                            filetypes=[("PNG pictures", "*.png"), ("All files", "*")])
+        path = file_dialogs.askopenfilename(parent=self.frame, title=title, filetypes=images.filetypes())
         return self.read_png(path) if path else None
 
     def read_png(self, path):
         try:
-            data = Path(path).read_bytes()
-            pngio.decode(data)
-            return data
+            return images.read_png(path)       # a PNG, or another picture made one
         except (OSError, pngio.PngError) as problem:
             messagebox.showerror("Bust", f"{path} cannot be used: {problem}", parent=self.frame)
             return None
@@ -289,7 +285,8 @@ class BustView:
         return FormDialog(self.frame, title, build, ok)
 
     def add(self, path=None, name=None):
-        """A new expression from a PNG (asked for when `path` is None)."""
+        """A new expression from a picture, kept as a PNG (asked for when
+        `path` is None)."""
         s = self.subject()
         if self.project is None or s == 0:
             return None

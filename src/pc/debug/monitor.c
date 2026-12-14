@@ -756,6 +756,10 @@ static int thread_registers(pid_t tid, uintptr_t *eip, uintptr_t *esp, uintptr_t
             *eip = (uintptr_t)registers.pc;
             *esp = (uintptr_t)registers.sp;
             *ebp = (uintptr_t)registers.regs[29];
+#elif defined(__x86_64__)
+            *eip = (uintptr_t)registers.rip;
+            *esp = (uintptr_t)registers.rsp;
+            *ebp = (uintptr_t)registers.rbp;
 #else
             *eip = (uintptr_t)registers.eip;
             *esp = (uintptr_t)registers.esp;

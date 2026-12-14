@@ -6,7 +6,7 @@
  * cells. The pictures are 4-bit indices like the cells, with the cells'
  * dark outline and their shading row by row, so they go through
  * the text's own palettes: colors, fades, flashes and semi-transparency are
- * the game's. func_80035E20 marks the glyph primitives (HD_TEXT_MARK), and
+ * the game's. TextBox_DrawEntries marks the glyph primitives (HD_TEXT_MARK), and
  * only those are drawn from the pictures; a glyph no font can set (an icon)
  * stays as it was. The software picture, and 1x, never change. */
 #include <stdint.h>
@@ -33,7 +33,7 @@ const uint8_t *HdText_CellPixels(int large, int u, int v, int factor, int *strid
 
 /* Card titles: the game's plate for a card (96 x 14 texels, 4-bit) set
  * anew from the card's name (CardArt_TitlePicture) at `factor`, so a card
- * a mod adds and a translated name read like the rest. func_800289BC tells
+ * a mod adds and a translated name read like the rest. CardPreview_HandleResourceTransfer tells
  * where it put a card's plate; a 4-bit primitive sampling those words
  * (while they are still the plate) draws from the picture: where the
  * title's texel (0, 0) is in the atlas, and in the page (title_u, title_v),
@@ -59,6 +59,10 @@ int HdText_TitleCard(int page_x, int page_y, int u, int v, int factor, int *atla
  * through the palette at clut_x, clut_y: where its texel u, v is in the
  * atlas. Returns 0 for any other sprite. */
 int HdText_HudEnabled(void);
+/* A mod-defined field has a logical name even when Video > HD text is off.
+ * The OpenGL renderer uses this narrow signal to substitute only the FIELD
+ * word, without turning on the rest of the HD HUD. */
+int HdText_FieldWordEnabled(void);
 int HdText_Hud(int depth, int page_x, int page_y, int clut_x, int clut_y, int u, int v, int w, int h, int factor,
                int *atlas_u, int *atlas_v);
 /* The active field's own name over the FIELD box's terrain word (fields.h,

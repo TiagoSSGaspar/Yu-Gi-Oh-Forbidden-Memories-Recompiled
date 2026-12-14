@@ -75,7 +75,7 @@ int AudioReplace_AddClip(int mod, const char *mod_id, const int16_t *samples, si
 /* Plays `mod`'s clip once on a sound-effect channel, as AudioReplace_Sfx
  * plays a replaced sound effect; one already playing starts again where it
  * plays, as the driver gives a sound effect its own voice again
- * (func_800482B0). Nonzero when it started. */
+ * (SD_AllocateSoundEffectVoice). Nonzero when it started. */
 int AudioReplace_PlayClip(int mod, int handle, int volume, int pan);
 /* Stops and frees `mod`'s clip. Not from the clock or the mixer. */
 void AudioReplace_FreeClip(int mod, int handle);
@@ -110,7 +110,8 @@ void AudioReplace_XaStop(void);
  * replaced clip and should not reach the mix. */
 int AudioReplace_XaSectorMuted(int lba);
 /* A save state was loaded: every replacement channel stops. `music_id` is
- * the song the loaded game is playing, or -1; it starts again from its top. */
+ * the song the loaded game is playing, or -1; it starts again from its top
+ * (logged as the game's own start is). */
 void AudioReplace_Reset(int music_id);
 /* The same, with the song and level read from the loaded game's driver:
  * defined beside SD_ResetMusicState (src/game/func_80049010.c). */

@@ -195,6 +195,89 @@ static void test_import(const char *directory)
     }
 }
 
+/* The kept copies of deleted slots: saves/deleted/slotNN-<n>.sav, the
+ * newest SAVE_SLOT_DELETED_COUNT only, and deleting keeps the slot's bytes. */
+static void test_delete(const char *root)
+{
+    static unsigned char image[SAVE_SLOT_FILE_SIZE], other[SAVE_SLOT_FILE_SIZE], kept[SAVE_SLOT_FILE_SIZE];
+    char directory[1024], path[1024], name[1100];
+    FILE *file;
+    int i, n, copies = 0;
+    unsigned token, tokens[SAVE_SLOT_TOKENS];
+    struct dirent *item;
+    DIR *folder;
+
+    /* Before the import (which fills slots): every slot empty here. */
+    snprintf(directory, sizeof(directory), "%s", root);
+    make_image(image, 0x1111, 11);
+    make_image(other, 0x2222, 22);
+    assert(!SaveSlots_WriteFile(0, image, sizeof(image)));
+    assert(!SaveSlots_WriteFile(1, other, sizeof(other)));
+    token = SaveSlots_Token(0);
+    assert(token && SaveSlots_KeptTokens(tokens, SAVE_SLOT_TOKENS) == 0);
+
+    /* Deleting slot 1 keeps its bytes as a copy and empties only that slot. */
+    assert(!SaveSlots_Delete(0));
+    assert(!*SaveSlots_LastError());
+    assert(!SaveSlots_Path(0, path, sizeof(path)) && access(path, F_OK) != 0);
+    assert(!SaveSlots_Path(1, path, sizeof(path)));
+    file = fopen(path, "rb");
+    assert(file && fread(kept, 1, sizeof(kept), file) == sizeof(kept) && !fclose(file));
+    assert(!memcmp(kept + SAVE_SLOT_HEADER_SIZE + 0x5E0, other + SAVE_SLOT_HEADER_SIZE + 0x5E0, 4));
+    snprintf(name, sizeof(name), "%s/saves/deleted/slot01-1.sav", directory);
+    file = fopen(name, "rb");
+    assert(file && fread(kept, 1, sizeof(kept), file) == sizeof(kept) && !fclose(file));
+    assert(!memcmp(kept + SAVE_SLOT_HEADER_SIZE, image + SAVE_SLOT_HEADER_SIZE, SAVE_SLOT_STATE_SIZE));
+
+    /* Its progress beside the saves is still somebody's: the slots' tokens, then the copy's. */
+    assert(SaveSlots_KeptTokens(tokens, SAVE_SLOT_TOKENS) == 1 && tokens[0] == token);
+    assert(SaveSlots_ProgressTokens(tokens) == SAVE_SLOT_COUNT + 1);
+    assert(!tokens[0] && tokens[1] == SaveSlots_Token(1) && tokens[SAVE_SLOT_COUNT] == token);
+
+    /* A name the game does not write is the player's: not counted, not pruned. */
+    snprintf(name, sizeof(name), "%s/saves/deleted/slot1-7.sav", directory);
+    file = fopen(name, "wb");
+    assert(file && !fclose(file));
+    assert(SaveSlots_KeptTokens(tokens, SAVE_SLOT_TOKENS) == 1);
+
+    /* An empty slot is not deleted: nothing changes, and it says so. */
+    assert(SaveSlots_Delete(0) == -1);
+    assert(strstr(SaveSlots_LastError(), "slot01.sav"));
+
+    /* A delete whose rename fails changes nothing: the kept folder cannot
+     * be made (a file is in its way), so the copy has nowhere to go. */
+    snprintf(name, sizeof(name), "%s/saves/deleted", directory);
+    scratch_remove(name, 0);
+    file = fopen(name, "wb");
+    assert(file && !fclose(file));
+    assert(SaveSlots_Delete(1) == -1);
+    assert(strstr(SaveSlots_LastError(), "slot02.sav"));
+    assert(!SaveSlots_Path(1, path, sizeof(path)) && !access(path, F_OK));
+    assert(!remove(name));
+
+    /* The copies: the newest SAVE_SLOT_DELETED_COUNT are kept, numbered on.
+     * From an empty kept folder, delete i + 1 is slot i % 3 + 1, so the ten
+     * kept are numbers 3 to SAVE_SLOT_DELETED_COUNT + 2. */
+    snprintf(name, sizeof(name), "%s/saves/deleted", directory);
+    scratch_remove(name, 0);
+    for (i = 0; i < SAVE_SLOT_DELETED_COUNT + 2; i++) {
+        make_image(image, 0x100 + i, (unsigned)i);
+        assert(!SaveSlots_WriteFile(i % 3, image, sizeof(image)));
+        assert(!SaveSlots_Delete(i % 3));
+    }
+    assert((folder = opendir(name)) != NULL);
+    while ((item = readdir(folder)) != NULL) copies += item->d_name[0] == 's';
+    closedir(folder);
+    assert(copies == SAVE_SLOT_DELETED_COUNT);
+    for (n = 1; n <= SAVE_SLOT_DELETED_COUNT + 2; n++) {
+        snprintf(name, sizeof(name), "%s/saves/deleted/slot%02d-%d.sav", directory, (n - 1) % 3 + 1, n);
+        if (n <= 2) assert(access(name, F_OK) != 0); /* the two oldest went */
+        else assert(!access(name, F_OK));
+    }
+    snprintf(name, sizeof(name), "%s/saves/deleted", directory);
+    scratch_remove(name, 0);
+}
+
 int main(void)
 {
     static unsigned char image[SAVE_SLOT_FILE_SIZE], state[SAVE_SLOT_STATE_SIZE];
@@ -441,6 +524,7 @@ int main(void)
         assert(!SaveSlots_Path(i, path, sizeof(path)));
         remove(path);
     }
+    test_delete(directory);
     test_import(directory);
     remove(card);
     snprintf(path, sizeof(path), "%s/saves/.cards-imported", directory);

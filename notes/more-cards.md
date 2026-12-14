@@ -62,6 +62,7 @@ The release ships no card mod; the checks below were made with test mods
 | `opponents` | whether an opponent's deck can be dealt it in its base's place (default `false`) |
 | `variant_permille` | makes the copy a **variant** of its base: the chance, in thousandths (1 to 1000: 50 is 5%), that a roll of the base card gives this card instead ([Variants](#variants-alternate-versions-of-a-card)) |
 | `variant_label` | a short name for the variant ("Rainbow foil"), 24 letters at most; needs `variant_permille` |
+| `finish` | a foil shimmer over the card in its big view (the viewers, the Library, Build Deck's card view): `"glossy"` (a faint rainbow over the picture, and a silver glint that runs round the card's edge and the picture's from the top-left corner to the bottom-right) or `"royal"` (a clear rainbow turning over the whole card, and a band of rainbow-coloured shards sweeping from the top-left to the bottom-right). Any card may have one, not only a variant; it is drawn by addition, so it shows on dark and coloured frames more than on a white one |
 | `password` | the password used by the Password shop and shown on the card by View > Card passwords: up to eight digits as a string (`"08124921"`, leading zeros kept) or a number, `""` or `null` for none. The [gameplay tables'](gameplay-tables.md#passwords-and-prices-on-the-password-screen) `passwords` entry overrides it and sets the price, for added cards as well as replacements. Added cards default to 999999 starchips and allow repeat purchases. A copy without a password has none (its base's would give the base) |
 | `monster_effects` | what the monster does on the field: on summon, on flip, at its owner's draw, before a battle, when destroyed, or while face up ([below](#monster-effects)). Left out, a copy has its base's and a replace keeps an earlier one's; `[]` takes them away |
 | `notes` | text of the modder's own, which the game shows and plays by none of ([below](#notes-on-a-card)) |
@@ -92,13 +93,13 @@ cards are counted once, when the game starts. The window and the log
 
 A mod may leave its cards' pictures out of its folder and have the game
 download them on the player's device instead, from the addresses it lists
-under `downloads` (mod API 32: say `"min_api": 32`, [Which game a mod
+under `downloads` (mod API 37: say `"min_api": 37`, [Which game a mod
 needs](modding.md#which-game-a-mod-needs)):
 
 ```json
 {
     "id": "my-cards",
-    "min_api": 32,
+    "min_api": 37,
     "downloads": {
         "files": [
             { "url": "https://example.com/pictures/12345.jpg", "path": "art/12345.png",
@@ -590,11 +591,14 @@ The notes are known once the card tables are built, before the title screen.
 
 ## Variants: alternate versions of a card
 
-A copy of a retail card that has `variant_permille` is an **alternate version**
+A copy of a card that has `variant_permille` is an **alternate version**
 of it, as a card of the trading card game comes with another picture or
 frame: it has the base's name, stats, effect, fusions and model unless its
 entry says otherwise, and a picture (`art`) and frame (`frame_style`) of its
-own.
+own. The base is a card of the disc, or a card another entry added: its `copy`
+then is that card's identity, `"mod-id:key"` (the entry's first card, or
+`"mod-id:key:n"` for the n-th of its `count`), and the variant has that
+card's name, description, pictures and name plate too, unless it gives its own.
 
 ```json
 { "copy": "Blue-eyes White Dragon", "id": "bewd-rainbow",
@@ -613,10 +617,20 @@ own.
 * **The deck limit.** A deck holds three (or the mods' `deck_copies`) of a card
   and its variants **together**: Build Deck refuses a card when its family is
   full, and the list's red count marks every member of a full family.
-* Only a retail card that is not a piece of Exodia can have variants (copies
-  of added cards cannot). A chance outside 1 to 1000, a `variant_label` with no
-  `variant_permille`, and the keys on a `replace` entry are noted in the Mods
+* A variant's base is a card of the disc that is not a piece of Exodia, or a
+  card another entry added; it is never another variant. A chance outside 1 to
+  1000, a `variant_label` with no `variant_permille`, a base that is not a card
+  or is a variant, and the keys on a `replace` entry are noted in the Mods
   window and the card is an ordinary copy.
+* **Their ids.** The variants of every mod are made after every other card, in
+  the mods' order, so that the cards the mods add follow the disc's without a
+  gap. A card's id is not kept (a save and a pack find a card by name or
+  identity), so this changes nothing a mod writes. A variant is its card with
+  another look, so Build Deck's row shows the card's number for it (035 for the
+  Dark Magician and for each alternate version; the Library's footer is the
+  entry's too), whatever its own id is. A variant can then be of
+  any card another entry added, whichever mod it is in, and wherever in its
+  file.
 * **The Library** shows a card and its variants as one entry (View > Library:
   variants in one entry, on unless the player turns it off, [pc-build.md](pc-build.md#library-variants-in-one-entry)).
   The card's view steps through the entry with L3 and R3 (L1 and R1 turn the list's pages): the card itself,

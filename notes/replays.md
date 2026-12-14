@@ -364,7 +364,10 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   loaded and which then failed to start (broken) is refused with its own sentence, since a restart does the
   same: "The code mod <id> failed to start: a recording from here could not be played back. Turn it off (or
   remove it) in the Mods window and restart the game to record from here." Recording from boot restarts, so
-  it is never refused.
+  it is never refused. A code mod's fixed-address memory (3D Monsters' model arenas) is in the start state, and
+  in the play's new process the mod takes the copy the load made when it maps it again; before, it was refused
+  that memory and drew no monster, so a play from here recorded with a 3D monster on the field was out of step
+  on Android ([pc-build.md](pc-build.md), "Fixed requests").
 - **Mod cards' art** (`card_art_cache.c`): a record is the same bytes whether the cache is cold, warm or off, so
   it changes nothing a play sees. The pictures drawn from a card's PNG above the console's size are known from a
   card's first sight in the run; a start state carries the last 160 cards shown (`card-art-shown`) and its load
@@ -684,7 +687,7 @@ or reads, or what is in its RAM or VRAM, and leaves the host's to the viewer
 
 | Class | Settings | A play uses |
 |---|---|---|
-| **G**, the game | `card_drops`, `deck_slots`, `cheat_life_points`, `cheat_show_hand`, `cheat_free_spending`, `card_browse`, `jp_buttons`, `language`, `library_all_cards`, `library_fold_variants`, `build_deck_fold_variants`, `card_passwords`, `opponent_name` | the replay's |
+| **G**, the game | `card_drops`, `deck_slots`, `cheat_life_points`, `cheat_show_hand`, `cheat_free_spending`, `card_browse`, `jp_buttons`, `language`, `library_all_cards`, `library_fold_variants`, `build_deck_fold_variants`, `card_passwords`, `opponent_name`, `skip_intro`, `campaign_duel_music` | the replay's |
 | **P**, the picture | `aspect`, `duel_hud_edges`, `hd_text` (the guest's own objects move with the aspect, and HD text marks guest primitives) | the replay's |
 | **H**, the host | the window, the sound and its volumes, `audio_interpolation`, `speed`, `fps`, the GL picture's (`internal_scale`, `pgxp`, `xbr`, `msaa`, `filter`, `crt`, colour), the HUD's helpers, the updates | the viewer's |
 
@@ -810,8 +813,8 @@ mixer (the AAudio stream pulls through `Platform_ThreadMix` and the queue,
     file whose start cannot load here is refused (`ReplayList_StartRefusal`, which unpacks its `start.state` and reads
     its chunks): another system's state ("This replay starts from a moment saved on Windows (32-bit), and plays only
     there. Replays recorded from boot play on every system."), and a translated state whose last region's identity is
-    not this build's `MEMORIES_STATE_REGIONS_FORMAT` (#563 raised it to 3, so a from-here file recorded before it no
-    longer loads on Android or macOS): "This replay was recorded by an older version of the game: it starts from a
+    not this build's `MEMORIES_STATE_REGIONS_FORMAT` (#563 raised it to 3, #573 to 4 and #590 to 5, so a from-here file recorded before
+    one of them no longer loads on Android or macOS): "This replay was recorded by an older version of the game: it starts from a
     moment saved during play, and such a start does not load in this version. Replays recorded from boot are not
     affected." A refused copy taken in is removed. Then the desktop's question (the missing mods' sentence included),
     and the restart through `replays/next.txt`.
@@ -826,10 +829,15 @@ mixer (the AAudio stream pulls through `Platform_ThreadMix` and the queue,
     provider gives no name reaches the Mods import, which hands a .zip holding `replay.json` and `recording.txt` at
     its top over to the replay path (`ImportJob_Replay`, `ModsWindow_SetReplayHandOver`) instead of refusing it as one
     with no mod (notes/mods-window.md, "Open with").
-- **Jumps.** No checkpoint is taken by default, the remote and the strip are
-  off, and the control channel's `seek` answers `err Jumping in a replay is
-  not on Android yet.` even when `MEMORIES_REPLAY_CHECKPOINT_EVERY` turns the
-  checkpoints on (which it may, to measure them).
+- **Jumps.** As on the desktop: a checkpoint every 600 VBlanks by default (64 MiB
+  of budget), File > Replay, the remote and the strip, and the control channel's `seek`.
+  The touch controls are the remote there, as the pad is. Tried on the A22 (2026-12-12), a duel from here and a play from boot: ahead, back to a
+  checkpoint, to the end and back, and before the first checkpoint (the restart, through
+  `Restart.java`) all land on the recording's frames, the rest of the play in step. A jump
+  that loads takes 7 to 10 seconds there: 2.7 for the load's checks, 1.2 to apply it, the
+  rest is running on. With 3D Monsters and Hand Camera on, a load parts the play at its next
+  frame and the notice says so, at the same frames as on Windows ("A part at or below the
+  mark").
 - **A restart** (a recording from boot, a language, Apply & restart) ends a
   recording first and waits for its pack (`Recorder_BeforeRestart`), as on
   the desktop. The new process reads `environment.txt` again, so a control
@@ -845,6 +853,29 @@ mixer (the AAudio stream pulls through `Platform_ThreadMix` and the queue,
   writer's (`recorder.c`, `replay_file.c`, `import.c`) are allocated on the
   host heap (`HOST_HEAP_UNITS`, tools/pc/build_arm64.py): a play from here
   loads a start state from another session, whose tokens could meet them.
+  So are the blocks of the session that only statics point at (#573): the
+  window's menu layer and picture (`sdl.c`), the menus' and overlays'
+  glyphs (`menu.c`, `overlay_text.c`), the settings with the replay's hold
+  on them (`settings.c`) and the crash report's text (`android_report.c`);
+  each mod's started settings are in a static pool (`mods.c`). Before, the
+  play's hold on the settings
+  came first on the guest heap, every later token moved, and the start
+  state's load freed 117 live blocks (4.9 MB): the menu layer went on being
+  drawn into and read by GL (a crash in `libGLES_mali.so` in 6 of 20 plays
+  on the A22), and the replay's own mod settings were read from freed
+  memory (a play whose viewer had other values parted from the recording).
+  Now such a play's load frees nothing (no `heap:` line): on the A22, 21 of
+  21 plays from here at the title as recorded with no crash, and the
+  hand-camera replay recorded at turn_speed 100 plays as recorded for a
+  viewer at 20. A from-here replay recorded mid-duel with 3d-monsters on
+  still went out of step then, for two other reasons, both fixed since: the
+  mod was refused its arena (the code mods row above), and the translated
+  arm64 backend's load did not reset the mods nor send `LOAD/AFTER`, as
+  the fixed backend's does (state.c), so the recording, which loads its
+  own start state, went on with the mod's models and animation while the
+  play began them again (frame 0). On the A22 such a replay, a monster
+  in 3D on the field, now plays as recorded 3 times out of 3 (1487
+  frames), and the empty field (1501) and the title (577) twice each.
 
 ## Jumping in a replay
 
@@ -864,9 +895,9 @@ and the player's remote (S3: the pad, File > Replay; below, "The remote") are in
   `MEMORIES_PLAY` of a recording.txt), not after the play ended or was stopped by a host action. It is the last thing a point does,
   after the hash check, the `A` and `P` lines and the end test, so a state that resumes in its VSync's caller never runs a
   point's lines twice.
-- Every `MEMORIES_REPLAY_CHECKPOINT_EVERY` VBlanks: by default **600** (10 s of game time) on the Windows game (i686 and x64)
-  and the Linux game, where the seek's gate runs; **0, off**, on macOS arm64 (untested: a load under the arm64 heap rule has never
-  run there) and Android (until jumps come there; a jump is refused there whatever the number). 0 turns them off anywhere, and with them the seek. The first is taken at the
+- Every `MEMORIES_REPLAY_CHECKPOINT_EVERY` VBlanks: by default **600** (10 s of game time) on the Windows game (i686 and x64),
+  the Linux game and Android; **0, off**, on macOS arm64 (untested: a load under the arm64 heap rule has never
+  run there). 0 turns them off anywhere, and with them the seek. The first is taken at the
   first point that can take one. A point that cannot (below) does not count: the next one is due again.
 - A play **from here** has its start state (`start.state`, unpacked in `.playing/`) as its first checkpoint, read into the store
   at the play's first point (counted in the budget, never thinned, its pages shared with the next one's) with what the
@@ -964,8 +995,8 @@ numbering, the `H` lines'. The reply is `ok frame F vblank V` where it landed, i
    run is not kept: the landing puts back the rate the jump was asked at.
 5. **The landing**, at the end of the first point at or after the target (after its check, its lines and its checkpoint) or at the
    end: the viewer's rate back (paused when it was asked paused: it lands paused), the device fed again (it primes and fades in),
-   the pacer's grid from now (as after a pause). On x86 a load already restarted a replacement song (state.c's apply,
-   `AudioReplace_StateLoaded`; the translated arm64 backend's apply does not call it, as for F7 there); a run from here kept
+   the pacer's grid from now (as after a pause). A load already restarted a replacement song (both backends' apply call
+   `AudioReplace_StateLoaded`; the translated arm64 one, Android's and macOS's, included, for F7 too); a run from here kept
    the one that played on with the game. One line in the log says where it
    landed, how long it took, what it loaded (with the assembly, the load's checks and its apply) and how many frames it ran.
    A jump back from the end plays again: the play is on (`playing`), the overlay laid again, the check open again, the mods'
@@ -977,8 +1008,11 @@ channel answers only what reads the game there.
 **What a jump does not restore exactly** (D5): a jump is a state load, so a code mod gets what F7 gives it: its `register_state`
 buffer back, its `reset`, the `LOAD/AFTER` event. A mod whose state that changes the picture or the game is all in its buffer, or
 recomputed from the game, jumps exactly; one that keeps more (animation clocks, caches drawn into the picture) may make the
-frames after a jump differ, which the out-of-step check tells, and the notice says a jump did it (below, "Verification"). A
-forward jump into ground not yet played never loads, so it is exact with any mod.
+frames after a jump differ, which the out-of-step check tells. 3D Monsters keeps its monsters and summons in the buffer and reads
+the models again inside `LOAD/AFTER`, while the game's clock is held, so a jump is exact with it unless it lands inside a fight
+on the field or the attack cards, which the load drops (`pc_mod_jumps`). Hand Camera holds nothing of its own. The check tells, and the notice says a jump did it (below, "Verification"). A
+forward jump into ground not yet played never loads, so it is exact with any mod. Both backends do this: the translated arm64
+one (Android, macOS) did not reset the mods nor send them `LOAD/AFTER` (or `SAVE/BEFORE` as it saved) before issue #567's fix.
 
 **The play's files** (D4; `src/pc/debug/replay_folders.c`). A play writes its own folders, never the viewer's: its progress
 (`replays/.playing/progress/`: the memory cards, the save slots and what is kept beside them by token) and its code mods' own data
@@ -1082,8 +1116,8 @@ replay...'s is: the play is the replay's, in its own folder, not the player's ru
   the remote acted on stay out of the game while they are held (`ReplayRemote_GameMask`, which `Recorder_Pads` clears from a
   pad that is the viewer's again): a Start that unpaused the end, a Cross that stepped it, an arrow that jumped do not reach
   the game as its own presses. A play stopped by a host action or a failed restart has no remote: the pads are the game's
-  again, as before. Off on Android until A3.
-- **File > Replay**: Back 10 s, Forward 10 s, To the start, Show timeline, enabled while the remote is on. They are the
+  again, as before. On Android too.
+- **File > Replay** (on Android beside My replays): Back 10 s, Forward 10 s, To the start, Show timeline, enabled while the remote is on. They are the
   remote's presses (`ReplayRemote_Press`), not host actions: none ends the replay or cuts a running jump short.
 - **Seconds are VBlanks, a jump's target is a frame.** "10 s" is 600 VBlanks of the play (60 a second), from the VBlank of the
   point the play is at. The play's clock gives the frame: its recording's `H` lines carry both the VBlank and the frame, read

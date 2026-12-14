@@ -24,7 +24,7 @@ where the pictures and links below work.
 
 **Contents:** [Getting started](#getting-started) ·
 [The window](#the-window) · [The tabs](#the-tabs):
-[Cards](#cards), [Art](#art), [Fusions](#fusions), [Equips](#equips),
+[Cards](#cards), [Art](#art), [Importing pictures](#importing-pictures), [Fusions](#fusions), [Equips](#equips),
 [Rituals](#rituals), [Duelists](#duelists), [UI](#ui),
 [Starter decks](#starter-decks), [Map](#map), [Values](#values),
 [Guardian Stars](#guardian-stars), [Packs](#packs), [Mod info](#mod-info),
@@ -41,7 +41,7 @@ where the pictures and links below work.
    [Releases](https://github.com/Unchiga/Yu-Gi-Oh-Forbidden-Memories-Recompiled/releases)
    carries it as `fm-editor-<version>-windows.zip`,
    `fm-editor-<version>-linux.tar.gz` and `fm-editor-<version>-macos-arm64.zip`.
-   On Apple Silicon, unpack and open `fm-editor.app`; Python and Tk are included.
+   On Apple Silicon, unpack and open `fm-editor.app`; Python, Tk and Pillow are included.
    The app is ad-hoc signed, not notarized, so macOS may refuse the first
    open: open **System Settings > Privacy & Security** and press **Open
    Anyway** (the game's own steps are in
@@ -431,7 +431,7 @@ takes two letters of the line. **Tools > Card text preview** draws them.
 A card's picture (102x96), thumbnail (40x32, the hand and the field) and
 name plate (96x14), one picture each in the view chosen at the top: **Disc**,
 **In game** (the console's resolution) or **Internal 2x/4x**; a part the mod
-changes shows the disc's beside it (before, after). **Import PNG...** (up to
+changes shows the disc's beside it (before, after). **Import image...** (up to
 4x, 408x384 and 160x128, for detail at Internal 2x/4x, on retail and added
 cards alike; or double-click a picture), **Export disc's...** and **Export
 mod's...** (to paint over), **Revert to disc**. The pictures grow to the
@@ -440,6 +440,27 @@ the picture when that makes them bigger. The list's **Art** column says which
 parts the mod changes. A card the mod adds with a name of its own has its
 name plate set by the game in Times when it starts, unless you import one.
 Where the art goes is under [What it writes](#what-it-writes).
+
+### Importing pictures
+
+Every place the editor takes a picture (card art, thumbnail and name plate;
+a pack's cover; a duelist's face and its busts; a Guardian Star's icon; a
+tower's scenes and characters; the map's screenshot, sprites and textures;
+and the title, menu, duel, frames and board pictures of the UI tab) reads
+PNG always, and JPEG, BMP, WebP and GIF too when [Pillow](https://python-pillow.org)
+is installed. The release builds include it, so their dialogs offer every
+format; run from the source, `python -m pip install pillow` adds the other
+formats (`python3-pillow` from your distribution too), and without it the
+editor reads PNGs only, and choosing one of those files says that it needs
+Pillow, never a traceback.
+
+A picture is read by its content, not its extension (a `.png` that is
+really a JPEG works), turned upright by its EXIF orientation, its colors
+converted (CMYK, greyscale, a palette) and its transparency kept where the
+format has it; an animated GIF or WebP gives its first frame, and a picture
+over 64 million pixels is refused as too large. Whatever was chosen, the
+mod keeps a PNG, written by the editor: the game reads PNGs only. A PNG you
+chose is kept byte for byte; another format is made into a PNG.
 
 ### Fusions
 
@@ -599,7 +620,8 @@ place...** (or a double-click) changes them later; for one of the disc's it
 is the name alone, which is written as a `"replace"` entry taking that
 duelist over, as is a new face for one.
 
-**Picture...** gives any duelist a face from a PNG of any size (a
+**Picture...** gives any duelist a face from a PNG (or JPEG, BMP, WebP or
+GIF: [Importing pictures](#importing-pictures)) of any size (a
 double-click on **Your picture** too), and **Disc's face** takes it away. The
 three pictures are the file itself, with the square the game takes from it
 marked (the middle one: a wide picture loses its sides), and what the game
@@ -744,7 +766,7 @@ that the game leaves out).
   them, **Hide** to leave one out; choosing a button shows its menu.
   **+ Button** adds a button of your own (**Remove** takes it away); each,
   the game's included, has **Words** (drawn on a frame in the entries' look)
-  or a **Picture** (**PNG...**, and **With cursor...** for one while the
+  or a **Picture** (**Image...**, and **With cursor...** for one while the
   cursor is on it), what it **Does** (an entry's choice, back, a notice,
   quit, the debug menu, a code mod's event, nothing; only what that menu
   allows), its **Color** and its place (**Middle at**; **In line** puts it
@@ -796,7 +818,8 @@ that the game leaves out).
   digits, stat captions or type captions) or a card-view element. The front
   preview is a game-scale card viewer: drag title, art, stars, attribute,
   values and captions; use the wheel or width/height fields where the game
-  permits a size; and hide any movable element. The **Hand** category has its
+  permits a size; give the card name a color and a font of its own (and tint the values,
+  captions, stars and icons); and hide any movable element. The **Hand** category has its
   own 52x60 preview and independently edits the hand artwork, ATK/DEF digit
   rows, and their sword/shield markers; field and Library images belong to
   their respective game screens. The assignment panel can set a global,
@@ -1053,7 +1076,7 @@ field.
 
 The stars (`guardian_stars`, [Guardian Stars](../../../notes/modding.md#guardian-stars-names-icons-new-stars-and-matchups)):
 the list of stars with a name and an icon each (**Import icon (PNG)...**,
-with a preview; the game makes it 16x16 in the disc's stars' colors;
+**Import icon (image)...** with Pillow, with a preview; the game makes it 16x16 in the disc's stars' colors;
 **Remove icon**), **Add star** for 11 to 15 (a card holds its stars in 4
 bits, so fifteen at most; **Remove** takes an added one away, **Reset** gives
 a disc star back its name and icon), and the full grid of **Matchups (row
@@ -1093,7 +1116,8 @@ The simple view has what most packs need: **Name** (16 letters show; the
 identity `mod-id:id` beside it stays when the name changes, since a save's
 progress is kept by it), **Description**, **Price** in starchips and **Cards
 a pack**. The picture is what the big card on the Password screen shows:
-**Import PNG...** (cut to 102:96 from the middle, kept at up to 4x; the
+**Import image...** (cut to 102:96 from
+the middle, kept at up to 4x; the
 console's resolution makes it 102x96, Internal 2x and 4x draw its own
 detail), **Export...**, **Revert** (back to the cover card's art), with the
 name plate the game sets in its serif font under it, at 1x, 2x and 4x;
@@ -1293,6 +1317,11 @@ files...** on the first page, or **File > Game files...**: your USA disc's
 **Linux: "No module named tkinter" (running from the source).** Install
 Tk for your Python: `python3-tk` on Debian and Ubuntu, `tk` on Arch,
 `python3-tkinter` on Fedora. The release's `fm-editor` brings its own.
+
+**A JPEG, BMP, WebP or GIF says it needs Pillow.** That is a run from the
+source without it: install it (`python -m pip install pillow`,
+[Importing pictures](#importing-pictures)) or convert the picture to PNG.
+The release builds include it.
 
 **Windows: a virus scanner flags `fm-editor.exe`.** The editor is a Python
 program packed with PyInstaller, which some scanners distrust. The release
@@ -1756,12 +1785,23 @@ time, including whether the source checkout had changes.
 opens a mod over retail, lists what the loader would complain about, and
 with `--print` shows the `mod.json` the editor would write for it.
 
+    python tools/pc/fm_editor pictures [--list]
+
+prints the picture formats this copy imports (PNG always; JPEG, BMP, WebP and
+GIF with Pillow) and, unless `--list`, reads one tiny sample of each, so a
+broken install shows at once. The release's `fm-editor pictures` is the same.
+
 ## A standalone executable
 
-    python -m pip install pyinstaller
-    python tools/pc/fm_editor/build_exe.py [--dist tmp/pc/fm-editor]
+    python -m pip install pyinstaller -r tools/pc/fm_editor/requirements-build.txt
+    python tools/pc/fm_editor/build_exe.py [--dist tmp/pc/fm-editor] [--pillow-check]
 
-builds the editor with no Python needed to run it. On Windows that is
+builds the editor with no Python needed to run it. Pillow (the
+version `build_exe.py` and `images.py` pin) is what lets it import JPEG, BMP,
+WebP and GIF; `--pillow-check` checks it reads them, and the build keeps only
+those formats. The build writes `fm-editor-THIRD_PARTY_NOTICES.txt`
+(ours, then Pillow's own with its libraries'); a release archive ships it
+beside the guide. On Windows that is
 `tmp/pc/fm-editor/fm-editor/`: `fm-editor.exe`, `fm-editor.pkg` and the
 `fm-editor-files/` folder, which stay together. On macOS it is
 `tmp/pc/fm-editor/fm-editor.app` (ARM64); on Linux it is one file,
@@ -1811,7 +1851,9 @@ at the retail offsets (`tests/fixtures.py`), art records included, and their PNG
 (`tests/map_fixture.py` adds the two overworld packages: a made-up table,
 resource bank, strip and a one-quad HMD);
 they need no game data (the bulk fusion tests time a 722 x 722 preview). PNGs are
-read and written by `pngio.py`, in plain Python like the rest; the card-text
+read and written by `pngio.py`, in plain Python like the rest (`test_images.py`
+checks the shared reader of imported pictures, and skips its format cases
+where Pillow is not installed); the card-text
 preview's tests build their font page and a TrueType file in code as well
 (`tests/test_card_text.py`).
 
@@ -1918,7 +1960,7 @@ only the window; it does not rewrite the engine, whose rules are the port's
 | `art.py`, `campaign_map.py`, `map_art.py`, `map_view.py` | card art, the campaign map's table and pictures, the map drawn from the disc's 3D model (`map_view.py` has no Tk despite its name) |
 | `board_art.py`, `board_model.py` | the duel board's textures: where each is on the disc, a mod's replacements (pack entries) and tints (palette patches); the board drawn from the disc's 3D model with them (no Tk) |
 | `guardian_stars.py`, `star_rules.py` | a mod's `guardian_stars` (the stars, the matchup grid, presets, checks) and setting many cards' stars by a rule |
-| `card_text.py`, `ttf.py`, `pngio.py` | the card-text layout and picture, TrueType outlines, PNGs and the `Image` type every picture is |
+| `card_text.py`, `ttf.py`, `pngio.py`, `images.py` | the card-text layout and picture, TrueType outlines, PNGs and the `Image` type every picture is, and the reader of an imported picture (PNG always, JPEG, BMP, WebP and GIF with Pillow) |
 | `importer.py`, `kit.py`, `ygomods.py` | importing a modified game (experimental), and converting a `.ygomods` package |
 | `cli.py` | `check` and `import` (the window only through a lazy import) |
 | `monster_effects.py`, `values.py`, `starter_pools.py`, `packs.py` | monster effects, the Values tab's numbers (`limits`), weighted starter pools, card packs (the port's reader and dealer in Python) |
@@ -2114,6 +2156,10 @@ engine's.
 
 **Pictures.** Every picture is a `pngio.Image` (`width`, `height`,
 `rgba` bytes); `pngio.encode(image)` makes PNG bytes any toolkit reads.
+A picture the user chose to import is read with `images.read(path)` (or
+`images.read_png(path)` for the PNG bytes the mod keeps as a file), so JPEG,
+BMP, WebP and GIF work where Pillow is installed; a mod's own picture files
+are still read with `pngio.read` (a JPEG in a mod is the game's error).
 
 * Card text: `card_text.Renderer(card_text.RetailFont(files.wa), face).render(text,
   scale)` → `(image, layout)`, with `face` `None` for the retail font or a
@@ -2170,7 +2216,7 @@ engine first):
 **The tests a front end keeps passing** (the command above): `test_data`
 (tables, the diff to `mod.json` and back, the pools' arithmetic, the
 checks), `test_family` and `test_importer` (imports), `test_ygomods`,
-`test_art`, `test_card_text`, `test_campaign_map`, `test_map_art` and
+`test_art`, `test_images`, `test_card_text`, `test_campaign_map`, `test_map_art` and
 `test_board_art` (but its page's tests) need no Tk. `test_bulk_fusions`, `test_fixed_decks` and `test_starter` test the
 engine and then the Tk dialogs, and `test_gui` and `test_map_gui` drive the
 window; those Tk parts skip where Tk cannot start. A new front end adds its

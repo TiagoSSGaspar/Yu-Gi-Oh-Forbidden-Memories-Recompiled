@@ -10,7 +10,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from . import file_dialogs, guardian_stars as gs, pngio, theme
+from . import file_dialogs, guardian_stars as gs, images, pngio, theme
 from .tabs import Tab
 from .widgets import WrapLabel, px, scrolled_tree, ui_font
 
@@ -92,8 +92,8 @@ class GuardianStarsTab(Tab):
         name_entry.bind("<FocusOut>", lambda e: self.set_name())
         self.icon_label = ttk.Label(form, relief="sunken")
         self.icon_label.grid(row=1, column=0, rowspan=2, pady=4)
-        ttk.Button(form, text="Import icon (PNG)...", command=self.import_icon).grid(row=1, column=1, sticky="w",
-                                                                                    padx=4)
+        ttk.Button(form, text="Import icon (image)..." if images.available() else "Import icon (PNG)...",
+                   command=self.import_icon).grid(row=1, column=1, sticky="w", padx=4)
         ttk.Button(form, text="Remove icon", command=self.remove_icon).grid(row=2, column=1, sticky="w", padx=4)
         self.advanced_star = ttk.Frame(form)
         self.names = tk.StringVar()
@@ -361,9 +361,9 @@ class GuardianStarsTab(Tab):
         self.icon_label.configure(image=photo, text="")
 
     def use_icon(self, star: int, path) -> bool:
-        """The PNG at `path` as `star`'s icon (the import without the dialog)."""
-        data = Path(path).read_bytes()
-        pngio.decode(data)          # a PNG it can read, or PngError
+        """The picture at `path` as `star`'s icon, kept as a PNG (the import
+        without the dialog)."""
+        data = images.read_png(path)     # a PNG it can read, or PngError
         name = f"icons/star-{star}.png"
         self.project.files[name] = data
         entry = self._star_entry(star)
@@ -379,7 +379,7 @@ class GuardianStarsTab(Tab):
         if not star:
             return
         path = file_dialogs.askopenfilename(parent=self, title="A guardian star's icon",
-                                            filetypes=[("PNG images", "*.png"), ("All files", "*.*")])
+                                            filetypes=images.filetypes())
         if not path:
             return
         try:

@@ -15,8 +15,7 @@
  * with MEMORIES_REPLAY_REMOTE_AT; File > Replay's rows press it from the menu. A press is queued and applied at the next
  * state point (ReplayRemote_Point, after Recorder_Point): a jump needs one. Presses during a running jump move its target
  * (a run forward with no load) or wait for its landing; they never cut it short, as a host action does. Everything it keeps
- * is in statics: a jump's load does not return, and a press waiting for the landing must outlive it. Off on Android until
- * replays come there (A1). */
+ * is in statics: a jump's load does not return, and a press waiting for the landing must outlive it. */
 #include <stdint.h>
 
 /* What a press does. */
@@ -89,7 +88,7 @@ void ReplayRemote_Frame(unsigned frame);
 void ReplayRemote_Point(void);
 /* A press from File > Replay (the same as the pad's). */
 void ReplayRemote_Press(int kind, const char *source);
-/* The remote works now: a player's replay plays (or rests paused at its end) and nothing stopped it. Not on Android. */
+/* The remote works now: a player's replay plays (or rests paused at its end) and nothing stopped it. */
 int ReplayRemote_On(void);
 /* The pad bits the game must not see now: buttons the remote took (a press it acted on) and that are still held. At the
  * end of a play the game reads the viewer's pad again, and a Start that unpaused, a Cross that stepped or an arrow that

@@ -20,7 +20,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from . import campaign_map as cm
-from . import file_dialogs, map_art, pngio
+from . import file_dialogs, images, map_art, pngio
 from .tabs import Tab
 from .widgets import WrapLabel, legend, px, ui_font, ui_scale
 
@@ -1108,11 +1108,11 @@ class MapTab(Tab):
         if self.project is None or not cm.available(self.project):
             return
         path = file_dialogs.askopenfilename(parent=self, title="A screenshot of this place in the game",
-                                            filetypes=[("PNG", "*.png"), ("All files", "*.*")])
+                                            filetypes=images.filetypes())
         if not path:
             return
         try:
-            picture = pngio.read(path)
+            picture = images.read(path)
         except (OSError, pngio.PngError) as problem:
             messagebox.showerror("Map", f"Could not read {path}: {problem}", parent=self)
             return
@@ -1241,11 +1241,11 @@ class MapPictures(tk.Toplevel):
         label = self.sprite.get()
         _, animation, variant = next(s for s in map_art.SPRITES if s[0] == label)
         path = path or file_dialogs.askopenfilename(parent=self, title=f"A picture for the {label.lower()}",
-                                                    filetypes=[("PNG", "*.png"), ("All files", "*.*")])
+                                                    filetypes=images.filetypes())
         if not path:
             return
         try:
-            notes = map_art.set_sprite(self.project, animation, variant, pngio.read(path))
+            notes = map_art.set_sprite(self.project, animation, variant, images.read(path))
         except (OSError, pngio.PngError, ValueError) as problem:
             messagebox.showerror("Map pictures", f"Could not use {path}: {problem}", parent=self)
             return
@@ -1258,7 +1258,8 @@ class MapPictures(tk.Toplevel):
             self.status.configure(text=f"Wrote {len(written)} files to {folder}")
 
     def import_sprites(self, folder=None):
-        folder = folder or file_dialogs.askdirectory(parent=self, title="The folder with sprites-p0.png to p3.png")
+        folder = folder or file_dialogs.askdirectory(parent=self, title="The folder with sprites-p0.png to p3.png"
+                                                    " (a .jpg and the other pictures of that name too)")
         if not folder:
             return
         try:
@@ -1279,7 +1280,8 @@ class MapPictures(tk.Toplevel):
             self.status.configure(text=f"Wrote {len(written)} textures to {folder}")
 
     def import_textures(self, folder=None):
-        folder = folder or file_dialogs.askdirectory(parent=self, title="The folder with the textures")
+        folder = folder or file_dialogs.askdirectory(parent=self, title="The folder with the textures (a .jpg and"
+                                                    " the other pictures of that name too)")
         if not folder:
             return
         try:

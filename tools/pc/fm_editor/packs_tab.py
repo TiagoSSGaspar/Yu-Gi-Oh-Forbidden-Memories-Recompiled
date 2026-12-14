@@ -19,7 +19,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from . import art, duelist_rules, file_dialogs, packs as packmath, pngio, roster, validate
+from . import art, duelist_rules, file_dialogs, images, packs as packmath, pngio, roster, validate
 from .bulk_dialog import FilterPanel
 from .gamedata import DUELIST_NAMES
 from .tabs import Tab
@@ -196,7 +196,8 @@ class PacksTab(Tab):
             ttk.Radiobutton(line, text=f"{z}x", value=z, variable=self.zoom, command=self.show_picture).pack(side="left")
         line = ttk.Frame(picture)
         line.pack()
-        ttk.Button(line, text="Import PNG...", command=self.import_png).pack(side="left")
+        ttk.Button(line, text="Import image...",
+                   command=self.import_png).pack(side="left")
         self.export_button = ttk.Button(line, text="Export...", command=self.export_png)
         self.export_button.pack(side="left", padx=2)
         self.revert_button = ttk.Button(line, text="Revert", command=self.revert_png)
@@ -1360,14 +1361,14 @@ class PacksTab(Tab):
         if entry is None or not self.commit():
             return
         path = file_dialogs.askopenfilename(parent=self, title="Picture for the pack",
-                                            filetypes=[("PNG", "*.png"), ("All files", "*")])
+                                            filetypes=images.filetypes())
         if path:
             self.use_file(path)
 
     def use_file(self, path):
         entry = self.current()
         try:
-            image, notes = art.normalize(pngio.read(path), "art")
+            image, notes = art.normalize(images.read(path), "art")
         except (OSError, pngio.PngError) as problem:
             messagebox.showerror("Picture", f"{Path(path).name}: {problem}", parent=self)
             return

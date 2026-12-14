@@ -58,7 +58,7 @@ static void overrides(const char *path)
     slurp(path, before, sizeof(before));
     /* Every G and P setting is in the replay's class, no host one is. */
     for (id = 0; id < SET_COUNT; id++) replay_class += Settings_InReplay((SettingId)id);
-    assert(replay_class == 16);
+    assert(replay_class == 18);
     assert(Settings_InReplay(SET_CARD_DROPS) && Settings_InReplay(SET_LANGUAGE) && Settings_InReplay(SET_ASPECT) &&
            Settings_InReplay(SET_HD_TEXT) && Settings_InReplay(SET_DUEL_HUD_EDGES) && Settings_InReplay(SET_CHEAT_SHOW_HAND));
     assert(!Settings_InReplay(SET_MASTER_VOLUME) && !Settings_InReplay(SET_SPEED) && !Settings_InReplay(SET_XBR) &&
@@ -375,6 +375,15 @@ int main(void)
     assert(SET_HD_TEXT == 32 && SET_CARD_DROPS == 38 && Settings_Key(SET_HD_HUD) == NULL);
     Settings_Set(SET_HD_HUD, 1);
     assert(Settings_Get(SET_HD_HUD) == 0 && Settings_GetNamed("hd_hud", -1) == 1);
+    /* In a replay (it moves every frame of a play from boot), and off in one that predates it (recorder.c). */
+    assert(Settings_InReplay(SET_SKIP_INTRO) && Settings_Default(SET_SKIP_INTRO) == 0);
+    /* In a replay too (the duel's song is in guest RAM, and another one is loaded from the disc at the duel's
+     * start), off by default: a Free Duel is as it was. */
+    assert(Settings_InReplay(SET_CAMPAIGN_DUEL_MUSIC) && Settings_Default(SET_CAMPAIGN_DUEL_MUSIC) == 0);
+    Settings_Set(SET_CAMPAIGN_DUEL_MUSIC, 1);
+    assert(Settings_Get(SET_CAMPAIGN_DUEL_MUSIC) == 1 && Settings_Save() && contains(path, "campaign_duel_music=1\n"));
+    Settings_Set(SET_CAMPAIGN_DUEL_MUSIC, 0);
+    assert(Settings_Save() && contains(path, "campaign_duel_music=0\n"));
     assert(contains(path, "hd_hud=1\n"));
     /* A removed key reads as never set, and the save leaves it out; the
      * others keep their values. */

@@ -16,7 +16,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from . import duelist_rules, file_dialogs, fixed_decks, pngio, pools as poolmath, portrait, roster
+from . import duelist_rules, file_dialogs, fixed_decks, images, pngio, pools as poolmath, portrait, roster
 from .bust_view import BustView
 from .fixed_deck_view import FixedDeckView
 from .gamedata import (AI_FIELD_LABELS, AI_FIELDS, AI_SEARCH, DUELIST_COUNT, DUELIST_NAMES, POOL_LABELS, POOL_TOTAL,
@@ -944,14 +944,14 @@ class DuelistsTab(Tab):
         if self.project is None or s == 0:
             return
         path = file_dialogs.askopenfilename(parent=self, title=f"A picture for {roster.shown_name(self.project, s)}",
-                                            filetypes=[("PNG pictures", "*.png"), ("All files", "*")])
+                                            filetypes=images.filetypes())
         if path:
             self.use_picture(path)
 
     def use_picture(self, path):
         s = self.subject()
         try:
-            data = Path(path).read_bytes()
+            data = images.read_png(path)
             roster.set_portrait(self.project, s, data)
         except (OSError, pngio.PngError) as problem:
             messagebox.showerror("Picture", f"{path} cannot be used: {problem}", parent=self)

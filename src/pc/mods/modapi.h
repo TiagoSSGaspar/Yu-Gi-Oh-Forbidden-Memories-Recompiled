@@ -94,11 +94,19 @@
  *  30  draw_text_px, text_width_px: overlay text at any size in pixels; and, for text and pictures a mod makes
  *      itself inside the game's picture, the exported Menu_TextBitmap and TexturePack_BankImageFromRgba
  *      (notes/modding.md)
- *  31  text: a code mod's own words in the player's language, from its
+ *  31  a variant of a card a mod added: a variant's "copy" is that card's identity, "mod-id:key"
+ *      (notes/more-cards.md); manifest only; no host layout or event change
+ *  32  a card's "finish" (notes/more-cards.md); manifest only; no host layout or event change
+ *  33  a frame style's own font for the card's name: "title" "font" and "font_size" in a "card_layout"
+ *      (notes/modding.md); manifest only; no host layout or event change
+ *  34  monster effects "battle_immunity" and "piercing", and a face-up effect's "conditions"
+ *      (notes/monster-effects.md); manifest only; no host layout or event change
+ *  35  loop_end in the audio table (notes/modding.md, "Audio"); no host layout or event change
+ *  36  text: a code mod's own words in the player's language, from its
  *      lang/<language>.json's "texts"; picture_point: where a point of the
  *      game's picture shows on the overlay's canvas; a lang file's "cards"
  *      and the game's own text in the player's language (manifest)
- *  32  "downloads" (manifest): files a mod has the game download into the
+ *  37  "downloads" (manifest): files a mod has the game download into the
  *      user folder (mod_downloads.h), and a card's "art" read from there; no
  *      host layout or event change
  * A data mod declares its required version with min_api in mod.json. */
@@ -364,7 +372,7 @@ struct MemoriesModHost {
      * for polygons the game's own 140 KB frame buffer has no room for, or
      * NULL (none left this frame, or a build without one: then use the game's
      * buffer as before). Packets there link into the ordering tables like any
-     * other: sort into it by pointing the packet cursor D_800FE240 at it
+     * other: sort into it by pointing the packet cursor gGraphics_pPacketWorkCursor at it
      * around GsSortPoly and the like, and putting the cursor back after. Good
      * until the frame's list is drawn (DrawOTag): ask again each frame. */
     void *(*packet_area)(const MemoriesModHost *, size_t bytes);
@@ -522,7 +530,7 @@ struct MemoriesModHost {
                          unsigned alpha);
     int (*text_width_px)(const MemoriesModHost *, const char *text, int px);
 
-    /* --- API 31 (the fork's own; after upstream's newest) ---
+    /* --- API 36 (the fork's own; after upstream's newest, 35) ---
      * A text the mod draws, in the player's language: `english`, written
      * exactly as the mod passes it, looked up in "texts" of the mod's
      * lang/<language>.json (notes/modding.md, "A mod in the player's

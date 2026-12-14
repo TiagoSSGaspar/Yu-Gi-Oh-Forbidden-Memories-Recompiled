@@ -1,9 +1,45 @@
 # PC release packaging
 
 The release is an unpack-and-run folder. Windows uses a GUI executable
-(no console window); Linux uses the SDL executable, built against the
-existing Debian 11 i386 sysroot. Both remain 32-bit builds. macOS ships a
-native Apple Silicon application bundle inside a ZIP.
+(no console window): two archives, the 32-bit game (`-windows.zip`) and
+the 64-bit one (`-windows-x64.zip`). Linux has two as well, `-linux.tar.gz`
+(32-bit) and `-linux-x64.tar.gz`, each built against Debian 11's libraries.
+macOS ships a native Apple Silicon application bundle inside a ZIP.
+
+The two Windows archives are separate games in separate folders
+(`yfm-redecomp-<version>/` and `yfm-redecomp-<version>-x64/`, package.py's
+`FOLDER`), and `test_package.py` holds each to its own top folder. Both
+executables are named `memories-pc.exe`, each with its own `SDL3.dll`:
+Windows refuses to start one with the other width's DLL (`0xc000007b`,
+"unable to start correctly"). They share one user folder, so settings,
+memory-card saves and mods are common to both; save states, replays that
+start from one, and code mods without an x86_64-windows object do not
+cross (README.txt's "Two Windows games", from package.py's `X64_INTRO`).
+The 64-bit archive carries each code mod's x86_64-windows object and an SDK
+whose targets include x86_64-windows; the 32-bit one is unchanged.
+
+The two Linux archives are the same kind of pair (README.txt's "Two Linux
+games", `LINUX_X64_INTRO`): `x86_64-linux` objects for the code mods, a
+folder that ends in `-x64`, one user folder for both. The 64-bit one needs no
+32-bit libraries on the player's system. `test_package.py` checks that it asks
+for no glibc newer than Debian 11's and for none of the libraries it carries.
+
+The two Windows archives' top folders differ (`yfm-redecomp-<version>` and
+`-x64`), so unpacking one over the other's location does not touch the
+other's folder: each game stays whole in its own. Copying one folder's
+files into the other's (Explorer's merge, or a manual copy) mixes them: of
+the files both have (`memories-pc.exe`, `SDL3.dll`, `memories-pc.pdb`,
+`README.txt`, `LICENSE`, `buildid`, `commit`, `game/README.txt`,
+`languages/`, the SDK's `exports.*.txt`), the copied one wins; the files
+only the other had stay, each under its own name: `symbols/<id>.txt` and
+`<id>.vars.txt` of the other build, and a code mod's objects, which differ
+by width (`<library>.o`, `<library>.x86_64-windows.o`), so they sit side
+by side, harmless. What fails is the width of the copy: one archive's
+`memories-pc.exe` with the other's `SDL3.dll` does not start
+(`0xc000007b`, "unable to start correctly"). Keep each game in its own
+folder: package.py's README says the same (`X64_INTRO`). Within one folder,
+the two games share their user folder's settings, memory-card saves and
+mods, and not their states (above).
 
 ```text
 yfm-redecomp-<version>/
@@ -53,6 +89,37 @@ labels (a false positive): Bitdefender's engines over the GitHub runner's PDB
 path, the rest with no reason given, in the release that had gained the
 DEP-policy imports. `test_package.py` checks all of these on every release.
 
+## The FM Editor's pictures and Pillow
+
+The FM Editor (`tools/pc/fm_editor`) imports pictures through one reader,
+`images.py`: PNG always, and JPEG, BMP, WebP and GIF through Pillow (a picture
+is read by its content, turned upright by its EXIF orientation, its first
+frame taken, at most 64 million pixels; the mod keeps a PNG, which is all the
+game reads, and a PNG the user chose is kept byte for byte).
+
+- **The packaged editor ships Pillow**, pinned to one version (`images.PILLOW`
+  and `build_exe.py`'s `PILLOW`): the three release jobs run Python 3.12.
+  Each installs it from `tools/pc/fm_editor/requirements-build.txt`, which has
+  the three wheels' sha256 (`--require-hashes`). A new version changes that
+  file and the two `PILLOW`s; take the newest, as a modder opens pictures made
+  by others and old versions have known holes (12.1.1 had dozens). The build keeps the
+  editor's formats only (PNG, JPEG, BMP, WebP, GIF: `PILLOW_PLUGINS` in
+  `build_exe.py`, through a hook of its own that replaces PyInstaller's, which
+  would bring every plugin in), so AVIF, TIFF, JPEG 2000 and the Tk bindings
+  stay out.
+- **From the source it still runs without it**: standard library and Tk only,
+  and a JPEG chosen there says it needs Pillow instead of failing with a
+  traceback. `python -m pip install pillow` adds the other formats.
+- **Licences**: each archive ships `fm-editor-THIRD_PARTY_NOTICES.txt` beside
+  the guide. `build_exe.py` writes it: `tools/pc/fm_editor/THIRD_PARTY_NOTICES.txt`,
+  then the licence file of the Pillow it packed, which has those of the
+  libraries in its wheel (libjpeg-turbo, libwebp, zlib-ng...), as the game's macOS
+  bundle ships `SDL3.txt`, `libpng.txt`, `zlib.txt` and `FreeType.txt` in
+  `Contents/Resources/licenses`. Python's and Tcl/Tk's licences are the ones
+  PyInstaller's build already puts in the archive.
+  `test_editor_package.py` checks the file is there and that the shipped
+  editor's self-test reports every format (Pillow found).
+
 ## Launch experience
 
 If a remembered or auto-detected disc is available, launch goes straight
@@ -84,9 +151,10 @@ dependencies. Linux selects GCC 14 because the game source build uses C
 in an ad-hoc signed `.app`, and checks the ZIP contents; it needs no signing
 secret and also runs on fork pull requests or manual dispatch.
 
-Standard runs upload the Windows ZIP and Linux tar.gz as Actions artifacts.
-The macOS ARM64 job uploads its ZIP and SHA-256 sidecar as an artifact on every
-run. Artifacts are retained for 14 days; downloading one requires a GitHub
+Standard runs upload the two Windows ZIPs, the Linux tar.gz and the FM
+Editor as Actions artifacts. The macOS ARM64 job uploads its ZIP and SHA-256
+sidecar as an artifact on every run. Artifacts are retained for 14 days;
+downloading one requires a GitHub
 sign-in and read access to the repository. A manual run offers `all` (the
 default) or `macos-arm64`; selecting the latter skips Windows, Linux and
 Android packaging, so a fork can make the Mac artifact without Android release
@@ -104,7 +172,19 @@ the packages. Each SDK carries the guest pass of its system
 llvm-mingw clang by the `sdk-guest-ir` job: `tools/pc/sdk_llvm.json` pins it,
 notes/pc-build.md "The SDK's guest pass"), and the `package` job builds a
 bundled code mod for Android from the packed SDK to prove it
-(`sdk-mod-ir-*` artifacts). Each SDK also carries the one-click mod build
+(`sdk-mod-ir-*` artifacts). The `package` job is a matrix of `linux`,
+`windows`, `windows-x64` (the 64-bit Windows archive) and `linux-x64` (the
+64-bit Linux one): the two Windows
+entries run on `windows-2022`, each with its own dependency cache, and the
+64-bit one takes the Windows guest pass and builds `tmp/pc/win64-deps`.
+VirusTotal runs in both Windows entries, on each archive's own
+`memories-pc.exe` (the 64-bit one is another program under the same name);
+the FM Editor is made once, in the 32-bit Windows entry, and its archive
+goes with that entry's artifact. `sdk-exports-x64` builds the 64-bit game
+and runs its disc-less checks (`check_x64_casts.py`, `check_layouts.py
+--target x86_64-windows`, `test_object_loader.py --target windows-x64` and
+`test_mods_lifecycle.py --target windows-x64`), which the PC workflow runs
+too. Each SDK also carries the one-click mod build
 (`sdk/build-mod.bat`, `sdk/build-mod.sh`, `sdk/toolchain-pins.json`, from
 `tools/pc/sdk`; [modding.md](modding.md#one-click-build-a-mod-with-nothing-installed)),
 and the `sdk-one-click` job proves it on a clean machine: it unpacks the packed
@@ -482,7 +562,7 @@ cmake -S . -B tmp/pc/cmake-test -DCMAKE_BUILD_TYPE=Release
 cmake --build tmp/pc/cmake-test --parallel
 
 # Build, smoke-test with your own disc, then package all three archives
-# (32-bit Windows, 64-bit Windows, Linux; the 64-bit one is skipped with a
+# (both Windows ones, both Linux ones; a 64-bit one is skipped with a
 # message where x86_64-w64-mingw32-clang 21 or later is missing, and then its
 # export list must come from a build of the same tree, --exports-from). Every
 # SDK carries the arm64 game's export list too: build it at this commit first.

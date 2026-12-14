@@ -13,8 +13,9 @@ import model_gate  # noqa: E402
 MACOS_MINIMUM = "11.0"
 
 # Keep host platform, machine architecture, native calling ABI, and guest
-# memory strategy explicit.  In particular, Windows x64 is still the fixed
-# address G32 build; only macOS ARM64 uses translated guest memory.
+# memory strategy explicit.  In particular, Windows x64 and Linux x64 are
+# still the fixed address G32 build; only macOS ARM64 uses translated guest
+# memory.
 TARGETS = {
     "linux": {
         "platform": "linux",
@@ -45,6 +46,20 @@ TARGETS = {
         "driver": "build_game32.py",
         "build": "tmp/pc/win64",
         "executable": "memories-pc.exe",
+    },
+    # The 64-bit Linux game (notes/pc-build.md, "64-bit Linux"), not packaged
+    # yet. LP64 on x86-64 with the fixed guest addresses and
+    # G32 pointers, as windows-x64 is on LLP64: its assembly is the x86-64
+    # one, written for both ABIs.
+    "linux-x64": {
+        "platform": "linux",
+        "architecture": "x86_64",
+        "abi": "sysv-lp64",
+        "memory_model": "fixed-32",
+        "guest_assembly": "x86_64",
+        "driver": "build_game32.py",
+        "build": "tmp/pc/linux64",
+        "executable": "memories-pc",
     },
     "android-arm64-v8a": {
         "platform": "android",
@@ -90,6 +105,17 @@ TARGETS = {
         "executable": "memories-arm64",
     },
 }
+
+# Lua 5.4 and the port's side of it, for script mods (src/pc/mods/lua_runtime.h). Every game has them, as native
+# code.
+LUA_SOURCES = {
+    path.relative_to(ROOT).as_posix()
+    for path in (*(ROOT / "src/pc/third_party/lua").glob("*.c"), *(ROOT / "src/pc/mods").glob("lua_*.c"))
+}
+
+# Its names are not lent to code mods (nor its headers, build_game32.py write_sdk): once lent, they could never change.
+LUA_NAME = re.compile(r"lua(open|i|[A-Z])?_|MemoriesLua")
+
 
 BACKENDS = {
     "sdl": [
@@ -218,22 +244,46 @@ FIXED_MEMORY = {
 }
 
 
+# The model polygon drivers upstream writes as C for the MIPS build only: GCC
+# output that tools/project/asm_massage.py rewrites into the hand-written
+# originals (the .massage folders beside them), over the GTE's registers. The
+# port's native forms are src/pc/overrides/model_polygon_drivers.c, under the
+# same names, so these units are not compiled for a host.
+MIPS_ONLY_UNITS = {
+    "src/game/polygon_renderers.c",
+    "src/game/shared_polygon_renderers.c",
+    "src/game/wireframe_renderers.c",
+}
+# Units only another region's executable or modules link (the US build's
+# config/slus_01411 names none of them): the Japanese build's extra glyph
+# records, the PAL credits' presentation and the PAL duel_effects' copy of
+# DuelEffect_InitHalfStepXZRingVertices (polygon_vertices.c holds the US one).
+REGIONAL_UNITS = {
+    "src/game/text_glyph_records.c",
+    "src/overlays/credits/pal_presentation.c",
+    "src/overlays/duel_effects/height_ring.c",
+}
+NOT_HOST_UNITS = MIPS_ONLY_UNITS | REGIONAL_UNITS
+
+
 def game_sources():
     """Return the shared resident and overlay inventory for every target."""
     groups = {
         "resident": sorted(
-            path.relative_to(ROOT).as_posix()
+            unit
             for directory in ("src/game", "src/pc/game")
-            for path in (ROOT / directory).glob("*.c")
+            for unit in (path.relative_to(ROOT).as_posix() for path in (ROOT / directory).glob("*.c"))
+            if unit not in NOT_HOST_UNITS
         )
     }
     groups.update(
         (
             name,
             sorted(
-                path.relative_to(ROOT).as_posix()
+                unit
                 for one in ((pattern,) if isinstance(pattern, str) else pattern)
-                for path in ROOT.glob(one)
+                for unit in (path.relative_to(ROOT).as_posix() for path in ROOT.glob(one))
+                if unit not in NOT_HOST_UNITS
             ),
         )
         for name, pattern, _, _ in MODULES
@@ -318,6 +368,7 @@ def native_sources(target, backend="sdl"):
             path.relative_to(ROOT).as_posix()
             for path in (ROOT / "src/pc/guest").glob("translated*.S")
         )
+    sources.update(LUA_SOURCES)
     return sorted(sources)
 
 

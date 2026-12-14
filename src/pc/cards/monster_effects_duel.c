@@ -1,31 +1,21 @@
 /* Monster effects in a duel (monster_effects_duel.h). */
-#define D_8009B178_AS_SIDE_ARRAY
 #include "monster_effects_duel.h"
 #include "cards.h"
 #include "fields.h"
 #include "tables.h"
+#include "damage_number.h"
 #include "pc/mods/mods.h"
 #include "pc/mods/events.h"
 #include "pc/debug/log.h"
 #include "game/card_constants.h"
 #include "game/duel_card.h"
-#include "game/duel_card_record_lifecycle.h"
-#include "game/duel_terrain_boost.h"
+#include "game/duel_scene.h"
 #include "game/duel_grid.h"
-#include "game/duel_side_state.h"
-#include "game/duel_scene_state.h"
-#include "game/duel_action_lock.h"
-#include "game/duel_effect.h"
-#include "game/duel_effect_request.h"
-#include "game/duel_check_quit_input.h"
-#include "game/duel_scene_field_actions.h"
-#include "game/duel_magic_effect_dispatch.h"
-#include "game/duel_trap_resolution.h"
+#include "game/duel_effect_states.h"
+#include "game/duel_effect_object_pool.h"
 #include "game/display_object.h"
 #include "game/display_object_work_slots.h"
-#include "game/duel_selection_layout.h"
-#include "game/display_object_core.h"
-#include "game/duel_apply_card_object_flags.h"
+#include "game/display_object_system.h"
 #include "game/sound.h"
 #include "game/ai_constants.h"
 #include <string.h>
@@ -37,14 +27,15 @@ typedef char MonsterEffects_events_match[MEMORIES_MONSTER_SUMMON == MONSTER_WHEN
     MEMORIES_MONSTER_DESTROY_OPPONENT == MONSTER_WHEN_DESTROY_OPPONENT ? 1 : -1];
 
 /* The record of the trap that sprang; the field phase's frame timer (src/unmatched.h). */
-extern u8 D_8009B1B8;
-extern u16 D_8009B162;
+extern u8 gDuel_bSelectedTrapSlot;
+extern u16 gDuel_wDisplayTransitionFlags;
 
 #define S gMonsterEffects
 #define PHASE_STARTUP 1
 #define PHASE_HAND 4
 #define PHASE_FIELD 5
 #define PHASE_BATTLE 9
+#define PHASE_RESUME 11 /* back from the 3D battle: removes gDuel_bBattleRemovalSlot0 and 1 */
 #define PAUSE_FRAMES 24
 #define CHAIN_MAX 200           /* a guard: no field settles after this many in a row */
 #define SE_HEAL 0x14            /* the LP recovery cards' sound */
@@ -56,7 +47,7 @@ extern u16 D_8009B162;
 #define SPLASH_DAMAGE 6         /* the direct damage cards' */
 
 /* The splashes' configs in the WA effect bank (src/overlays/duel_effects
- * effect_5.c, effect_6.c: D_8015B450 and D_8015B30C, at these addresses in
+ * effect_5.c, effect_6.c: gDuelEffect_LifePointRecoveryConfigs and gDuelEffect_DirectDamageConfigs, at these addresses in
  * the NA bank), one per card in their families. The number each shows is
  * a word of its own entry (DuelEffect5Config.number, an s32 at +0x1C;
  * DuelEffect6Config.column_value, an s16 at +0x1C). */
@@ -76,6 +67,53 @@ static int monster_zone(int record)
     return record >= 0 && record < MONSTER_RECORDS && record % 15 >= 5 && record % 15 < 10;
 }
 static int owner(int record) { return record / 15; }
+int MonsterEffects_DuelCardAttacks(int side, int card_id)
+{
+    int i;
+    if (side < 0 || card_id <= 0) return 0;
+    for (i = 0; i < S.duel_attack_total; i++) {
+        if (S.duel_attack_side[i] == (unsigned char)side && S.duel_attack_card[i] == (short)card_id)
+            return S.duel_attack_count[i];
+    }
+    return 0;
+}
+/* Whether the card has a battle_immunity whose count lasts the duel: only
+ * those cards take a slot in the table, so 64 slots never run out. */
+static int duel_counted(int card_id)
+{
+    const MonsterEffect *effects;
+    const MonsterEffectEx *effects_ex = NULL;
+    int n, e;
+    n = Cards_MonsterEffects(card_id, &effects);
+    Cards_MonsterEffectsEx(card_id, &effects_ex);
+    if (!effects_ex) return 0;
+    for (e = 0; e < n; e++) {
+        if (effects[e].when == MONSTER_WHEN_FACE_UP &&
+            effects[e].action == MONSTER_DO_BATTLE_IMMUNITY &&
+            effects_ex[e].battle_modifier >= MONSTER_BATTLE_MOD_FIRST_ATTACKED &&
+            effects_ex[e].battle_modifier <= MONSTER_BATTLE_MOD_AFTER_3_ATTACKS &&
+            effects_ex[e].battle_reset == MONSTER_RESET_DUEL)
+            return 1;
+    }
+    return 0;
+}
+static void add_duel_card_attack(int side, int card_id)
+{
+    int i;
+    if (side < 0 || card_id <= 0 || !duel_counted(card_id)) return;
+    for (i = 0; i < S.duel_attack_total; i++) {
+        if (S.duel_attack_side[i] == (unsigned char)side && S.duel_attack_card[i] == (short)card_id) {
+            if (S.duel_attack_count[i] < 255) S.duel_attack_count[i]++;
+            return;
+        }
+    }
+    if (S.duel_attack_total < MONSTER_DUEL_ATTACKS_MAX) {
+        i = S.duel_attack_total++;
+        S.duel_attack_side[i] = (unsigned char)side;
+        S.duel_attack_card[i] = (short)card_id;
+        S.duel_attack_count[i] = 1;
+    }
+}
 static int phase(void) { return gDuel_wSceneStateFlags & DUEL_SCENE_PHASE_MASK; }
 
 static void trace(const char *what, int card, int record, const MonsterEffect *effect)
@@ -178,6 +216,16 @@ static int trap_participant(int record)
     return 0;
 }
 
+static int battle_participant(int record)
+{
+    int i, now = phase();
+    if (now != PHASE_BATTLE && now != PHASE_RESUME) return 0;
+    for (i = 0; i < 2; i++) {
+        if (record == S.trap_battle_record[i] && !(S.battle_abort & (1 << i))) return 1;
+    }
+    return 0;
+}
+
 static int finish_attack_trap(void)
 {
     if (!S.trap_pending) return 0;
@@ -221,7 +269,7 @@ static int reaches(const MonsterEffect *effect, int source, int target, int card
     case MONSTER_TARGET_ALL: break;
     case MONSTER_TARGET_BATTLE:
         /* The monster that attacked the flipped one, if it is still there. */
-        if (source != S.defender || target != S.attacker || D_801A7AD8[target].card_id != S.attacker_card) return 0;
+        if (source != S.defender || target != S.attacker || gDuel_aCardRecords[target].card_id != S.attacker_card) return 0;
         break;
     default: return 0;
     }
@@ -269,24 +317,24 @@ static int life_side(const MonsterEffect *effect, int side, int card_effect)
 static void boost(DuelCardRecord *card, int attack, int defense)
 {
     int room = 2 * Tables_StatCapEither(), had_defense;
-    if (room > TABLES_LIMIT_STAT_MAX) room = TABLES_LIMIT_STAT_MAX;
+    if (room > TABLES_LIMIT_BONUS_MAX) room = TABLES_LIMIT_BONUS_MAX;
     had_defense = card->stat_modifier + card->defense_modifier;
     card->stat_modifier = (s16)clamp(card->stat_modifier + attack, -room, room);
     card->defense_modifier = (s16)clamp(clamp(had_defense + defense, -room, room) - card->stat_modifier,
-                                        -TABLES_LIMIT_STAT_MAX, TABLES_LIMIT_STAT_MAX);
+                                        -TABLES_LIMIT_BONUS_MAX, TABLES_LIMIT_BONUS_MAX);
 }
 
 static void lend_turn(int side)
 {
-    D_8009B1D5 = (u8)side;
-    D_8009B1C8 = &D_800E9FF0[side];
-    D_8009B22C = D_800907D8 + side * DUEL_FIELD_SIDE_GRID_SLOT_COUNT;
+    gDuel_bActiveSide = (u8)side;
+    gDuel_pActiveSideState = &gDuel_aSideStates[side];
+    gDuel_pActiveFieldGrid = gDuel_abFieldGridCardRecordIndices.flat + side * DUEL_FIELD_SIDE_GRID_SLOT_COUNT;
 }
 
 static void change_life(int side, int amount, int sound)
 {
-    DuelSideState *state = &D_800E9FF0[side];
-    int life = state->life_points.signed_value;
+    DuelSideState *state = &gDuel_aSideStates[side];
+    int life = state->life_points.unsigned_value;
     if (amount > 0) {
         int ceiling = state->max_life_points > life ? state->max_life_points : life;
         state->life_points.unsigned_value = (u16)(life + amount > ceiling ? ceiling : life + amount);
@@ -312,9 +360,9 @@ static int change_field(int field, int side)
     if (!Fields_Declared(field)) return 0;
     carrier = Fields_Carrier(field);
     Fields_Activate(field);
-    if (side != D_8009B1D5) {
+    if (side != gDuel_bActiveSide) {
         S.swapped = 1;
-        S.saved_turn = D_8009B1D5;
+        S.saved_turn = gDuel_bActiveSide;
         lend_turn(side);
     }
     S.running = 1;
@@ -382,9 +430,9 @@ static int start_splash(int amount)
     if (saved != steps[config] && saved != -steps[config]) return 0;
     request = DuelEffect_CreateRequest(id);
     if (!request) return 0;
-    request->field_00 = 0xA0;
-    request->field_02 = 0x78;
-    request->field_1A = (s16)config;
+    request->x = 0xA0;
+    request->y = 0x78;
+    request->phase = (s16)config;
     if (size > 32767) size = 32767;
     S.splash_id = (unsigned char)id;
     S.splash_config = (unsigned char)config;
@@ -431,9 +479,9 @@ static int resolve(void)
     case MONSTER_DO_MAGIC:
         /* Played as its owner would play it: on the other side's turn the
          * turn is lent to the owner for as long as the effect runs. */
-        if (side != D_8009B1D5) {
+        if (side != gDuel_bActiveSide) {
             S.swapped = 1;
-            S.saved_turn = D_8009B1D5;
+            S.saved_turn = gDuel_bActiveSide;
             lend_turn(side);
         }
         S.running = 1;
@@ -443,8 +491,8 @@ static int resolve(void)
     case MONSTER_DO_BOOST:
         if (!count) return 0;
         for (record = 0; record < MONSTER_RECORDS; record++) {
-            DuelCardRecord *card = &D_801A7AD8[record];
-            if (!monster_zone(record) || !(card->flags & DUEL_CARD_FLAG_OCCUPIED)) continue;
+            DuelCardRecord *card = &gDuel_aCardRecords[record];
+            if (!monster_zone(record) || !(card->status.f.flags & DUEL_CARD_FLAG_OCCUPIED)) continue;
             if (!reaches(effect, trigger.record, record, card->card_id)) continue;
             boost(card, effect->attack * count, effect->defense * count);
             hit = 1;
@@ -462,9 +510,9 @@ static int resolve(void)
          * its owner plays it. */
         S.destroy_mask = 0;
         for (record = 0; record < MONSTER_RECORDS; record++) {
-            DuelCardRecord *card = &D_801A7AD8[record];
+            DuelCardRecord *card = &gDuel_aCardRecords[record];
             if (!monster_zone(record) ||
-                (!(card->flags & DUEL_CARD_FLAG_OCCUPIED) && !trap_participant(record))) continue;
+                (!(card->status.f.flags & DUEL_CARD_FLAG_OCCUPIED) && !trap_participant(record))) continue;
             if (!reaches(effect, trigger.record, record, card->card_id)) continue;
             /* Crush Card only walks the opposing physical row.  A data
              * effect which explicitly names its owner (or all monsters)
@@ -484,9 +532,9 @@ static int resolve(void)
             S.pause = PAUSE_FRAMES;
             return 1;
         }
-        if (side != D_8009B1D5) {
+        if (side != gDuel_bActiveSide) {
             S.swapped = 1;
-            S.saved_turn = D_8009B1D5;
+            S.saved_turn = gDuel_bActiveSide;
             lend_turn(side);
         }
         S.running = 1;
@@ -499,9 +547,11 @@ static int resolve(void)
 }
 
 /* The field as it is now, against the last look: what happened since. */
+static int fighting(int record, int action);
+
 static void look(void)
 {
-    int record, side = D_8009B1D5, turns = D_800E9FF0[side].rank.turns_taken;
+    int record, side = gDuel_bActiveSide, turns = gDuel_aSideStates[side].rank.turns_taken;
     if (S.flipped) {
         /* Flipped by the battle just over: its flip resolves first,
          * whether or not the battle destroyed it. */
@@ -509,12 +559,12 @@ static void look(void)
         S.flipped = 0;
     }
     for (record = 0; record < MONSTER_RECORDS; record++) {
-        const DuelCardRecord *card = &D_801A7AD8[record];
+        const DuelCardRecord *card = &gDuel_aCardRecords[record];
         int now = 0, up = 0, before = S.card[record];
         if (!monster_zone(record)) continue;
-        if (card->flags & DUEL_CARD_FLAG_OCCUPIED && Cards_Valid(card->card_id)) {
+        if (card->status.f.flags & DUEL_CARD_FLAG_OCCUPIED && Cards_Valid(card->card_id)) {
             now = card->card_id;
-            up = !(card->flags & DUEL_CARD_FLAG_FACE_DOWN);
+            up = !(card->status.f.flags & DUEL_CARD_FLAG_FACE_DOWN);
         }
         if (before && now != before && !S.placed[record] && !S.ritual) {
             occur(before, record, MONSTER_WHEN_DESTROYED);
@@ -526,12 +576,30 @@ static void look(void)
              * nothing. */
             occur(now, record, MONSTER_WHEN_SUMMON);
         }
+        if (now != before || S.placed[record]) {
+            S.attacked_summon[record] = 0;
+            S.attacked_duel[record] = (unsigned char)MonsterEffects_DuelCardAttacks(owner(record), now);
+            if (!now) S.attacked_turn[record] = 0;
+            S.attacks_made[record] = S.attacked_now[record] = 0;
+        }
         S.card[record] = (short)now;
         S.face_up[record] = (unsigned char)up;
         S.placed[record] = 0;
         S.battle_attack[record] = S.battle_defense[record] = 0;
     }
     S.ritual = 0;
+    /* Back from its attack, with more of them to make: asked once an attack, so that what the player does with the
+     * monster next (its position, say) uses it up as ever. */
+    for (record = 0; record < MONSTER_RECORDS; record++) {
+        DuelCardRecord *card = &gDuel_aCardRecords[record];
+        if (!monster_zone(record) || !S.attacked_now[record]) continue;
+        S.attacked_now[record] = 0;
+        if (S.attacks_made[record] < fighting(record, MONSTER_DO_MULTIPLE_ATTACKS) &&
+            (card->status.f.flags & DUEL_CARD_FLAG_USED_THIS_TURN)) {
+            card->status.f.flags &= ~DUEL_CARD_FLAG_USED_THIS_TURN;
+            Duel_ApplyCardObjectFlags(card->object);
+        }
+    }
     /* A battle's winner, still there, whose foe it destroyed. */
     for (record = 0; record < 2; record++) {
         int winner = S.fight[record], loser = S.fight[record ^ 1];
@@ -540,9 +608,14 @@ static void look(void)
             occur(S.fight_card[record], winner, MONSTER_WHEN_DESTROY_OPPONENT);
     }
     S.fight[0] = S.fight[1] = 0;
+    S.trap_battle_record[0] = -1;
+    S.trap_battle_record[1] = -1;
     if (side != S.turn_side || turns != S.turn_count) {
         S.turn_side = (unsigned char)side;
         S.turn_count = (unsigned char)turns;
+        memset(S.attacked_turn, 0, sizeof(S.attacked_turn));
+        memset(S.attacks_made, 0, sizeof(S.attacks_made));
+        memset(S.attacked_now, 0, sizeof(S.attacked_now));
         for (record = 15 * side + 5; record < 15 * side + 10; record++) {
             if (S.card[record] && S.face_up[record]) occur(S.card[record], record, MONSTER_WHEN_DRAW);
         }
@@ -553,6 +626,62 @@ static void reset(void)
 {
     end_splash();
     memset(&S, 0, sizeof(S));
+    S.trap_battle_record[0] = -1;
+    S.trap_battle_record[1] = -1;
+}
+
+/* The face-up monster's own effect of this kind, its conditions met: its amount, or 1; 0 for none. */
+static int fighting(int record, int action)
+{
+    const MonsterEffect *effects;
+    const MonsterEffectEx *effects_ex = NULL;
+    int n, e;
+    if (!monster_zone(record) || !S.card[record] || !S.face_up[record]) return 0;
+    n = Cards_MonsterEffects(S.card[record], &effects);
+    if (!n) return 0;
+    Cards_MonsterEffectsEx(S.card[record], &effects_ex);
+    for (e = 0; e < n; e++) {
+        if (effects[e].when == MONSTER_WHEN_FACE_UP && effects[e].action == action &&
+            MonsterEffects_ConditionsMet(record, effects_ex ? &effects_ex[e] : NULL))
+            return effects[e].amount > 0 ? effects[e].amount : 1;
+    }
+    return 0;
+}
+
+int MonsterEffects_DestroysBoth(int record)
+{
+    if (record < 0) {
+        const MonsterEffect *effects;
+        const MonsterEffectEx *effects_ex = NULL;
+        int n = Cards_Valid(-record) ? Cards_MonsterEffects(-record, &effects) : 0, e, found = 0;
+        if (n) Cards_MonsterEffectsEx(-record, &effects_ex);
+        for (e = 0; e < n; e++) {
+            if (effects[e].when != MONSTER_WHEN_FACE_UP || (effects_ex && effects_ex[e].cond_count)) continue;
+            if (effects[e].action == MONSTER_DO_DESTROY_BOTH) return MONSTER_DO_DESTROY_BOTH;
+            if (effects[e].action == MONSTER_DO_DESTROY_BOTH_EXCEPT_IMMUNE) found = effects[e].action;
+        }
+        return found;
+    }
+    if (fighting(record, MONSTER_DO_DESTROY_BOTH)) return MONSTER_DO_DESTROY_BOTH;
+    return fighting(record, MONSTER_DO_DESTROY_BOTH_EXCEPT_IMMUNE) ? MONSTER_DO_DESTROY_BOTH_EXCEPT_IMMUNE : 0;
+}
+
+/* Whether the battle of these two removes the one at `record` whatever its result. */
+static int doomed(int record, int foe)
+{
+    int own, other;
+    if (S.battle_abort || !monster_zone(record) || !monster_zone(foe)) return 0;
+    own = MonsterEffects_DestroysBoth(record);
+    other = MonsterEffects_DestroysBoth(foe);
+    if (own == MONSTER_DO_DESTROY_BOTH || other == MONSTER_DO_DESTROY_BOTH) return 1;
+    return (own || other) && !MonsterEffects_HasBattleImmunity(record);
+}
+
+/* Whether battle immunity keeps the fighter at `record` on the field: not from a "destroy_both". */
+static int spared(int record)
+{
+    int foe = S.trap_battle_record[record == S.trap_battle_record[0]];
+    return monster_zone(record) && MonsterEffects_HasBattleImmunity(record) && !doomed(record, foe);
 }
 
 int MonsterEffects_Update(void)
@@ -607,6 +736,94 @@ int MonsterEffects_Update(void)
         memmove(S.battle_life_side, S.battle_life_side + 1, S.battle_life_count);
         return life_effect(side, amount);
     }
+    /* The 3D battle's losers (gDuel_bBattleRemovalSlot0/9, set as it starts) are removed by
+     * the resume phase on the way back (DuelScene_UpdateResume), not by the
+     * battle phase: spare an immune one there too. */
+    if (now == PHASE_RESUME) {
+        if (spared(gDuel_bBattleRemovalSlot0)) gDuel_bBattleRemovalSlot0 = -1;
+        if (spared(gDuel_bBattleRemovalSlot1)) gDuel_bBattleRemovalSlot1 = -1;
+        if (!S.doomed_removals) {
+            int fighter = S.trap_battle_record[0], foe = S.trap_battle_record[1];
+            int first = doomed(fighter, foe), second = doomed(foe, fighter);
+            S.doomed_removals = 1;
+            if (first && gDuel_bBattleRemovalSlot0 != fighter && gDuel_bBattleRemovalSlot1 != fighter) {
+                if (gDuel_bBattleRemovalSlot0 < 0) gDuel_bBattleRemovalSlot0 = (s8)fighter;
+                else gDuel_bBattleRemovalSlot1 = (s8)fighter;
+            }
+            if (second && gDuel_bBattleRemovalSlot0 != foe && gDuel_bBattleRemovalSlot1 != foe) {
+                if (gDuel_bBattleRemovalSlot0 < 0) gDuel_bBattleRemovalSlot0 = (s8)foe;
+                else gDuel_bBattleRemovalSlot1 = (s8)foe;
+            }
+        }
+    }
+    if (now == PHASE_BATTLE) {
+        int att_rec = S.trap_battle_record[0];
+        int def_rec = S.trap_battle_record[1];
+        if (monster_zone(att_rec) && gDuel_abBattleOutcome[0] == -1 && MonsterEffects_HasBattleImmunity(att_rec)) {
+            gDuel_abBattleOutcome[0] = 1;
+        }
+        if (monster_zone(def_rec) && gDuel_abBattleOutcome[1] == -1 && MonsterEffects_HasBattleImmunity(def_rec)) {
+            gDuel_abBattleOutcome[1] = 1;
+        }
+        if (monster_zone(gDuel_bBattleRemovalSlot0) && MonsterEffects_HasBattleImmunity(gDuel_bBattleRemovalSlot0)) {
+            gDuel_bBattleRemovalSlot0 = -1;
+        }
+        if (monster_zone(gDuel_bBattleRemovalSlot1) && MonsterEffects_HasBattleImmunity(gDuel_bBattleRemovalSlot1)) {
+            gDuel_bBattleRemovalSlot1 = -1;
+        }
+
+        int battle_step = gDuel_bSceneSubStep & 0xF;
+        /* The result is in and not yet played: -1 burns the card and takes it off the field. */
+        if (battle_step >= 4 && battle_step <= 8) {
+            int first = doomed(att_rec, def_rec), second = doomed(def_rec, att_rec);
+            if (first) gDuel_abBattleOutcome[0] = -1;
+            if (second) gDuel_abBattleOutcome[1] = -1;
+        }
+        if (!S.battle_abort && monster_zone(att_rec) && monster_zone(def_rec) && !S.piercing_applied &&
+            ((gDuel_awSavedRecordFlags[1] & 0x800) || (gDuel_aCardRecords[def_rec].status.f.flags & DUEL_CARD_FLAG_DEFENSE_POSITION)) &&
+            battle_step >= 4 && battle_step <= 8) {
+            if (MonsterEffects_HasPiercingDamage(att_rec, def_rec)) {
+                int diff = 0;
+                if (gDisplayObject_apWorkSlots.slots[0] && gDisplayObject_apWorkSlots.slots[1] &&
+                    (gDuel_aCardRecords[def_rec].status.f.flags & DUEL_CARD_FLAG_DEFENSE_POSITION)) {
+                    diff = Duel_CompareBattleStrength(gDisplayObject_apWorkSlots.slots[0],
+                                                      gDisplayObject_apWorkSlots.slots[1]);
+                } else {
+                    int att_atk = Duel_CalcBattleAttack(&gDuel_aCardRecords[att_rec], &gDuel_aCardRecords[def_rec]);
+                    int def_def = (unsigned int)Duel_CalcCardStats(&gDuel_aCardRecords[def_rec]) >> 16;
+                    diff = att_atk - def_def;
+                }
+                if (diff > 0) {
+                    int opp_side = gDuel_bActiveSide ^ 1;
+                    DuelSideState *opp_state = &gDuel_aSideStates[opp_side];
+                    /* Unsigned halfwords: a mod's "limits" take the damage and life points past 32767. */
+                    opp_state->life_points.unsigned_value =
+                        (u16)Mods_DamageLife(opp_side, opp_state->life_points.unsigned_value, diff, 0);
+                    if (diff > 65535) diff = 65535;
+                    gDuel_awBattleDamage[1] = (u16)diff;
+                    S.piercing_damage = (u16)diff;
+                }
+            }
+            S.piercing_applied = 1;
+        }
+        if (S.piercing_applied && S.piercing_damage > 0) {
+            if (battle_step >= 4 && battle_step <= 8) {
+                gDuel_awBattleDamage[1] = S.piercing_damage;
+            }
+            if (battle_step == 8 && gDuel_bPresentationCursor == 1 && gDuelEffect_pTrackedRequest) {
+                DuelEffectRequest *req = gDuelEffect_pTrackedRequest;
+                if (req->number == 0) {
+                    int tier = S.piercing_damage / 1000;
+                    if (tier >= 3) tier = 2;
+                    req->number = DamageNumber_Pack(S.piercing_damage, &req->number_magnitude);
+                    req->phase = tier;
+                }
+            }
+        }
+    } else {
+        S.piercing_applied = 0;
+        S.piercing_damage = 0;
+    }
     /* Only as a hand or field phase begins, before its first step: within
      * one the field is not settled (the hand lifts a field monster for a
      * fusion frames before placement takes it). Every way back to them --
@@ -616,7 +833,7 @@ int MonsterEffects_Update(void)
         gDuel_bEffectState || gDuel_wCardEffectFlags || gDuel_bQuitDialogState)
         return 0;
     /* A side out of LP: the field phase ends the duel; no more effects. */
-    if (!D_800E9FF0[0].life_points.signed_value || !D_800E9FF0[1].life_points.signed_value) {
+    if (!gDuel_aSideStates[0].life_points.unsigned_value || !gDuel_aSideStates[1].life_points.unsigned_value) {
         S.count = 0;
         if (now == PHASE_HAND) gDuel_wSceneStateFlags = PHASE_FIELD;
         return 0;
@@ -624,8 +841,8 @@ int MonsterEffects_Update(void)
     if (!S.ready) {
         reset();
         S.ready = 1;
-        S.turn_side = (unsigned char)D_8009B1D5;
-        S.turn_count = D_800E9FF0[D_8009B1D5].rank.turns_taken;
+        S.turn_side = (unsigned char)gDuel_bActiveSide;
+        S.turn_count = gDuel_aSideStates[gDuel_bActiveSide].rank.turns_taken;
         look();
         S.count = 0;
         return 0;
@@ -680,7 +897,7 @@ void MonsterEffects_FilterTargets(unsigned *objects)
     if (!S.destroy_mask) return;
     for (i = 0; objects[i]; i++) {
         const DisplayObject *object = (const DisplayObject *)(uintptr_t)objects[i];
-        if (object->field_6A < MONSTER_RECORDS && (S.destroy_mask >> object->field_6A & 1)) objects[n++] = objects[i];
+        if (object->kind_index.card_record_index < MONSTER_RECORDS && (S.destroy_mask >> object->kind_index.card_record_index & 1)) objects[n++] = objects[i];
     }
     objects[n] = 0;
 }
@@ -690,7 +907,7 @@ void MonsterEffects_Placed(int record, int equip)
     /* A card put back on its own zone (the 0x4000 placement, which an equip
      * and a fusion onto a field monster both take) is a new card only when
      * it is another card: the fusion's result, not the equipped monster. */
-    if (monster_zone(record) && (!equip || D_801A7AD8[record].card_id != S.card[record])) S.placed[record] = 1;
+    if (monster_zone(record) && (!equip || gDuel_aCardRecords[record].card_id != S.card[record])) S.placed[record] = 1;
 }
 
 void MonsterEffects_EffectStarted(int ritual)
@@ -700,37 +917,61 @@ void MonsterEffects_EffectStarted(int ritual)
 
 void MonsterEffects_Battle(void)
 {
-    const DisplayObject *attacker = (const DisplayObject *)D_800E9EF0[0];
-    const DisplayObject *defender = (const DisplayObject *)D_800E9EF0[1];
+    const DisplayObject *attacker = (const DisplayObject *)gDisplayObject_apWorkSlots.slots[0];
+    const DisplayObject *defender = (const DisplayObject *)gDisplayObject_apWorkSlots.slots[1];
     int records[2], i, played = 0;
-    if (!S.ready || D_8009B22A || S.trap_pending || !attacker) return;
-    records[0] = attacker->field_6A;
-    records[1] = defender ? defender->field_6A : -1;
+    if (!S.ready || gDuel_wSelectedTrapCardId || S.trap_pending || !attacker) return;
+    records[0] = attacker->kind_index.card_record_index;
+    records[1] = defender ? defender->kind_index.card_record_index : -1;
+    S.trap_battle_record[0] = (short)records[0];
+    S.trap_battle_record[1] = (short)records[1];
+    S.piercing_applied = 0;
+    S.piercing_damage = 0;
+    S.doomed_removals = 0;
+    if (monster_zone(records[0])) {
+        if (S.attacks_made[records[0]] < 255) S.attacks_made[records[0]]++;
+        S.attacked_now[records[0]] = 1;
+    }
+    if (monster_zone(records[1])) {
+        int def_rec = records[1];
+        int def_card = gDuel_aCardRecords[def_rec].card_id;
+        int def_owner = owner(def_rec);
+        if (!def_card && S.card[def_rec]) def_card = S.card[def_rec];
+        if (S.attacked_summon[def_rec] < 255) S.attacked_summon[def_rec]++;
+        if (S.attacked_turn[def_rec] < 255) S.attacked_turn[def_rec]++;
+        add_duel_card_attack(def_owner, def_card);
+        S.attacked_duel[def_rec] = (unsigned char)MonsterEffects_DuelCardAttacks(def_owner, def_card);
+        for (i = 15 * def_owner + 5; i < 15 * def_owner + 10; i++) {
+            if (S.card[i] == def_card) {
+                S.attacked_duel[i] = (unsigned char)MonsterEffects_DuelCardAttacks(def_owner, def_card);
+            }
+        }
+    }
     /* A face-down defender is flipped by the battle: as Yu-Gi-Oh! has it,
      * its flip resolves after the damage is worked out (with the card as
      * it is), at the next look, before what the battle destroyed. */
     S.flipped = 0;
-    if (monster_zone(records[1]) && monster_zone(records[0]) && (D_8009B178[1] & DUEL_CARD_FLAG_FACE_DOWN)) {
-        S.flipped = D_801A7AD8[records[1]].card_id;
+    if (monster_zone(records[1]) && monster_zone(records[0]) && (gDuel_awSavedRecordFlags[1] & DUEL_CARD_FLAG_FACE_DOWN)) {
+        S.flipped = gDuel_aCardRecords[records[1]].card_id;
         S.defender = (unsigned char)records[1];
         S.attacker = (unsigned char)records[0];
-        S.attacker_card = D_801A7AD8[records[0]].card_id;
+        S.attacker_card = gDuel_aCardRecords[records[0]].card_id;
     }
     /* Who won it is seen at the next look (DESTROY_OPPONENT). */
     for (i = 0; i < 2; i++) {
         S.fight[i] = (unsigned char)(monster_zone(records[i]) ? records[i] : 0);
-        S.fight_card[i] = (short)(monster_zone(records[i]) ? D_801A7AD8[records[i]].card_id : 0);
+        S.fight_card[i] = (short)(monster_zone(records[i]) ? gDuel_aCardRecords[records[i]].card_id : 0);
     }
     /* Face up from here: their face_up boosts count in the battle, and
      * they are counted for a "for_each". */
     for (i = 0; i < 2; i++)
-        if (monster_zone(records[i]) && D_801A7AD8[records[i]].card_id == S.card[records[i]])
+        if (monster_zone(records[i]) && gDuel_aCardRecords[records[i]].card_id == S.card[records[i]])
             S.face_up[records[i]] = 1;
     for (i = 0; i < 2; i++) {
         const MonsterEffect *effects;
         int record = records[i], other = records[i ^ 1], card, n, e, count;
         if (!monster_zone(record)) continue;
-        card = D_801A7AD8[record].card_id;
+        card = gDuel_aCardRecords[record].card_id;
         n = announce(card, record, MONSTER_WHEN_COMBAT, MEMORIES_BEFORE) ? 0 : Cards_MonsterEffects(card, &effects);
         for (e = 0; e < n; e++) {
             const MonsterEffect *effect = &effects[e];
@@ -754,17 +995,563 @@ void MonsterEffects_Battle(void)
                 int to = effect->target == MONSTER_TARGET_BATTLE ? other : record;
                 if (!monster_zone(to) || !reaches(&(MonsterEffect){.target = MONSTER_TARGET_ALL, .type = effect->type,
                                                                   .attribute = effect->attribute},
-                                                  record, to, D_801A7AD8[to].card_id))
+                                                  record, to, gDuel_aCardRecords[to].card_id))
                     continue;
                 S.battle_attack[to] = (short)clamp(S.battle_attack[to] + effect->attack * count,
-                                                   -TABLES_LIMIT_STAT_MAX, TABLES_LIMIT_STAT_MAX);
+                                                   -TABLES_LIMIT_BONUS_MAX, TABLES_LIMIT_BONUS_MAX);
                 S.battle_defense[to] = (short)clamp(S.battle_defense[to] + effect->defense * count,
-                                                    -TABLES_LIMIT_STAT_MAX, TABLES_LIMIT_STAT_MAX);
+                                                    -TABLES_LIMIT_BONUS_MAX, TABLES_LIMIT_BONUS_MAX);
             }
         }
         announce(card, record, MONSTER_WHEN_COMBAT, MEMORIES_AFTER);
     }
     if (played) SD_SEPlayFull(SE_BOOST);
+}
+
+static int s_evaluating_stats = 0;
+
+static int slot_has_monster(int r)
+{
+    if (!monster_zone(r)) return 0;
+    if (battle_participant(r)) {
+        int card = gDuel_aCardRecords[r].card_id;
+        if (!Cards_Valid(card)) card = S.card[r];
+        return Cards_Valid(card);
+    }
+    if (trap_participant(r)) return 1;
+    if (gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) return Cards_Valid(gDuel_aCardRecords[r].card_id);
+    return 0;
+}
+
+static int compare_op(int a, unsigned char op, int b)
+{
+    switch (op) {
+        case MONSTER_OP_LT: return a < b;
+        case MONSTER_OP_LE: return a <= b;
+        case MONSTER_OP_GT: return a > b;
+        case MONSTER_OP_GE: return a >= b;
+        case MONSTER_OP_EQ: return a == b;
+        default: return a > b;
+    }
+}
+
+static int evaluate_condition(int record, const MonsterCondition *cond)
+{
+    int r;
+    switch (cond->type) {
+        case MONSTER_COND_NAMED_CARD: {
+            int count = 0;
+            for (r = 0; r < MONSTER_RECORDS; r++) {
+                int card_id;
+                if (!slot_has_monster(r) || !S.face_up[r]) continue;
+                if (cond->whose == MONSTER_EACH_OWN && owner(r) != owner(record)) continue;
+                if (cond->whose == MONSTER_EACH_OPPONENT && owner(r) == owner(record)) continue;
+                card_id = gDuel_aCardRecords[r].card_id;
+                if (!Cards_Valid(card_id)) card_id = S.card[r];
+                if (card_id == cond->card) count++;
+            }
+            return count > 0;
+        }
+        case MONSTER_COND_STAT_THRESHOLD: {
+            int attack, defense, val, packed, saved = s_evaluating_stats;
+            DuelCardRecord *card = &gDuel_aCardRecords[record];
+
+            s_evaluating_stats = 1;
+            packed = Duel_CalcCardStats(card);
+            s_evaluating_stats = saved;
+            attack = packed & 0xFFFF;
+            defense = (unsigned int)packed >> 16;
+            val = (cond->stat == MONSTER_STAT_DEF) ? defense : attack;
+            return compare_op(val, cond->op, cond->value);
+        }
+        case MONSTER_COND_LOWEST_ATK: {
+            int my_atk, saved = s_evaluating_stats;
+            s_evaluating_stats = 1;
+            my_atk = Duel_CalcCardStats(&gDuel_aCardRecords[record]) & 0xFFFF;
+            for (r = 0; r < MONSTER_RECORDS; r++) {
+                int other_atk;
+                if (r == record || !slot_has_monster(r) || !S.face_up[r]) continue;
+                other_atk = Duel_CalcCardStats(&gDuel_aCardRecords[r]) & 0xFFFF;
+                if (other_atk <= my_atk) {
+                    s_evaluating_stats = saved;
+                    return 0;
+                }
+            }
+            s_evaluating_stats = saved;
+            return 1;
+        }
+        case MONSTER_COND_HIGHEST_ATK: {
+            int my_atk, saved = s_evaluating_stats;
+            s_evaluating_stats = 1;
+            my_atk = Duel_CalcCardStats(&gDuel_aCardRecords[record]) & 0xFFFF;
+            for (r = 0; r < MONSTER_RECORDS; r++) {
+                int other_atk;
+                if (r == record || !slot_has_monster(r) || !S.face_up[r]) continue;
+                other_atk = Duel_CalcCardStats(&gDuel_aCardRecords[r]) & 0xFFFF;
+                if (other_atk >= my_atk) {
+                    s_evaluating_stats = saved;
+                    return 0;
+                }
+            }
+            s_evaluating_stats = saved;
+            return 1;
+        }
+        case MONSTER_COND_FEWER_MONSTERS:
+        case MONSTER_COND_MORE_MONSTERS: {
+            int own_count = 0, opp_count = 0;
+            for (r = 0; r < MONSTER_RECORDS; r++) {
+                if (!slot_has_monster(r)) continue;
+                if (owner(r) == owner(record))
+                    own_count++;
+                else
+                    opp_count++;
+            }
+            /* Having 0 monsters is explicitly accounted for (e.g. 1 > 0 is true, 0 < 1 is true).
+             * If both players control an equal number of monsters (including 0 == 0 or 1 == 1),
+             * it is a tie and neither condition is satisfied (evaluates to 0). */
+            if (cond->type == MONSTER_COND_FEWER_MONSTERS)
+                return own_count < opp_count;
+            else
+                return own_count > opp_count;
+        }
+        case MONSTER_COND_CONTROL_STAT: {
+            int found = 0;
+            for (r = 0; r < MONSTER_RECORDS; r++) {
+                int attack, defense, val, packed, match, saved;
+                if (!slot_has_monster(r)) continue;
+                if (owner(r) != owner(record)) continue;
+                if (cond->scope && r == record) continue;
+                if (!S.face_up[r] || (!battle_participant(r) && (gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_FACE_DOWN))) continue;
+                saved = s_evaluating_stats;
+                s_evaluating_stats = 1;
+                packed = Duel_CalcCardStats(&gDuel_aCardRecords[r]);
+                s_evaluating_stats = saved;
+                attack = packed & 0xFFFF;
+                defense = (unsigned int)packed >> 16;
+                val = (cond->stat == MONSTER_STAT_DEF) ? defense : attack;
+                match = 0;
+                switch (cond->op) {
+                    case MONSTER_OP_LT: match = (val < cond->value); break;
+                    case MONSTER_OP_LE: match = (val <= cond->value); break;
+                    case MONSTER_OP_GT: match = (val > cond->value); break;
+                    case MONSTER_OP_GE: match = (val >= cond->value); break;
+                    case MONSTER_OP_EQ: match = (val == cond->value); break;
+                }
+                if (match) {
+                    found = 1;
+                    break;
+                }
+            }
+            return cond->presence ? found : !found;
+        }
+        case MONSTER_COND_CONTROL_LEVEL: {
+            int found = 0;
+            for (r = 0; r < MONSTER_RECORDS; r++) {
+                int card_id, level, match;
+                if (!slot_has_monster(r)) continue;
+                if (owner(r) != owner(record)) continue;
+                if (cond->scope && r == record) continue;
+                if (!S.face_up[r] || (!battle_participant(r) && (gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_FACE_DOWN))) continue;
+                card_id = gDuel_aCardRecords[r].card_id;
+                if (!Cards_Valid(card_id)) card_id = S.card[r];
+                level = Cards_Level(card_id);
+                if (level < 1) continue;
+                match = 0;
+                switch (cond->op) {
+                    case MONSTER_OP_LT: match = (level < cond->value); break;
+                    case MONSTER_OP_LE: match = (level <= cond->value); break;
+                    case MONSTER_OP_GT: match = (level > cond->value); break;
+                    case MONSTER_OP_GE: match = (level >= cond->value); break;
+                    case MONSTER_OP_EQ: match = (level == cond->value); break;
+                }
+                if (match) {
+                    found = 1;
+                    break;
+                }
+            }
+            return cond->presence ? found : !found;
+        }
+        case MONSTER_COND_CONTROL_TYPE: {
+            int total_monsters = 0;
+            int type_monsters = 0;
+            int satisfied = 0;
+            for (r = 0; r < MONSTER_RECORDS; r++) {
+                int card_id;
+                if (!slot_has_monster(r)) continue;
+                if (cond->whose == MONSTER_EACH_OPPONENT && owner(r) == owner(record)) continue;
+                if ((cond->whose == MONSTER_EACH_OWN || cond->whose == MONSTER_EACH_NONE) &&
+                    owner(r) != owner(record))
+                    continue;
+                if (cond->scope && r == record) continue;
+                if (!S.face_up[r] || (!battle_participant(r) && (gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_FACE_DOWN))) continue;
+                card_id = gDuel_aCardRecords[r].card_id;
+                if (!Cards_Valid(card_id)) card_id = S.card[r];
+                total_monsters++;
+                if (cond->card_type < 0 || Cards_Type(card_id) == cond->card_type)
+                    type_monsters++;
+            }
+            if (cond->type_mode == MONSTER_COND_TYPE_ONLY)
+                satisfied = (total_monsters > 0 && type_monsters == total_monsters);
+            else
+                satisfied = (type_monsters > 0);
+            return cond->presence ? satisfied : !satisfied;
+        }
+        case MONSTER_COND_CONTROL_ATTRIBUTE: {
+            int total_monsters = 0;
+            int attr_monsters = 0;
+            int satisfied = 0;
+            for (r = 0; r < MONSTER_RECORDS; r++) {
+                int card_id;
+                if (!slot_has_monster(r)) continue;
+                if (cond->whose == MONSTER_EACH_OPPONENT && owner(r) == owner(record)) continue;
+                if ((cond->whose == MONSTER_EACH_OWN || cond->whose == MONSTER_EACH_NONE) &&
+                    owner(r) != owner(record))
+                    continue;
+                if (cond->scope && r == record) continue;
+                if (!S.face_up[r] || (!battle_participant(r) && (gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_FACE_DOWN))) continue;
+                card_id = gDuel_aCardRecords[r].card_id;
+                if (!Cards_Valid(card_id)) card_id = S.card[r];
+                total_monsters++;
+                if (cond->attribute < 0 || Cards_Attribute(card_id) == cond->attribute)
+                    attr_monsters++;
+            }
+            if (cond->type_mode == MONSTER_COND_TYPE_ONLY)
+                satisfied = (total_monsters > 0 && attr_monsters == total_monsters);
+            else
+                satisfied = (attr_monsters > 0);
+            return cond->presence ? satisfied : !satisfied;
+        }
+        case MONSTER_COND_FIELD_SPELL: {
+            /* gDuel_bTerrain holds 0 (normal/none), 1 (Forest) .. 6 (Yami); a mod's field borrows one of those for
+             * its board, so the field itself is asked first. */
+            int current_terrain = Fields_Active() >= 0 ? Fields_Active() : (int)gDuel_bTerrain;
+            int is_match = 0;
+            if (cond->field_spell == MONSTER_FIELD_ANY) {
+                /* Any field spell is active (terrain != 0) */
+                is_match = current_terrain >= 1;
+            } else {
+                /* Specific field spell is active */
+                is_match = (current_terrain == cond->field_spell);
+            }
+            /* presence: 1 = is active (default), 0 = is not active */
+            return cond->presence ? is_match : !is_match;
+        }
+        case MONSTER_COND_LOWER_LP:
+        case MONSTER_COND_HIGHER_LP: {
+            int my_side = owner(record);
+            int opp_side = my_side ^ 1;
+            int my_lp = gDuel_aSideStates[my_side].life_points.signed_value;
+            int opp_lp = gDuel_aSideStates[opp_side].life_points.signed_value;
+            if (cond->type == MONSTER_COND_LOWER_LP)
+                return my_lp < opp_lp;
+            else
+                return my_lp > opp_lp;
+        }
+        default:
+            return 1;
+    }
+}
+
+int MonsterEffects_ConditionsMet(int record, const MonsterEffectEx *effect_ex)
+{
+    int i;
+    if (!effect_ex || !effect_ex->cond_count) return 1;
+    if (effect_ex->cond_mode == MONSTER_COND_MODE_ANY) {
+        for (i = 0; i < effect_ex->cond_count; i++) {
+            if (evaluate_condition(record, &effect_ex->conditions[i]))
+                return 1;
+        }
+        return 0;
+    }
+    for (i = 0; i < effect_ex->cond_count; i++) {
+        if (!evaluate_condition(record, &effect_ex->conditions[i]))
+            return 0;
+    }
+    return 1;
+}
+
+int MonsterEffects_HasBattleImmunity(int record)
+{
+    const MonsterEffect *effects;
+    const MonsterEffectEx *effects_ex = NULL;
+    int n, e;
+    if (!monster_zone(record) || !S.card[record] || !S.face_up[record]) return 0;
+    n = Cards_MonsterEffects(S.card[record], &effects);
+    Cards_MonsterEffectsEx(S.card[record], &effects_ex);
+    for (e = 0; e < n; e++) {
+        const MonsterEffectEx *ex = effects_ex ? &effects_ex[e] : NULL;
+        if (effects[e].when != MONSTER_WHEN_FACE_UP) continue;
+        if (effects[e].action != MONSTER_DO_BATTLE_IMMUNITY) continue;
+        if (!MonsterEffects_ConditionsMet(record, ex)) continue;
+
+        /* Battle immunity modifiers (API 34) */
+        if (ex && ex->battle_modifier != MONSTER_BATTLE_MOD_ALWAYS) {
+            int now = phase(), in_battle;
+            int target_count = 1;
+            int count = 0;
+
+            if (ex->battle_modifier == MONSTER_BATTLE_MOD_AFTER_2_ATTACKS)
+                target_count = 2;
+            else if (ex->battle_modifier == MONSTER_BATTLE_MOD_AFTER_3_ATTACKS)
+                target_count = 3;
+
+            /* Must be in combat and the monster must be the defender being attacked.
+             * If the monster attacks, it does not get battle immunity. */
+            in_battle = (now == PHASE_BATTLE || now == PHASE_RESUME);
+            if (!in_battle) continue;
+
+            if (record != S.trap_battle_record[1]) continue;
+
+            if (ex->battle_modifier <= MONSTER_BATTLE_MOD_AFTER_3_ATTACKS) {
+                if (ex->battle_reset == MONSTER_RESET_SUMMON)
+                    count = S.attacked_summon[record];
+                else if (ex->battle_reset == MONSTER_RESET_TURN)
+                    count = S.attacked_turn[record];
+                else if (ex->battle_reset == MONSTER_RESET_DUEL)
+                    count = S.attacked_duel[record];
+
+                if (count <= 0 || count > target_count) continue;
+            } else {
+                /* Attacker criteria modifiers:
+                 * MONSTER_BATTLE_MOD_ATTACKED_BY_TYPE,
+                 * MONSTER_BATTLE_MOD_ATTACKED_BY_ATTRIBUTE,
+                 * MONSTER_BATTLE_MOD_ATTACKED_BY_STAT,
+                 * MONSTER_BATTLE_MOD_ATTACKED_BY_LEVEL,
+                 * MONSTER_BATTLE_MOD_ATTACKED_BY_MONSTER */
+                int att_rec = S.trap_battle_record[0];
+                int att_card;
+                if (!monster_zone(att_rec)) continue;
+                att_card = gDuel_aCardRecords[att_rec].card_id;
+                if (!att_card && S.card[att_rec]) att_card = S.card[att_rec];
+                if (!att_card) continue;
+
+                if (ex->battle_modifier == MONSTER_BATTLE_MOD_ATTACKED_BY_TYPE) {
+                    int t = Cards_Type(att_card);
+                    if (t != ex->attacker_type) continue;
+                } else if (ex->battle_modifier == MONSTER_BATTLE_MOD_ATTACKED_BY_ATTRIBUTE) {
+                    int a = Cards_Attribute(att_card);
+                    if (a != ex->attacker_attribute) continue;
+                } else if (ex->battle_modifier == MONSTER_BATTLE_MOD_ATTACKED_BY_STAT) {
+                    int packed = Duel_CalcCardStats(&gDuel_aCardRecords[att_rec]), att_val;
+                    if (ex->attacker_stat == 2)
+                        att_val = (unsigned int)packed >> 16; /* DEF */
+                    else
+                        att_val = packed & 0xFFFF;            /* ATK */
+                    if (!compare_op(att_val, ex->attacker_stat_op, ex->attacker_amount))
+                        continue;
+                } else if (ex->battle_modifier == MONSTER_BATTLE_MOD_ATTACKED_BY_LEVEL) {
+                    int lvl = Cards_Level(att_card);
+                    if (!compare_op(lvl, ex->attacker_level_op, ex->attacker_level))
+                        continue;
+                } else if (ex->battle_modifier == MONSTER_BATTLE_MOD_ATTACKED_BY_MONSTER) {
+                    /* Combined criteria: check each criteria if configured */
+                    if (ex->attacker_type >= 0) {
+                        int t = Cards_Type(att_card);
+                        if (t != ex->attacker_type) continue;
+                    }
+                    if (ex->attacker_attribute >= 0) {
+                        int a = Cards_Attribute(att_card);
+                        if (a != ex->attacker_attribute) continue;
+                    }
+                    if (ex->attacker_stat > 0 || ex->attacker_amount > 0) {
+                        int packed = Duel_CalcCardStats(&gDuel_aCardRecords[att_rec]), att_val;
+                        if (ex->attacker_stat == 2)
+                            att_val = (unsigned int)packed >> 16; /* DEF */
+                        else
+                            att_val = packed & 0xFFFF;            /* ATK */
+                        if (!compare_op(att_val, ex->attacker_stat_op, ex->attacker_amount))
+                            continue;
+                    }
+                    if (ex->attacker_level > 0) {
+                        int lvl = Cards_Level(att_card);
+                        if (!compare_op(lvl, ex->attacker_level_op, ex->attacker_level))
+                            continue;
+                    }
+                }
+            }
+        }
+
+        return 1;
+    }
+    return 0;
+}
+
+static int attacker_matches_immunity(int att_rec, const MonsterEffectEx *ex)
+{
+    int att_card;
+    if (!monster_zone(att_rec)) return 0;
+    att_card = gDuel_aCardRecords[att_rec].card_id;
+    if (!att_card && S.card[att_rec]) att_card = S.card[att_rec];
+    if (!att_card) return 0;
+
+    if (ex->battle_modifier == MONSTER_BATTLE_MOD_ATTACKED_BY_TYPE) {
+        return Cards_Type(att_card) == ex->attacker_type;
+    } else if (ex->battle_modifier == MONSTER_BATTLE_MOD_ATTACKED_BY_ATTRIBUTE) {
+        return Cards_Attribute(att_card) == ex->attacker_attribute;
+    } else if (ex->battle_modifier == MONSTER_BATTLE_MOD_ATTACKED_BY_STAT) {
+        int packed = Duel_CalcCardStats(&gDuel_aCardRecords[att_rec]), att_val;
+        att_val = (ex->attacker_stat == 2) ? ((unsigned int)packed >> 16) : (packed & 0xFFFF);
+        return compare_op(att_val, ex->attacker_stat_op, ex->attacker_amount);
+    } else if (ex->battle_modifier == MONSTER_BATTLE_MOD_ATTACKED_BY_LEVEL) {
+        return compare_op(Cards_Level(att_card), ex->attacker_level_op, ex->attacker_level);
+    } else if (ex->battle_modifier == MONSTER_BATTLE_MOD_ATTACKED_BY_MONSTER) {
+        if (ex->attacker_type >= 0 && Cards_Type(att_card) != ex->attacker_type) return 0;
+        if (ex->attacker_attribute >= 0 && Cards_Attribute(att_card) != ex->attacker_attribute) return 0;
+        if (ex->attacker_stat > 0 || ex->attacker_amount > 0) {
+            int packed = Duel_CalcCardStats(&gDuel_aCardRecords[att_rec]), att_val;
+            att_val = (ex->attacker_stat == 2) ? ((unsigned int)packed >> 16) : (packed & 0xFFFF);
+            if (!compare_op(att_val, ex->attacker_stat_op, ex->attacker_amount)) return 0;
+        }
+        if (ex->attacker_level > 0) {
+            if (!compare_op(Cards_Level(att_card), ex->attacker_level_op, ex->attacker_level)) return 0;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+int MonsterEffects_BattleImmunity(int attacker_record, int defender_record)
+{
+    const MonsterEffect *effects;
+    const MonsterEffectEx *effects_ex = NULL;
+    int card, n, e, shields = 0;
+    if (defender_record < 0) {
+        card = -defender_record;
+        if (!Cards_Valid(card)) return 0;
+        n = Cards_MonsterEffects(card, &effects);
+        Cards_MonsterEffectsEx(card, &effects_ex);
+        for (e = 0; e < n; e++) {
+            const MonsterEffectEx *ex = effects_ex ? &effects_ex[e] : NULL;
+            if (effects[e].when != MONSTER_WHEN_FACE_UP) continue;
+            if (effects[e].action != MONSTER_DO_BATTLE_IMMUNITY) continue;
+            if (ex && ex->cond_count > 0) continue;
+            if (!ex || ex->battle_modifier == MONSTER_BATTLE_MOD_ALWAYS) return -1;
+            if (ex->battle_modifier > MONSTER_BATTLE_MOD_AFTER_3_ATTACKS) continue;   /* it takes the attacker to tell */
+            int target_count = 1;
+            if (ex->battle_modifier == MONSTER_BATTLE_MOD_AFTER_2_ATTACKS) target_count = 2;
+            else if (ex->battle_modifier == MONSTER_BATTLE_MOD_AFTER_3_ATTACKS) target_count = 3;
+            if (ex->battle_reset == MONSTER_RESET_DUEL) {
+                int count = MonsterEffects_DuelCardAttacks(gDuel_bActiveSide, card);
+                if (target_count - count > shields) shields = target_count - count;
+            } else {
+                if (target_count > shields) shields = target_count;
+            }
+        }
+        return shields;
+    }
+    if (!monster_zone(defender_record) || !S.card[defender_record] || !S.face_up[defender_record]) return 0;
+    n = Cards_MonsterEffects(S.card[defender_record], &effects);
+    Cards_MonsterEffectsEx(S.card[defender_record], &effects_ex);
+    for (e = 0; e < n; e++) {
+        const MonsterEffectEx *ex = effects_ex ? &effects_ex[e] : NULL;
+        if (effects[e].when != MONSTER_WHEN_FACE_UP) continue;
+        if (effects[e].action != MONSTER_DO_BATTLE_IMMUNITY) continue;
+        if (!MonsterEffects_ConditionsMet(defender_record, ex)) continue;
+        if (!ex || ex->battle_modifier == MONSTER_BATTLE_MOD_ALWAYS) return -1;
+        if (ex->battle_modifier <= MONSTER_BATTLE_MOD_AFTER_3_ATTACKS) {
+            int target_count = 1, count = 0;
+            if (ex->battle_modifier == MONSTER_BATTLE_MOD_AFTER_2_ATTACKS) target_count = 2;
+            else if (ex->battle_modifier == MONSTER_BATTLE_MOD_AFTER_3_ATTACKS) target_count = 3;
+            if (ex->battle_reset == MONSTER_RESET_SUMMON) count = S.attacked_summon[defender_record];
+            else if (ex->battle_reset == MONSTER_RESET_TURN) count = S.attacked_turn[defender_record];
+            else if (ex->battle_reset == MONSTER_RESET_DUEL) count = S.attacked_duel[defender_record];
+            if (target_count - count > shields) shields = target_count - count;
+        } else if (attacker_record >= 0 && attacker_matches_immunity(attacker_record, ex)) {
+            return -1;
+        }
+    }
+    return shields;
+}
+
+int MonsterEffects_HasPiercingDamage(int attacker_record, int defender_record)
+{
+    const MonsterEffect *effects;
+    const MonsterEffectEx *effects_ex = NULL;
+    int n, e;
+    if (S.battle_abort) return 0;
+    if (attacker_record < 0 && defender_record < 0) {
+        int card = -attacker_record;
+        if (!Cards_Valid(card)) return 0;
+        n = Cards_MonsterEffects(card, &effects);
+        Cards_MonsterEffectsEx(card, &effects_ex);
+        for (e = 0; e < n; e++) {
+            const MonsterEffectEx *ex = effects_ex ? &effects_ex[e] : NULL;
+            if (effects[e].when != MONSTER_WHEN_FACE_UP) continue;
+            if (effects[e].action != MONSTER_DO_PIERCING) continue;
+            if (ex && ex->cond_count > 0) continue;
+            if (!ex || ex->battle_modifier == MONSTER_PIERCING_MOD_ALWAYS) return 1;
+        }
+        return 0;
+    }
+    if (!monster_zone(attacker_record) || !S.card[attacker_record] ||
+        !S.face_up[attacker_record])
+        return 0;
+    if (defender_record >= 0 && (!monster_zone(defender_record) || !S.card[defender_record]))
+        return 0;
+    n = Cards_MonsterEffects(S.card[attacker_record], &effects);
+    Cards_MonsterEffectsEx(S.card[attacker_record], &effects_ex);
+    for (e = 0; e < n; e++) {
+        const MonsterEffectEx *ex = effects_ex ? &effects_ex[e] : NULL;
+        if (effects[e].when != MONSTER_WHEN_FACE_UP) continue;
+        if (effects[e].action != MONSTER_DO_PIERCING) continue;
+        if (!MonsterEffects_ConditionsMet(attacker_record, ex)) continue;
+
+        /* Check modifier (target criteria for defending monster) */
+        if (ex && ex->battle_modifier != MONSTER_PIERCING_MOD_ALWAYS) {
+            int def_card;
+            if (defender_record < 0) continue;
+            def_card = gDuel_aCardRecords[defender_record].card_id;
+            if (!def_card && S.card[defender_record]) def_card = S.card[defender_record];
+            if (!def_card) continue;
+
+            if (ex->battle_modifier == MONSTER_PIERCING_MOD_ATTACKS_TYPE) {
+                int t = Cards_Type(def_card);
+                if (t != ex->attacker_type) continue;
+            } else if (ex->battle_modifier == MONSTER_PIERCING_MOD_ATTACKS_ATTRIBUTE) {
+                int a = Cards_Attribute(def_card);
+                if (a != ex->attacker_attribute) continue;
+            } else if (ex->battle_modifier == MONSTER_PIERCING_MOD_ATTACKS_STAT) {
+                int packed = Duel_CalcCardStats(&gDuel_aCardRecords[defender_record]), def_val;
+                if (ex->attacker_stat == 2)
+                    def_val = (unsigned int)packed >> 16; /* DEF */
+                else
+                    def_val = packed & 0xFFFF;            /* ATK */
+                if (!compare_op(def_val, ex->attacker_stat_op, ex->attacker_amount))
+                    continue;
+            } else if (ex->battle_modifier == MONSTER_PIERCING_MOD_ATTACKS_LEVEL) {
+                int lvl = Cards_Level(def_card);
+                if (!compare_op(lvl, ex->attacker_level_op, ex->attacker_level))
+                    continue;
+            } else if (ex->battle_modifier == MONSTER_PIERCING_MOD_ATTACKS_MONSTER) {
+                /* Combined criteria: check each criteria if configured */
+                if (ex->attacker_type >= 0) {
+                    int t = Cards_Type(def_card);
+                    if (t != ex->attacker_type) continue;
+                }
+                if (ex->attacker_attribute >= 0) {
+                    int a = Cards_Attribute(def_card);
+                    if (a != ex->attacker_attribute) continue;
+                }
+                if (ex->attacker_stat > 0 || ex->attacker_amount > 0) {
+                    int packed = Duel_CalcCardStats(&gDuel_aCardRecords[defender_record]), def_val;
+                    if (ex->attacker_stat == 2)
+                        def_val = (unsigned int)packed >> 16; /* DEF */
+                    else
+                        def_val = packed & 0xFFFF;            /* ATK */
+                    if (!compare_op(def_val, ex->attacker_stat_op, ex->attacker_amount))
+                        continue;
+                }
+                if (ex->attacker_level > 0) {
+                    int lvl = Cards_Level(def_card);
+                    if (!compare_op(lvl, ex->attacker_level_op, ex->attacker_level))
+                        continue;
+                }
+            }
+        }
+
+        return 1;
+    }
+    return 0;
 }
 
 /* What the "combat" boosts of the monster at `source` give the one at
@@ -777,11 +1564,11 @@ static void foresee(int source, int target, int foe, int *attack, int *defense)
 {
     const MonsterEffect *effects;
     int n, e, card;
-    if (!monster_zone(source) || !monster_zone(target) || !(D_801A7AD8[source].flags & DUEL_CARD_FLAG_OCCUPIED) ||
-        !(D_801A7AD8[target].flags & DUEL_CARD_FLAG_OCCUPIED))
+    if (!monster_zone(source) || !monster_zone(target) || !(gDuel_aCardRecords[source].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) ||
+        !(gDuel_aCardRecords[target].status.f.flags & DUEL_CARD_FLAG_OCCUPIED))
         return;
-    card = D_801A7AD8[target].card_id;
-    n = Cards_MonsterEffects(D_801A7AD8[source].card_id, &effects);
+    card = gDuel_aCardRecords[target].card_id;
+    n = Cards_MonsterEffects(gDuel_aCardRecords[source].card_id, &effects);
     for (e = 0; e < n; e++) {
         const MonsterEffect *effect = &effects[e];
         int count;
@@ -802,7 +1589,7 @@ static void foresee(int source, int target, int foe, int *attack, int *defense)
 int MonsterEffects_AiStats(const void *pointer, int stats)
 {
     const DuelCardRecord *card = pointer;
-    int record = (int)(card - D_801A7AD8), attack = 0, defense = 0;
+    int record = (int)(card - gDuel_aCardRecords), attack = 0, defense = 0;
     if (!S.ready || !monster_zone(record)) return stats;
     foresee(record, record, -1, &attack, &defense);
     if (!attack && !defense) return stats;
@@ -811,11 +1598,11 @@ int MonsterEffects_AiStats(const void *pointer, int stats)
     return defense << 16 | attack;
 }
 
-/* The monster record of an AI snapshot slot (func_80027DF8.c: the side
+/* The monster record of an AI snapshot slot (Ai_ExportSideSnapshot.c: the side
  * whose turn it is first, its monsters from slot 1), -1 for another slot. */
 static int ai_record(int slot)
 {
-    int side = D_8009B1D5;
+    int side = gDuel_bActiveSide;
     if (slot >= AI_SLOT_OPPONENT_MONSTER_FIRST) {
         slot -= AI_SLOT_OPPONENT_MONSTER_FIRST;
         side ^= 1;
@@ -851,25 +1638,31 @@ int MonsterEffects_AiBattleEdge(int attacker_slot, int target_slot, int against_
 void MonsterEffects_Stats(const void *pointer, int *attack, int *defense)
 {
     const DuelCardRecord *card = pointer;
-    int target = (int)(card - D_801A7AD8), source;
-    if (!S.ready || !monster_zone(target)) return;
+    int target = (int)(card - gDuel_aCardRecords), source, saved;
+    if (!S.ready || !monster_zone(target) || s_evaluating_stats) return;
+    saved = s_evaluating_stats;
+    s_evaluating_stats = 1;
     if (phase() == PHASE_BATTLE) {
         *attack += S.battle_attack[target];
         *defense += S.battle_defense[target];
     }
     for (source = 0; source < MONSTER_RECORDS; source++) {
         const MonsterEffect *effects;
+        const MonsterEffectEx *effects_ex = NULL;
         int n, e;
         if (!S.card[source] || !S.face_up[source]) continue;
         n = Cards_MonsterEffects(S.card[source], &effects);
+        Cards_MonsterEffectsEx(S.card[source], &effects_ex);
         for (e = 0; e < n; e++) {
             int count;
             if (effects[e].when != MONSTER_WHEN_FACE_UP || !reaches(&effects[e], source, target, card->card_id))
                 continue;
+            if (effects_ex && !MonsterEffects_ConditionsMet(source, &effects_ex[e])) continue;
             /* Counted as it is asked: the boost follows the field. */
             count = times(&effects[e], source);
             *attack += effects[e].attack * count;
             *defense += effects[e].defense * count;
         }
     }
+    s_evaluating_stats = saved;
 }

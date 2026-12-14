@@ -16,6 +16,13 @@
 #define SECTOR 2048
 #define PATH_MAX_ 1024
 #define EXECUTABLE "SLUS_014.11"
+/* The other regions' discs, named in the refusal: each executable's name in
+ * the ISO root, as SLES_039.47 to .51 map to the PAL languages
+ * (text/language.c), and the Japanese disc's. */
+#define JAPANESE_EXECUTABLE "SLPM_863.98"
+#define EUROPEAN_FIRST 47
+#define EUROPEAN_COUNT 5
+static const char *const european_languages[EUROPEAN_COUNT] = {"English", "French", "German", "Italian", "Spanish"};
 #ifdef _WIN32
 #define SEPARATOR '\\'
 #else
@@ -113,6 +120,47 @@ static int is_the_disc(const char *path)
     return yes;
 }
 
+/* Whether the executable `name` is on the image, with its first sector
+ * readable: a name in the directory alone (a cut-short image, or a record
+ * pointing past the end) does not count. */
+static int has_executable(FILE *file, const char *name)
+{
+    unsigned char sector[SECTOR];
+    unsigned lba, size;
+    return GameFiles_FindFile(file, name, &lba, &size) && read_sector(file, lba, sector);
+}
+
+const char *GameFiles_OtherRegion(FILE *file)
+{
+    static char description[64];
+    unsigned lba, size;
+    int serial;
+    if (find_executable(file, &lba, &size)) return NULL; /* the USA disc */
+    if (has_executable(file, JAPANESE_EXECUTABLE)) return "the Japanese disc (SLPM-86398)";
+    for (serial = 0; serial < EUROPEAN_COUNT; serial++) {
+        char executable[16];
+        snprintf(executable, sizeof(executable), "SLES_039.%02d", EUROPEAN_FIRST + serial);
+        if (has_executable(file, executable)) {
+            snprintf(description, sizeof(description), "the European disc (%s, SLES-039%02d)",
+                     european_languages[serial], EUROPEAN_FIRST + serial);
+            return description;
+        }
+    }
+    return NULL;
+}
+
+/* GameFiles_OtherRegion of the image at `path`, which it opens and closes:
+ * the description outlives the file. */
+static const char *other_region(const char *path)
+{
+    FILE *file = fopen(path, "rb");
+    const char *region;
+    if (!file) return NULL;
+    region = GameFiles_OtherRegion(file);
+    fclose(file);
+    return region;
+}
+
 static int ends_with_bin(const char *name)
 {
     size_t length = strlen(name);
@@ -147,12 +195,19 @@ const char *GameFiles_Disc(char *why, size_t why_size)
     FILE *saved;
     if (found[0]) return found;
     if (named && *named) {
+        const char *region;
         if (strlen(named) < sizeof(found) && is_the_disc(named)) {
             snprintf(found, sizeof(found), "%s", named);
             return found;
         }
-        snprintf(why, why_size, "MEMORIES_DISC names %s, which is not a raw image of the Forbidden Memories "
-                                "(USA) disc.", named);
+        region = other_region(named);
+        if (region) {
+            snprintf(why, why_size, "MEMORIES_DISC names %s, which is %s. The game needs the USA disc, SLUS-01411.",
+                     named, region);
+        } else {
+            snprintf(why, why_size, "MEMORIES_DISC names %s, which is not a raw image of the Forbidden Memories "
+                                    "(USA) disc.", named);
+        }
         return NULL;
     }
     if (!Paths_User(folder, sizeof(folder), "disc-path.txt") && (saved = fopen(folder, "rb"))) {
@@ -190,8 +245,13 @@ int GameFiles_SelectDisc(const char *path, char *why, size_t why_size)
     size_t length = strlen(path);
     int written;
     if (length >= sizeof(found) || !is_the_disc(path)) {
-        snprintf(why, why_size, "That file could not be read as a Forbidden Memories (USA, SLUS-01411) disc.\n\n"
-                 "Choose the raw .bin file from your .bin/.cue pair, rather than the .cue file.");
+        const char *region = length < sizeof(found) ? other_region(path) : NULL;
+        if (region) {
+            snprintf(why, why_size, "This is %s. The game needs the USA disc, SLUS-01411.", region);
+        } else {
+            snprintf(why, why_size, "That file could not be read as a Forbidden Memories (USA, SLUS-01411) disc.\n\n"
+                     "Choose the raw .bin file from your .bin/.cue pair, rather than the .cue file.");
+        }
         return -1;
     }
     Paths_WriteBegin();

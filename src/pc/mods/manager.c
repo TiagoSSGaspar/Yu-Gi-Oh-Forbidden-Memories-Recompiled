@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "../../types.h"
 #include "json.h"
+#include "manifest_code.h"
 #include "mods.h"
 #include "overlap.h"
 #include "hooks.h"
@@ -468,6 +469,7 @@ unsigned Mods_Signature(void)
         if (Mods_FusionsHash(i)) hash = (hash ^ Mods_FusionsHash(i)) * 16777619u;
         if (Mods_CardsHash(i)) hash = (hash ^ Mods_CardsHash(i)) * 16777619u;
         hash = (hash ^ Mods_CodeHash(i)) * 16777619u;
+        if (Mods_ScriptHash(i)) hash = (hash ^ Mods_ScriptHash(i)) * 16777619u;
         for (int j = 0; j < Mods_OptionCount(i); j++) {
             snprintf(number, sizeof(number), "%d", Mods_RuntimeOption(i, j));
             hash = hash_text(hash, number);
@@ -496,6 +498,7 @@ unsigned Mods_ReplayHash(int i)
     if (Mods_FusionsHash(i)) hash = (hash ^ Mods_FusionsHash(i)) * 16777619u;
     if (Mods_CardsHash(i)) hash = (hash ^ Mods_CardsHash(i)) * 16777619u;
     hash = (hash ^ Mods_DataHash(i)) * 16777619u;
+    if (Mods_ScriptHash(i)) hash = (hash ^ Mods_ScriptHash(i)) * 16777619u; /* the same text on every target */
     for (int j = 0; j < Mods_OptionCount(i); j++) {
         snprintf(number, sizeof(number), "%d", Mods_RuntimeOption(i, j));
         hash = hash_text(hash, number);
@@ -556,7 +559,7 @@ size_t Mods_ReplaySetLine(char *out, size_t size)
         line_add_word(&line, Mods_Metadata(i, "version"));
         /* A code mod's fingerprint is of its object, which each target makes of its own: written with the target, and
          * compared only where the target is the same. */
-        if (Mods_HasCode(i)) line_add(&line, "/%s:%08x", Mods_CodeTarget(), Mods_CodeHash(i));
+        if (Manifest_HasObject(Mods_Manifest(i))) line_add(&line, "/%s:%08x", Mods_CodeTarget(), Mods_CodeHash(i));
     }
     return line.needed;
 }

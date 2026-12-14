@@ -27,6 +27,17 @@ linked at 0x40000000 without ASLR so that host code stays below 4 GB and
 within reach of the pinned guest addresses. Its default build directory is
 tmp/pc/win64.
 
+--target linux-x64 is the native 64-bit Linux build (notes/pc-build.md,
+"64-bit Linux"): clang on x86-64 ELF, where __ptr32 is a
+Microsoft extension clang takes with -fms-extensions, so the game's stored
+pointers stay 4 bytes through G32 as on windows-x64 (the translated memory
+model, which needs no fixed address, is the other way and needs the LLVM
+guest pass; this one needs no change to the game's source). The image is
+linked -no-pie and laid out as the 32-bit Linux one, and guest memory is
+mapped at the PlayStation's addresses. Its libraries are Debian 11's, as the
+32-bit one's are (tools/pc/build_linux_sysroot.py --arch amd64).
+Its default build directory is tmp/pc/linux64.
+
 On Android (--target android-arm64-v8a: 64-bit ARM; android-x86 builds for
 development and is not packaged) the toolchain is the NDK's clang and LLVM
 tools, and the libraries come from tools/pc/build_android_deps.py. The arm64
@@ -44,8 +55,8 @@ sections cannot be placed at chosen addresses (as on Windows). The APK is packag
 package_android.py) with the SDK's build tools; notes/pc-build.md, "Android"."""
 import argparse, concurrent.futures, csv, filecmp, glob, hashlib, json, os, pathlib, re, shutil, struct, subprocess, sys
 import build_process
-from build_config import (BACKENDS, GATED_MODULES, MODULE_CONFIG, MODULES, SOURCE_ADDRESSED_MODULES, TARGETS,
-                          NOT_LENT_TO_MODS, game_sources, native_sources, newest_input)
+from build_config import (BACKENDS, GATED_MODULES, LUA_NAME, MODULE_CONFIG, MODULES, SOURCE_ADDRESSED_MODULES,
+                          TARGETS, NOT_LENT_TO_MODS, game_sources, native_sources, newest_input)
 import model_gate
 import model_gate_port
 import pe_layout
@@ -54,12 +65,17 @@ import ptr32_stores
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ELF = "tmp/project-build/SLUS_014.11.elf"
 ADDRESSES = "config/pc/guest_addresses.txt"
+RELEASED_EXPORTS = "config/pc/released_exports.txt"   # names released SDKs lent that upstream renamed
 # --target windows on Linux cross-compiles with the llvm-mingw that
 # build_win32_deps.py fetches; the rest of this file only asks WINDOWS. Read
 # before argparse because the flags and tools below depend on it.
 TARGET = next((sys.argv[i + 1] for i, word in enumerate(sys.argv[:-1]) if word == "--target"),
               os.environ.get("MEMORIES_TARGET") or ("windows" if sys.platform == "win32" else "linux"))
+# linux-x64: the 64-bit Linux build (notes/pc-build.md, "64-bit Linux").
+LINUX_X64 = TARGET == "linux-x64"
 X64 = TARGET == "windows-x64"
+# The x86-64 builds: both keep the game's stored pointers 4 bytes wide (G32).
+X86_64 = X64 or LINUX_X64
 WINDOWS = TARGET in ("windows", "windows-x64")
 # android-<abi>: the ABI is a parameter of everything Android below.
 ANDROID_ABI = TARGET[len("android-"):] if TARGET.startswith("android-") else None
@@ -69,7 +85,7 @@ ANDROID = ANDROID_ABI is not None
 # 64-bit builds); its assembly is src/pc/guest/*_aarch64.S, and its branch
 # thunks are clang's -mharden-sls=blr ones (check_arm_branches).
 A64 = ANDROID_ABI == "arm64-v8a"
-WIDE = X64 or A64
+WIDE = X64 or A64 or LINUX_X64
 # The ABIs an APK is made for. android-x86 (the emulator images M1-M4 were
 # made on) still builds, as a development target, but is neither run nor
 # shipped.
@@ -80,13 +96,17 @@ ANDROID_PACKAGED = ("arm64-v8a",)
 # guest_branches.c, stubs and mod_exports.c hold no G32 stores and are
 # compiled directly.
 PTR32_PASS = A64
-if TARGET not in ("linux", "windows", "windows-x64") and not ANDROID:
-    sys.exit(f"--target {TARGET}: linux, windows, windows-x64 or android-<abi>")
+if TARGET not in ("linux", "windows", "windows-x64", "linux-x64") and not ANDROID:
+    sys.exit(f"--target {TARGET}: linux, windows, windows-x64, linux-x64 or android-<abi>")
 # tools/pc/build_win32_deps.py (--arch x86_64 for the 64-bit build)
 WIN32_DEPS = "tmp/pc/win64-deps" if X64 else "tmp/pc/win32-deps"
 CC, OBJCOPY, NM, READELF, OBJDUMP = (("x86_64-w64-mingw32-clang" if X64 else "i686-w64-mingw32-clang", "llvm-objcopy",
                                       "llvm-nm", "llvm-readelf", "llvm-objdump")
-                                     if WINDOWS else ("gcc", "objcopy", "nm", "readelf", "objdump"))
+                                     if WINDOWS else
+                                     # linux-x64: clang, the one compiler that
+                                     # knows __ptr32 on x86-64 ELF (below).
+                                     ("clang", "llvm-objcopy", "llvm-nm", "llvm-readelf", "llvm-objdump")
+                                     if LINUX_X64 else ("gcc", "objcopy", "nm", "readelf", "objdump"))
 if ANDROID:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import build_android_deps
@@ -103,8 +123,8 @@ PREFIX = "_" if WINDOWS and not X64 else ""  # C symbol names in the object file
 # executable then asks for glibc 2.29 rather than whatever is installed here,
 # and runs on other people's Linux as well. FreeType, fontconfig and libpng
 # are linked in. The one a developer runs is the one that is shared.
-PORTABLE = not WINDOWS and not ANDROID
-if PORTABLE:
+LINUX = not WINDOWS and not ANDROID
+if LINUX:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import build_linux_sysroot
 if WINDOWS:
@@ -136,7 +156,8 @@ if WINDOWS:
                                                                     "-gcodeview"]
 # The 64-bit build: -fms-extensions for clang's __ptr32 (G32 in
 # src/port_ptr.h), and src/pc/compat/ptr32.h first, which keeps mingw's
-# headers from defining __ptr32 away. -fno-jump-tables: LLVM can turn a
+# headers from defining __ptr32 away (on Linux it does nothing: no header
+# there defines it). -fno-jump-tables: LLVM can turn a
 # switch that stores guest addresses into a table of 32-bit pointers that it
 # cannot emit (upstream #6623); the 32-bit builds make compare trees under
 # the branch thunks anyway.
@@ -170,7 +191,7 @@ if WINDOWS:
 # a call through one must not depend on DEP faulting it (notes/pc-build.md).
 # clang also turns switch jump tables into compare trees; GCC jumps through
 # the thunk for those, which lets a host target straight through.
-BRANCH_THUNKS = (["-mretpoline-external-thunk"] if WINDOWS else
+BRANCH_THUNKS = (["-mretpoline-external-thunk"] if WINDOWS or LINUX_X64 else
                  build_android_deps.READY[ANDROID_ABI]["thunks"] if ANDROID else
                  ["-mindirect-branch=thunk-extern", "-mindirect-branch-register"])
 if ANDROID:
@@ -199,6 +220,21 @@ if ANDROID:
         # menus replay had two VRAM pixels off in 36 of its 1039 frames.
         CFLAGS = CFLAGS + ["-ffp-contract=off"]
         NATIVE_CFLAGS = NATIVE_CFLAGS + ["-ffp-contract=off"]
+if LINUX_X64:
+    # The 64-bit Linux build. clang, not gcc: __ptr32
+    # is a Microsoft extension that clang takes on x86-64 ELF with
+    # -fms-extensions (GCC has no __ptr32 at all). The 32-bit model's -m32
+    # goes, and -msse2 -mfpmath=sse (FLOAT_MATH) with it: x86-64 has SSE2 for
+    # its floating point already, and clang rejects -mfpmath there.
+    # -fpie for its RIP-relative addresses, which the image's place reaches
+    # the PlayStation's with (0x80000000 and up); -fno-pie would use signed
+    # 32-bit ones, which cannot hold those. The link is still -no-pie.
+    CFLAGS = [f for f in CFLAGS if f not in ("-m32", "-fno-pie")] + ["-fpie", "-fdirect-access-external-data"]
+    NATIVE_CFLAGS = [f for f in NATIVE_CFLAGS if f not in ("-m32", "-fno-pie")] + [
+        "-fpie", "-fdirect-access-external-data"]
+    # Code mods are x86-64 SysV objects of their own (build_mod.py --target
+    # x86_64-linux; src/pc/mods/object_loader.h), as on windows-x64.
+    NATIVE_CFLAGS = X64_FLAGS + NATIVE_CFLAGS
 if A64:
     # Room for a mod's hook as AArch64 has it (src/pc/mods/hooks.c): three
     # nop words before each game function's entry and one at it.
@@ -208,19 +244,20 @@ if A64:
 # MDEC's IDCT (libpress.c) a step apart from Windows and so broke replays
 # recorded on one when played on the other. Android's clang does the same
 # (its x86 ABI has SSSE3; ARM has no x87).
-FLOAT_MATH = [] if WINDOWS or ANDROID else ["-msse2", "-mfpmath=sse"]
+FLOAT_MATH = [] if WINDOWS or ANDROID or LINUX_X64 else ["-msse2", "-mfpmath=sse"]
 CFLAGS = CFLAGS + BRANCH_THUNKS + FLOAT_MATH
 NATIVE_CFLAGS = NATIVE_CFLAGS + BRANCH_THUNKS + FLOAT_MATH
-if PORTABLE:
-    SYSROOT_COMPILE, SYSROOT_LINK = build_linux_sysroot.flags()
+if LINUX:
+    LINUX_ARCH = build_linux_sysroot.ARCHES["amd64" if LINUX_X64 else "i386"]
+    SYSROOT_COMPILE, SYSROOT_LINK = build_linux_sysroot.flags(LINUX_ARCH)
     CFLAGS = CFLAGS + SYSROOT_COMPILE
     NATIVE_CFLAGS = [f for f in NATIVE_CFLAGS if f != "-I/usr/include/freetype2"] + SYSROOT_COMPILE + [
-        "-I" + os.path.join(build_linux_sysroot.SYSROOT, "usr/include/freetype2")]
+        "-I" + os.path.join(LINUX_ARCH.sysroot, "usr/include/freetype2")]
 # Window backends (src/pc/platform): SDL3 when its 32-bit static build exists
 # (see notes/pc-build.md), else X11. --backend or MEMORIES_BACKEND picks.
-SDL_BUILD = "tmp/pc/sdl-m32-portable"   # build_linux_sysroot.py
+SDL_BUILD = "tmp/pc/sdl-x64-portable" if LINUX_X64 else "tmp/pc/sdl-m32-portable"   # build_linux_sysroot.py
 SDL_SOURCE = "tmp/pc/sdl-source/SDL3-3.4.16"
-ANDROID_BACKEND = {"src/pc/render/present_pass.c": "src/pc/render/gl_desktop_none.c"}
+ANDROID_BACKEND = ["src/pc/render/gl_desktop_none.c"]
 # Android's libmain.so is only a loader (src/pc/platform/android_loader.c)
 # that puts the game, libgame.so, at the address it is linked at: save
 # states and crash symbols then hold from one launch to the next. The range
@@ -293,12 +330,17 @@ STACK_PROBES = ({"___chkstk_ms"} if X64 else {"_alloca", "__chkstk_ms"}) if WIND
 
 def c_name(symbol):
     """The C name of an object-file symbol, or None for toolchain symbols."""
-    if X64:
-        # No underscore; the toolchain's own are .refptr.*, __imp_* and such.
+    if X86_64:
+        # No underscore; the toolchain's own are .refptr.*, __imp_* and such
+        # (ELF spells them .L*, too).
         return None if symbol.startswith((".", "__imp_", "$")) else symbol
     if not WINDOWS:
         return symbol
     return symbol[1:] if symbol.startswith("_") else None
+
+# A compiler launcher such as ccache in front of every C compile (not the
+# assembler, the link or the binutils): MEMORIES_CC_LAUNCHER=ccache.
+COMPILE = [*os.environ.get("MEMORIES_CC_LAUNCHER", "").split(), CC]
 
 def run(command):
     result = build_process.run(command)
@@ -397,7 +439,7 @@ def compile_unit(job):
         # (tools/pc/ptr32_stores.py). One optimization pipeline still runs,
         # in the second step.
         ir = obj[:-2] + ".ll"
-        run([CC, *flags, "-S", "-emit-llvm", "-Xclang", "-disable-llvm-passes", source, "-o", ir])
+        run([*COMPILE, *flags, "-S", "-emit-llvm", "-Xclang", "-disable-llvm-passes", source, "-o", ir])
         with open(ir, encoding="utf-8") as handle:
             text = handle.read()
         try:
@@ -406,9 +448,9 @@ def compile_unit(job):
             sys.exit(f"{source}: {error}")
         with open(ir, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
-        run([CC, *flags, "-Wno-unused-command-line-argument", "-c", ir, "-o", obj])
+        run([*COMPILE, *flags, "-Wno-unused-command-line-argument", "-c", ir, "-o", obj])
     else:
-        run([CC, *flags, "-c", source, "-o", obj])
+        run([*COMPILE, *flags, "-c", source, "-o", obj])
     if os.path.exists(obj + ".aliased"):
         os.remove(obj + ".aliased")  # the fresh object names them itself (see main)
     if WINDOWS and not X64:
@@ -533,7 +575,21 @@ def direct_branches(objects, names):
                     (called if branch else used).add(c_name(parts[2]))
             elif len(parts) >= 2 and parts[0].endswith(":"):
                 instruction = parts[1]
-    for line in run([OBJDUMP, "-r", *objects]).splitlines() if not X64 else []:
+    elif LINUX_X64:
+        # The same on x86-64 ELF: R_X86_64_PLT32 (or PC32) under a call or
+        # jmp is a branch, anything else is the address used as a value.
+        instruction = ""
+        for line in run([OBJDUMP, "-dr", "--no-show-raw-insn", *objects]).splitlines():
+            parts = line.split()
+            if len(parts) == 3 and parts[1].startswith("R_X86_64_"):
+                symbol = c_name(re.split(r"[-+]0x", parts[2])[0])   # llvm-objdump adds the addend: name-0x4
+                if symbol in names:
+                    branch = parts[1] in ("R_X86_64_PLT32", "R_X86_64_PC32") and instruction in ("callq", "call", "jmp",
+                                                                                                "jmpq")
+                    (called if branch else used).add(symbol)
+            elif len(parts) >= 2 and parts[0].endswith(":"):
+                instruction = parts[1]
+    for line in run([OBJDUMP, "-r", *objects]).splitlines() if not X64 and not LINUX_X64 else []:
         parts = line.split()
         if len(parts) == 3 and c_name(parts[2]) in names:
             (called if parts[1] in relative else used).add(c_name(parts[2]))
@@ -600,10 +656,10 @@ def write_guest_branches(build, branches):
         else:
             # x86-64 has no push of a 32-bit unsigned immediate: the slot is
             # made and its low half written (the resolver reads only that).
-            push = "subq $8, %rsp\\n    movl $0x{0:08X}, (%rsp)" if X64 else "pushl $0x{0:08X}"
+            push = "subq $8, %rsp\\n    movl $0x{0:08X}, (%rsp)" if X86_64 else "pushl $0x{0:08X}"
             handle.writelines(f'__asm__(".text\\n.globl {PREFIX}{name}\\n{PREFIX}{name}:\\n    ' + push.format(address) +
                               f'\\n    jmp {PREFIX}Memories_GuestBranchDirect\\n");\n' for name, address in sorted(branches.items()))
-    run([CC, *NATIVE_CFLAGS, "-c", f"{build}/guest_branches.c", "-o", f"{build}/guest_branches.o"])
+    run([*COMPILE, *NATIVE_CFLAGS, "-c", f"{build}/guest_branches.c", "-o", f"{build}/guest_branches.o"])
     return f"{build}/guest_branches.o"
 
 MOD_INTERNALS = ("Mods_", "Json_", "ObjectLoader_")  # the mod system itself (src/pc/mods)
@@ -631,7 +687,7 @@ def write_mod_exports(build, names, aliases):
     identifier = lambda name: (name[:1].isalpha() or name[:1] == "_") and all(c.isalnum() or c == "_" for c in name)
     table = {name: name for name in names
              if identifier(name) and name not in HOST_LIBC and name not in NOT_LENT_TO_MODS and name != "main"
-             and (not name.startswith(MOD_INTERNALS + ("__",)) or name in MOD_SHARED)}
+             and (not name.startswith(MOD_INTERNALS + ("__",)) or name in MOD_SHARED) and not LUA_NAME.match(name)}
     table.update((name, target) for name, target in aliases.items() if target in table)
     with open(f"{build}/mod_exports.c", "w") as handle:
         handle.write('#include "pc/mods/exports.h"\n')
@@ -645,7 +701,7 @@ def write_mod_exports(build, names, aliases):
     flags = list(NATIVE_CFLAGS)
     if ANDROID_COMPAT in flags:
         del flags[flags.index(ANDROID_COMPAT) - 1:flags.index(ANDROID_COMPAT) + 1]   # and its -include
-    run([CC, *flags, "-fno-builtin", "-w", "-c", f"{build}/mod_exports.c", "-o", f"{build}/mod_exports.o"])
+    run([*COMPILE, *flags, "-fno-builtin", "-w", "-c", f"{build}/mod_exports.c", "-o", f"{build}/mod_exports.o"])
 
 def with_source_addressed(lines):
     """The file's lines with the sections of the modules that have no retail
@@ -686,6 +742,12 @@ def guest_addresses():
             parts = line.replace("[", " ").replace("]", " ").split()
             if len(parts) > 5 and parts[1] == ".text":
                 text = (int(parts[3], 16), int(parts[3], 16) + int(parts[5], 16))
+        # The matching build's .text section also holds the executable's data
+        # (upstream links one section from 0x800129D8 to 0x800FE728); the code
+        # ends at its text_TEXT_END marker, and a name past it is data to pin,
+        # never a function to stub.
+        if "text_TEXT_END" in tables["SLUS_014.11"]:
+            text = (text[0], tables["SLUS_014.11"]["text_TEXT_END"])
         lines = ["# Retail addresses of the game's globals, for tools/pc/build_game32.py. Written by it\n",
                  "# from the matching build's ELFs when they are present; commit it when it changes.\n",
                  f"text {text[0]:08X} {text[1]:08X}\n"]
@@ -934,8 +996,8 @@ def write_sdk(build, target="i386"):
             continue   # the Android build's own stand-ins for system headers, not the game's
         if relative == os.path.join("pc", "audio", "fifo.h"):
             continue   # the host's audio FIFO (threads, nanosleep): it needs a system libc, which a mod's has not
-        if relative.startswith(os.path.join("pc", "third_party") + os.sep):
-            continue   # libraries the port vendors (stb_image for art_convert.c), not the game's: a mod has none of them
+        if relative.startswith((os.path.join("pc", "third_party") + os.sep, os.path.join("pc", "mods", "lua_"))):
+            continue   # libraries the port vendors (stb_image for art_convert.c, Lua) and the game's Lua for script mods: a mod has none of them
         if relative.startswith(os.path.join("pc", "mods", "sdk")):
             relative = os.path.join("libc", os.path.relpath(header, "src/pc/mods/sdk"))
         copy_if_changed(header, os.path.join(sdk, "include", relative))
@@ -964,6 +1026,11 @@ def write_sdk(build, target="i386"):
     for listed in own:
         with open(f"{sdk}/{listed}", "w") as handle:
             handle.write(names)
+    # Header paths released SDKs shipped that this tree no longer has
+    # (config/pc/sdk_header_aliases.txt, tools/pc/sdk_headers.py): a mod
+    # written against one keeps compiling whichever target it is built for.
+    import sdk_headers
+    sdk_headers.stage(pathlib.Path(sdk, "include"))
     # The translated game's tables, which build_mod.py puts a mod through
     # the guest pass with (aarch64-translated: build_arm64.py writes them),
     # and the desktop SDKs carry too (tools/pc/package.py).
@@ -1128,7 +1195,7 @@ def write_version(build, force=False):
             handle.write(text)
     stale = not os.path.exists(f"{build}/version.o") or os.path.getmtime(f"{build}/version.o") < os.path.getmtime(path)
     if force or stale:
-        run([CC, *NATIVE_CFLAGS, "-c", path, "-o", f"{build}/version.o"])
+        run([*COMPILE, *NATIVE_CFLAGS, "-c", path, "-o", f"{build}/version.o"])
     return f"{build}/version.o"
 
 X64_GATE = "tools/pc/x64_compiler_gate.c"
@@ -1147,12 +1214,14 @@ def check_x64_compiler(build):
     os.makedirs(build, exist_ok=True)
     exe = f"{build}/x64_compiler_gate.exe"
     for level in ("-O0", "-O2"):
-        result = build_process.run([CC, *X64_FLAGS, "-DMEMORIES_PC", "-Isrc", level, "-Wl,--image-base=0x40000000",
-                                    "-Wl,--disable-dynamicbase", "-Wl,--disable-high-entropy-va", X64_GATE, "-o", exe])
+        low = ["-no-pie", "-Wl,-Ttext-segment=0x40000000"] if LINUX_X64 else \
+            ["-Wl,--image-base=0x40000000", "-Wl,--disable-dynamicbase", "-Wl,--disable-high-entropy-va"]
+        result = build_process.run([CC, *X64_FLAGS, "-DMEMORIES_PC", "-Isrc", level, *low,
+                                    X64_GATE, "-o", exe])
         if result.returncode:
             sys.exit(f"{CC} ({version}) cannot build the 64-bit game:\n{result.stderr}")
         command = [os.path.abspath(exe)]
-        if sys.platform != "win32":
+        if sys.platform != "win32" and not LINUX_X64:
             # Built on Linux: Wine runs it (binfmt may not be set up for .exe).
             if not shutil.which("wine"):
                 print(f"build: wine is missing, so {CC} ({version}) is not checked for the clang 12 "
@@ -1167,14 +1236,58 @@ def check_x64_compiler(build):
     with open(stamp, "w") as handle:
         handle.write(version + "\n")
 
+
+def linux_clang():
+    """linux-x64's compiler: the clang on PATH when it is 21 or later, with
+    LLVM's object tools beside it; else the pinned LLVM (llvm_guest.py),
+    fetched the first time (2 GB) and put first on PATH."""
+    found = shutil.which(CC) and all(shutil.which(tool) for tool in (OBJCOPY, NM, READELF, OBJDUMP))
+    version = re.search(r"clang version (\d+)", run([CC, "--version"])) if found else None
+    if version and int(version.group(1)) >= 21:
+        return
+    import llvm_guest
+    folder = llvm_guest.linux_llvm(json.loads(llvm_guest.LINUX_CONFIG.read_text())["version"])
+    os.environ["PATH"] = str(folder / "bin") + os.pathsep + os.environ["PATH"]
+    linker = subprocess.run(["ld.lld", "--version"], capture_output=True, text=True)   # the code mods'
+    if linker.returncode:
+        sys.exit(f"the fetched LLVM's linker does not run here: {linker.stderr.strip()}\n"
+                 "Install clang 21 or later, lld and llvm from your distribution instead")
+
+
+def link_linux(options, output, fixed, objects):
+    """The Linux executable against its Debian 11 sysroot: the 32-bit one
+    with gcc, linux-x64 with clang.
+
+    Mods bind through mod_exports.o, so nothing needs -rdynamic. FreeType,
+    fontconfig and libpng are linked in, so the player needs no copies of
+    them: only libc and the GL driver (or X11 and ALSA for the x11 backend),
+    which come with the system.
+
+    linux-x64 is laid out as the 32-bit one: the game's own sections at
+    their fixed addresses and the port's from 0x08000000 (x86-64's default,
+    0x00400000, would run into them). -no-pie, since the game keeps native
+    function addresses in 4-byte guest slots and a PIE could load above
+    4 GB."""
+    start = [CC, "-Wl,-Ttext-segment=0x08000000"] if LINUX_X64 else [CC, "-m32"]
+    fonts = ["-Wl,-Bstatic", "-lfontconfig", "-lfreetype", "-lpng16", "-lbrotlidec", "-lbrotlicommon", "-lbz2",
+             "-lexpat", "-luuid", "-lz", "-Wl,-Bdynamic"]
+    system = ["-ldl", "-lpthread", "-lrt", *SYSROOT_LINK]   # glibc < 2.34 keeps timers in librt
+    libraries = ["-lm", f"{SDL_BUILD}/libSDL3.a", *fonts, "-lGL", *system]
+    run([*start, "-no-pie", "-o", output, *build_linux_sysroot.startfiles(LINUX_ARCH),
+         *[f"-Wl,--section-start={name}=0x{address:08X}" for name, address in sorted(fixed.items())], *objects,
+         *(libraries if options.backend == "sdl" else ["-lm", *fonts, "-lX11", "-lXext", "-lasound", *system]),
+         *build_linux_sysroot.endfiles(LINUX_ARCH)])
+
+
 def main():
-    global NEWEST_HEADER, PTR32_PASS
+    global NEWEST_HEADER, PTR32_PASS, NATIVE_CFLAGS
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=list(BACKENDS), default=os.environ.get("MEMORIES_BACKEND") or
                         "sdl")
     parser.add_argument("--target", default=TARGET,
-                        help="linux, windows, windows-x64, or android-<abi>: android-arm64-v8a (64-bit "
-                             "ARM phones) or android-x86 (development, not packaged; notes/pc-build.md, \"Android\")")
+                        help="linux, windows, windows-x64, linux-x64, or android-<abi>: android-arm64-v8a "
+                             "(64-bit ARM phones) or android-x86 (development, not packaged; "
+                             "notes/pc-build.md, \"Android\")")
     parser.add_argument("--release", action="store_true",
                         help="Windows GUI executable; omit the optional disc-derived executable icon")
     parser.add_argument("--android-memory", choices=("translated", "fixed"),
@@ -1185,6 +1298,7 @@ def main():
     # A Windows build made on Linux gets a directory of its own, so both
     # executables and their objects sit side by side.
     parser.add_argument("--build", default="tmp/pc/win64" if X64 else
+                        "tmp/pc/linux64" if LINUX_X64 else
                         "tmp/pc/win32" if WINDOWS and sys.platform != "win32" else
                         f"tmp/pc/android-{ANDROID_ABI}" if ANDROID else "tmp/pc/game32")
     options = parser.parse_args()
@@ -1196,8 +1310,8 @@ def main():
         options.build = options.build.replace("\\", "/")
     # Android's GLES has none of desktop GL's fixed function, which the
     # present pass and sdl.c's GL presenter call: that path is never taken
-    # there (Platform_HasDesktopGL), and gl_desktop_none.c stands in for it.
-    NATIVE.extend(ANDROID_BACKEND.get(source, source) if ANDROID else source for source in BACKENDS[options.backend])
+    # there (Platform_HasDesktopGL), and gl_desktop_none.c completes the link.
+    NATIVE.extend(BACKENDS[options.backend] + (ANDROID_BACKEND if ANDROID else []))
     NATIVE.sort()
     if ANDROID:
         if options.backend != "sdl":
@@ -1219,9 +1333,13 @@ def main():
         if X64:
             os.chdir(ROOT)
             check_x64_compiler(options.build)
-    else:
+    elif LINUX:
+        os.chdir(ROOT)
+        if LINUX_X64:
+            linux_clang()
+            check_x64_compiler(options.build)
         # The Debian libraries and SDL3, fetched and built the first time.
-        build_linux_sysroot.main()
+        build_linux_sysroot.prepare(LINUX_ARCH)
         if options.backend == "sdl":
             NATIVE_CFLAGS.extend([f"-I{SDL_SOURCE}/include", f"-I{SDL_BUILD}/include-revision"])
     os.chdir(ROOT)
@@ -1319,7 +1437,7 @@ def main():
                       for places in [resident_elf] + [module_elf[o] for o in others])}
         if name in GATED_MODULES:
             # Everything it defines: a resident call by the retail name (the
-            # credits' func_801807B0) must still reach the gate at that address.
+            # credits' Credits_InitPresentation) must still reach the gate at that address.
             clash |= defined | common
         # clang's weak copies of the AArch64 branch thunks are in every object and must stay the one name the
         # port's strong thunks replace (check_arm_branches).
@@ -1359,7 +1477,7 @@ def main():
     # retail .sdata the matching build keeps them in) are game variables as
     # much as .data's: in a host section of their own they were in no save
     # state, so a state loaded in the opening movie decoded into the wrong
-    # one of its two buffers (D_8009B066) from then on. ELF renames them
+    # one of its two buffers (gMovie_bInputSlot) from then on. ELF renames them
     # with .data (below); here they go after it ($n), where no variable
     # that was there before moves, and states from before keep loading
     # (state.c takes a shorter variables chunk as the start of these).
@@ -1390,7 +1508,7 @@ def main():
     game_defined, tentative, undefined = symbols([obj(s) for s in game])
     for source in game:
         # Names an earlier build renamed away in this object (below): still
-        # wanted, or the rebuilt table loses them (func_8001352C, for one).
+        # wanted, or the rebuilt table loses them (ViewState_ApplyOrbit, for one).
         if os.path.exists(obj(source) + ".aliased"):
             with open(obj(source) + ".aliased") as handle:
                 undefined.update(handle.read().split())
@@ -1472,8 +1590,11 @@ def main():
         else:
             unknown.append(name)
     # SDK globals that native library ports share with game code.
+    # Upstream names them now (PSDOFSX, POSITION, gDuelEffect_aEntries): any
+    # resident variable the table places, not only a D_8 one; never a function.
     for name in native_undefined - game_defined - native_defined:
-        if name.startswith("D_8") and name in addresses:
+        if name in addresses and (name.startswith("D_8") or name in resident_elf and name not in functions and
+                                  not text[0] <= addresses[name] < text[1]):
             pinned[name] = host_address(addresses[name])
     # A ported model module has no ELF: a name its C uses that no table
     # places would be a stub, so it stops the build instead.
@@ -1485,8 +1606,16 @@ def main():
                  "config/pc/model_gate_names.txt): " + ", ".join(unplaced[:20]))
     # Overlay entry points and data live outside the resident image.
     stubs += [name for name in unknown if name in undefined]
+    # Names released SDKs lent code mods that upstream has since renamed or
+    # folded (#520): kept lent for good (config/pc/released_exports.txt), as
+    # an alias of the symbol now at that retail address or pinned there.
+    import released_exports
+    released_aliases, released_pins = released_exports.read(RELEASED_EXPORTS)
+    for name, address in released_pins.items():
+        if name not in game_defined | native_defined | set(pinned):
+            pinned[name] = host_address(address)
     # Some pinned names are functions of a loadable module that the C calls
-    # by name (func_8016AA6C: name entry, in the shared 0x80168000 bank). A
+    # by name (NameEntry_Main: name entry, in the shared 0x80168000 bank). A
     # direct call to a guest address never reaches the indirect-branch
     # thunks, so each of those becomes a host entry that sends its address
     # through their resolver instead, which picks the resident module's
@@ -1506,12 +1635,23 @@ def main():
         if aliases:
             with open(f"{options.build}/aliases.txt", "w") as handle:
                 handle.writelines(f"{PREFIX}{name} {PREFIX}{target}\n" for name, target in sorted(aliases.items()))
+            # One listing of every game object's undefined names, as the
+            # weakening on Linux takes them: an `nm -u` per object (about 550)
+            # cost about a minute of every Windows build. -A puts the object
+            # at the head of each line; C names hold no ':'.
+            undefined = {obj(source): set() for source in game}
+            for line in run([NM, "-A", "-u", *sorted(undefined)]).splitlines():
+                path, _, rest = line.rpartition(":")
+                if path not in undefined:
+                    sys.exit(f"{NM} -A named an object the build does not know: {line}")
+                if rest.split():
+                    undefined[path].add(rest.split()[-1])
             for source in game:
                 # The rename is in place, so the object no longer shows the
                 # names: .aliased keeps them for the next build's alias list
                 # (and so the mod exports), until the object is recompiled.
                 # An object renamed before keeps its earlier names too.
-                hits = {name[len(PREFIX):] for name in run([NM, "-u", obj(source)]).split()} & set(aliases)
+                hits = {name[len(PREFIX):] for name in undefined[obj(source)]} & set(aliases)
                 if hits:
                     if os.path.exists(obj(source) + ".aliased"):
                         with open(obj(source) + ".aliased") as handle:
@@ -1576,11 +1716,17 @@ def main():
                       for kind in ("data", "bss")]
             handle.write(f'    {{"{name}", 0x{bank:08X}u, 0x{identifier:X}u, {", ".join(ranges)}}},\n')
         handle.write(f"}};\nconst unsigned Memories_ModuleCount = {len(shared)};\n")
-    run([CC, *NATIVE_CFLAGS, "-c", f"{options.build}/stubs.c", "-o", f"{options.build}/stubs.o"])
+    run([*COMPILE, *NATIVE_CFLAGS, "-c", f"{options.build}/stubs.c", "-o", f"{options.build}/stubs.o"])
     if A64:
         check_arm_branches([obj(s) for s in game + NATIVE] + [guest_branches])
-    write_mod_exports(options.build, game_defined | native_defined | tentative | set(pinned) | set(branches) | set(stubs),
-                      aliases)
+    lent = game_defined | native_defined | tentative | set(pinned) | set(branches) | set(stubs)
+    # A released name must stay lent: an alias whose symbol this build no
+    # longer has would drop out of the table and fail old mods at load.
+    lost = sorted(f"{name} = {target}" for name, target in released_aliases.items() if target not in lent)
+    if lost:
+        raise SystemExit(f"{RELEASED_EXPORTS}: these symbols are gone, so the released names are not lent:\n  "
+                         + "\n  ".join(lost))
+    write_mod_exports(options.build, lent, {**released_aliases, **aliases})
     version = write_version(options.build, force=not ours)
     output = f"{options.build}/memories-pc"
     if WINDOWS:
@@ -1647,19 +1793,9 @@ def main():
              f"{options.build}/guest_symbols.ld", f"-L{ANDROID_DEPS}/lib", "-lSDL3", f"{ANDROID_DEPS}/lib/libfreetype.a",
              f"{ANDROID_DEPS}/lib/libpng16.a", "-lz", "-lGLESv2", "-llog", "-landroid", "-lm", "-ldl"])
     else:
-        # Mods bind through mod_exports.o, so nothing needs -rdynamic.
-        # FreeType, fontconfig and libpng linked in, so the player needs no
-        # 32-bit copies of them: only libc and the GL driver (or X11 and
-        # ALSA for the x11 backend), which come with the system.
-        fonts = ["-Wl,-Bstatic", "-lfontconfig", "-lfreetype", "-lpng16", "-lbrotlidec", "-lbrotlicommon", "-lbz2",
-                 "-lexpat", "-luuid", "-lz", "-Wl,-Bdynamic"]
-        system = ["-ldl", "-lpthread", "-lrt", *SYSROOT_LINK]   # glibc < 2.34 keeps timers in librt
-        libraries = ["-lm", f"{SDL_BUILD}/libSDL3.a", *fonts, "-lGL", *system]
-        run(["gcc", "-m32", "-no-pie", "-o", output, *build_linux_sysroot.startfiles(),
-             *[f"-Wl,--section-start={name}=0x{address:08X}" for name, address in sorted(fixed.items())],
-             *[obj(s) for s in game + NATIVE],
-             f"{options.build}/stubs.o", guest_branches, f"{options.build}/mod_exports.o", version, f"{options.build}/guest_symbols.ld", *(libraries if options.backend == "sdl"
-               else ["-lm", *fonts, "-lX11", "-lXext", "-lasound", *system]), *build_linux_sysroot.endfiles()])
+        link_linux(options, output, fixed,
+                   [*[obj(s) for s in game + NATIVE], f"{options.build}/stubs.o", guest_branches,
+                    f"{options.build}/mod_exports.o", version, f"{options.build}/guest_symbols.ld"])
     if ANDROID:
         link_android_loader(options.build, output)
     # Code mods: an object per target (build_mod.py), the one for this game
@@ -1669,7 +1805,8 @@ def main():
     # falls back to gcc and stops).
     if A64 and not os.environ.get("MEMORIES_MOD_CC"):
         os.environ["MEMORIES_MOD_CC"] = CC
-    build_mods(options.build, options.release, target="x86_64-windows" if X64 else "aarch64" if A64 else "i386")
+    build_mods(options.build, options.release, target="x86_64-windows" if X64 else "aarch64" if A64 else
+               "x86_64-linux" if LINUX_X64 else "i386")
     copy_languages(options.build, options.release)
     in_game = lambda address: any(start <= address < start + 0x00400000 for start in fixed.values())
     build_id = write_build_identity(options.build, output, lambda kind, address: kind in "Tt" or

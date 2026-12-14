@@ -9,12 +9,12 @@ PATH, and calls this afterwards with the runner's own Python (this script needs
 nothing the launcher fetched). It asserts:
 
 - the objects are there and are what their names say, read from the ELF header:
-  <library>.o 32-bit x86, <library>.x86_64-windows.o x86-64,
-  <library>.aarch64-translated.o AArch64, each a relocatable object, the two
-  64-bit ones with the .memories.abi section that names their target for the
+  <library>.o 32-bit x86, <library>.x86_64-windows.o and
+  <library>.x86_64-linux.o x86-64, <library>.aarch64-translated.o AArch64,
+  each a relocatable object, the 64-bit ones with the .memories.abi section that names their target for the
   game's loader;
 - the Android object is among them exactly when the SDK carries the guest
-  pass, and all three are required then. An SDK without the pass (package.py
+  pass, and all four are required then. An SDK without the pass (package.py
   --no-guest-ir) fails, unless --allow-no-guest-pass says it is a pull
   request's, where the pass is not always built: that run prints a
   ::warning:: that the Android object was not proven. Only llvm-mingw's clang
@@ -30,6 +30,7 @@ import argparse, glob, json, os, struct, sys
 OBJECTS = (
     (".o", 1, 3, False),                        # EM_386
     (".x86_64-windows.o", 2, 62, True),         # EM_X86_64
+    (".x86_64-linux.o", 2, 62, True),
     (".aarch64-translated.o", 2, 183, True),    # EM_AARCH64
 )
 

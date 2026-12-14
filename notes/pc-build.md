@@ -37,7 +37,20 @@ The matching build (`make match`, which needs the MIPS toolchain) is not
 needed: the retail addresses the link pins game variables to are in
 `config/pc/guest_addresses.txt`, which `build_game32.py` rewrites from the
 matching build's ELFs whenever they are present (commit it when it changes;
-a build from the file and one from the ELFs are byte-identical). The game's
+a build from the file and one from the ELFs are byte-identical). Upstream's
+matching build links one `.text` section that also holds the executable's
+data, so the code ends at its `text_TEXT_END` marker (0x800906E0): a name
+past it is data to pin, never a function to stub. Units upstream writes only
+for the MIPS build (the C polygon drivers that `asm_massage.py` rewrites) or
+for another region stay out of the host inventory
+(`build_config.NOT_HOST_UNITS`). A resident variable the port's native code
+names is pinned whatever its name (not only a `D_8` one), never a function.
+Names released SDKs lent code mods are lent for good
+(`config/pc/released_exports.txt`, [modding.md](modding.md), "Later
+releases"). Save states from before the sync are refused with a message
+(`state.c` VERSION 4, the translated backend's STATE_VERSION 0x00040041):
+the game's data moved.
+The game's
 executable, SLUS_014.11, is read out of the disc image
 (`src/pc/platform/game_files.c`); a path on the command line still names a
 separate copy.
@@ -80,6 +93,20 @@ per worktree (`--build tmp/pc/game32-<name>`) still saves the full rebuilds.
 Two builds into one folder at the same time are still not supported (there
 is no lock): they write the same objects, and the one that ends last names
 its checkout in `checkout.txt` whatever the other compiled after it started.
+
+A compiler cache speeds up full rebuilds and other worktrees:
+`MEMORIES_CC_LAUNCHER=ccache python3 tools/pc/build_game32.py` puts it in
+front of the game's C compiles (its units, `stubs.c`, `mod_exports.c`,
+`version.c`, `guest_branches.c`; not the mods, the compiler gate, the
+assembler, the link or binutils); unset, the commands are the same as
+without it. The value is split at spaces (a launcher and its options), so
+name a launcher whose path has a space through `PATH` instead. For the CMake tests:
+`-DCMAKE_C_COMPILER_LAUNCHER=ccache`. With ccache's `base_dir` set to a
+folder above the worktrees (and `hash_dir = false`), a worktree at another
+path hits the same entries. On Windows the alias renames read every game
+object's undefined names with one `nm -A -u`, not one `nm` per object: a
+rebuild with nothing to compile went from 268 s to 134 s (x64, on this
+project's Windows machine).
 
 ### Mod objects (`tmp/pc/mod-build`)
 
@@ -409,15 +436,37 @@ Japanese buttons does not exchange, and a tap shorter than a frame counts
 once. Hidden, it draws nothing and takes no touch. `MEMORIES_SDL_SCRIPT`'s
 `tap:x:y`, `fdown:x:y` and `fup:x:y` put a finger there, which is how both
 layouts and the top row were checked in a window.
+
+**Edit touch layout** (View > Touch controls) moves and resizes the buttons
+over the game, which pauses under it (its clock stops, and comes back as it
+was). A finger on a button drags it, two pinch the selected one (the mouse's left
+button is a finger too), and a row
+placed where it covers the fewest buttons has **Done** (keep), **Cancel** (as it was when the
+edit began), **Reset** (this style and orientation's own layout), **-** and
+**+** (a step smaller or larger). Enter is Done, Escape or Android's Back is
+Cancel, R resets, + and - resize. Each button, style and orientation keeps
+one int (`TouchPad_LayoutWord`): 0 untouched, else 1 + cx (10 bits), cy (10
+bits) and size (9 bits), cx and cy the middle in thousandths of the window's
+width and height and the size a percent of the button's own (50 to 250). The
+D-pad is one piece, and the face buttons' too (what takes a touch grows with
+them); a place that another screen does not have is moved to the nearest one
+on it. The words are kept as named settings,
+`touch_<style>_<l|p>_<button>`, only for the ones set, read at the start and
+written at Done. The edit is of one orientation: the window losing its
+focus, being turned over or a menu opening ends it with Cancel.
+
 While a menu, a notice or a bar drawn over the picture is up, the pad
 steps aside (`TouchPad_Block`: it draws nothing, takes no touch and lets
 go of what it held), so their rows and buttons are the finger's; it is
 decided once per event pump, after all of its events, since SDL delivers a
 tap as finger events and mouse events made of them. The mouse SDL makes of
 a finger does not hover: its moves reach the menu only while the finger is
-down (a drag), so its last place never keeps the bar shown, and a tap at
-the top of the screen shows a hidden bar under it. Where the window is
-always the whole screen (`Platform_HasWindowModes` 0, an Android app) the
+down (a drag), so its last place never keeps the bar shown, and a tap on
+a menu's title at the top of the screen shows a hidden bar under it
+(`Menu_BarItemAt`); a tap on the bar's empty part shows nothing, and the
+menu does not take it (before, the bar showed for two frames and hid
+again, issue #556). Where the window is always the whole screen
+(`Platform_HasWindowModes` 0, an Android app) the
 bar is drawn over the picture instead of pushing it down. Where the system
 gives the density (Android), a button is 48 to 80 dp wide (13% of the
 short side otherwise, and never above 16% of it; with Simple, nor so big
@@ -560,7 +609,9 @@ forty) and `MEMORIES_DEBUG_STARCHIPS=N` (the balance, as Set StarChips puts
 it, capped at 999999 or a mod's `limits`), all once a save is live
 ([More cards](more-cards.md)),
 `MEMORIES_NO_AUDIO=1`, `MEMORIES_DUMP_AUDIO=path` (raw s16le stereo 44.1 kHz
-instead of a device),
+instead of a device), `MEMORIES_DUMP_REVERB=path` (with the reverb on, each
+frame's reverb input and output as four s16le words, and `path.txt` the mode,
+depth and enable changes by frame; see [Reverb](#reverb)),
 `MEMORIES_TEST_EXEC_GUEST=1` (guest RAM mapped executable, as without DEP,
 to check that the branch thunks carry every guest call; see "How it works";
 not in release builds),
@@ -602,6 +653,86 @@ attack), not from the mixer. Before that, two sounds keyed within one mix
 period could land on the same voice and the first never played, which
 showed as missing sound effects at 200% and above; `MEMORIES_TRACE=spu`
 logs "replaces a key-on not yet mixed" whenever it still happens.
+
+### Reverb
+
+Every one of the game's 60 songs turns the SPU's reverb on: the sequence sets
+its mode at tick 4 and its depth at tick 6 through NRPNs (`func_8004ACE4`;
+Studio C in 41 songs, Studio B in 12, Hall in 4, Space in 3; depth controller
+30-75, 23-59 %), and CC 91 or the instrument's flag routes the music voices
+(0-19) to it (`func_8004ADE8`). Sound effects and CD/XA stay dry. The port
+mixed none of it until the reverb unit (`src/pc/audio/spu_reverb.c`), which
+is psx-spx's "SPU Reverb Formula" with its 39-tap half-rate resampling FIR.
+
+- **LIBSPU** (`sdk/libspu.c`) keeps the retail library's state:
+  `SpuSetReverbModeParam` and `SpuSetReverbModeType` as `func_80075DE0` and
+  `func_80077FF0` do them. Setting a mode loads its preset and work area and
+  zeroes both depths, whatever the same call asks for (so the start-up's
+  "Studio A at full depth" is Studio A at depth 0); Echo and Delay take the
+  delay time and feedback. The presets and work-area bases are the exe's
+  `D_80093148` and `D_80093118`, copied; `pc_spu_reverb_exe` compares them
+  with the disc's exe, and `pc_spu_reverb` with psx-spx's tables: all ten
+  match, but mode 0, whose addresses are 0 in the exe and 1 in psx-spx's
+  "Reverb off". The getters answer as before.
+- **The mixer** (`audio/spu.c`) sums the voices in the reverb mask after
+  their volumes into the unit, frame by frame, and adds its output to the
+  music bus before the bus and master volumes. A mod's music mute drops the
+  send and the tail dies away. What LIBSPU sets reaches the mixer as single
+  words it takes up at its next call (the setters run in the interrupt
+  handlers; on a device the mixer is another thread), and a call of any size
+  carries the half-rate phase, the filters' histories and the buffer address
+  on, so 1-, 44-, 45- and 256-frame calls give one stream.
+- **The work area** is the unit's own, not sound RAM, and it is zeroed when a
+  mode is set. That differs from the console on purpose: the game never
+  clears its work area (`SPU_REV_MODE_CLEAR_WA`), and each song's sample
+  bank ends at or just below its mode's work area, so on hardware a song may
+  start with a moment of the last song's tail or of stale memory.
+- **Save states:** the chunks `spu-reverb` (the unit, its work area and the
+  staged words) and `libspu-reverb` (the library's mode, delay, feedback and
+  depth), apart from `spu` and `libspu`, whose layouts are unchanged. A
+  state from before them has neither; the load then resets the unit and
+  sets the mode and depth the sound driver cached for the song
+  (`D_8009B458` +0x844 and +0x845, `libspu_driver.c`), and says so on
+  stderr. That cache is not cleared at a song change, so a state saved
+  between two songs comes back with the previous song's reverb until the
+  next song sets its own. That covers the desktop builds. On the translated
+  arm64 builds (Android, macOS arm64) a state from before the reverb is
+  refused instead ("invalid ARM64 region layout"), since the reverb adds
+  native globals and the region table checks every one, as it does for any
+  build that adds some. The chunk carries the whole work area, about 98 KB a
+  state, even with the reverb off.
+- **Audio > Reverb** (`audio_reverb`, `MEMORIES_AUDIO_REVERB`) turns it off:
+  the mixer then skips the unit altogether, and the output is byte for byte
+  the port's before it (`MEMORIES_DUMP_AUDIO` of a replay matches master's).
+  Turned back on, it starts from silence.
+
+Where psx-spx leaves a choice open, `spu_reverb.h` says what is done
+(rounding, where values saturate, the all-pass stage's second read, which
+frames run a step, the master enable). A second model, written in Python
+from psx-spx's text and a statement of those choices by another agent that
+never saw this C, gives the same samples for ten seconds of every mode's impulse response and for a
+song's reverb input dumped with `MEMORIES_DUMP_REVERB`. Neither has been
+compared with a console or an emulator recording yet, so the choices
+themselves are unchecked: the two agree on the code, not on the hardware.
+
+Measured from the impulse responses at full depth (time from the loudest
+50 ms to 60 dB below it; output energy over input energy): Room 0.95 s,
+-5.0 dB; Studio A 1.15 s, -0.5 dB; Studio B 1.35 s, -2.1 dB; Studio C
+2.95 s, -1.4 dB; Hall 2.45 s, -3.4 dB; Space 5.1 s, +0.2 dB; Pipe 1.55 s,
++4.1 dB; Echo repeats for about 9 s and Delay is one echo at 0.7 s. The
+songs' depths (23-59 %) scale that by -12.7 to -4.6 dB. The integer
+rounding (floor) leaves a few modes a DC level of 1-2 LSB once the tail has
+died; it is far below hearing. Cost: Spu_Mix with 16 looping voices rose
+from 178 to 228 ns a frame on this PC's i686 build (+28 %); off, 190 ns
+(the loop is inlined twice, with the reverb and without). Galaxy A22
+(simpleperf cpu-clock, a duel with its music, 30 s, 2026-11-25):
+the mixer 3.7-3.9 % of the app on master (`Spu_Mix`; audio thread
+4.2-4.5 %); with the reverb 6.0 % (`Spu_Mix` 3.2, `SpuReverb_Frame` with
+the step inlined into it 1.8-1.9, and `envelope` 0.6 and `decode_block`
+0.4, which the loop's second copy no longer inlines; audio thread
+6.5-6.6 %), about +2.2 points; off, 4.3 % (audio thread 4.9 %, one run).
+No VBlank missed in any of the runs, and the audio callbacks found the
+stream as often empty as on master. It is on by default on Android too.
 
 ### MIPS-only effects
 
@@ -1039,7 +1170,7 @@ include from outside the overlays, `src/game`, `src/psyq`, `src/types.h`,
 `src/port_ptr.h`, `src/pc/overlays/model_stale_locals.h` and the forced
 `src/pc/compat/pgxp_game.h`, computed from the includes, and the texture
 packing's sources `src/game/model_texture_upload.c` and
-`src/game/func_80059A50.c`, since the gaps after a header are labelled
+`src/game/model_scene_runtime.c` (`ModelTexture_PackPageClutCopy`), since the gaps after a header are labelled
 `unread` because of the fields it reads); the lines also record the check
 compiler's version, reported when another one runs, not a failure.
 `model_gate.py mod-migrate` gives each changed span word its label in the
@@ -1379,6 +1510,7 @@ under it:
 | `saves/*.mcr`, `*.mcd`, `*.gme`, `*.mcs`, ... | memory card files to import, renamed `*.imported` once imported (see "Saves") |
 | `states/slot1.state` ... | save states (`MEMORIES_STATE_DIR`) |
 | `screenshots/` | F12 and **File > Screenshot** (`MEMORIES_SCREENSHOT_DIR`) |
+| `exports/`, `imports/`, `backups/` | the saves transfer: an exported progress file, an import staged for the next start, and the progress an import replaced (**File > Export saves...** and **Import saves...**, "Moving your progress to another phone or PC" below) |
 | `mods/` | mods the player installed (`notes/modding.md`) |
 | `mods-folder.txt` | the path of a mods folder the player chose, read but never written to (`MEMORIES_MODS_FOLDER` names another for one run; `notes/modding.md`, "Your own mods folder") |
 | `mod-data/<id>/` | whatever a mod stores, the only place one may write |
@@ -1441,6 +1573,59 @@ folder access's notification on every launch and looks like ransomware to
 antivirus heuristics. Help > System info opens `system-info.txt` before it
 reads the facts, so what it shows answers the question when nothing had been
 saved yet.
+
+### Moving your progress to another phone or PC
+
+A player's progress is a handful of files in the user directory, which on a
+phone sits under `Android/data/<package>/files` -- a folder no file manager
+opens since Android 11. So the game moves it itself: **File > Export
+saves...** writes the saved progress as one file, and **File > Import
+saves...** takes one back. (`src/pc/saves/save_transfer.c` and its test
+`pc_save_transfer`.)
+
+The progress is what `paths.h` lists (`Paths_ProgressName`): the save slots
+`saves/slotNN.sav`, what they keep beside them (`cards/`, `packs/`,
+`duelists/`, `decks/`, `tower/`, one file per save or per slot token), the
+memory cards `memcard1.mcd` and `memcard2.mcd`, and each mod's
+`mod-data/<id>/` folder, which may hold progress of its own. Nothing else
+travels: not the settings, the controls, the save states, the screenshots,
+the disc image, the cache, or the mods themselves.
+
+The file is a `.yfmsaves` zip: `saves.txt`, a manifest (the format number,
+the mods applied, and each file's SHA-256 and size), and the files under
+`progress/`. A file may come from anywhere, so an import checks all of it
+before it touches anything: the hardened zip reader of the mods import (no
+name that leaves its folder, no link, sizes and CRCs), at most 2000 entries,
+64 MB unpacked and 16 MB a file, only the progress names (a mod-data id of
+letters, digits, `_` and `-`), and every checksum as the manifest says. A
+damaged slot travels as it is, as the slot menu shows it. The files are
+unpacked into `imports/staged/`, the question says which saves they are, and
+`imports/pending.txt` is written when the player agrees; nothing of the
+progress is changed yet.
+
+The next start applies it, before anything reads the saves: every progress
+name (the import's or not) moves to `backups/<stamp>/`, each staged one
+moves into place, and the marker goes last. It only rolls forward, so a
+crash or a power cut anywhere leaves either the old set (backed up) or the
+new one, never a mix: on the next start, a name still staged is the old one
+(backed up), and one no longer staged is in place already (never backed up
+again). A move the system refuses for rights (a folder another app made) is
+retried after `Paths_RenewFolder`, as a save's is. When the first move of all
+fails nothing was changed, and the import is dropped; when a later one does,
+the game starts, a notice says so, and the next start goes on. The three newest backup
+folders are kept, as are the three newest files in `exports/`.
+
+Only what is saved goes into an export: progress since the last save is not
+in the file, and the question says so. An import replaces the progress at
+the next start, so the game restarts when the player agrees. The notice after
+it says where the old progress is, and which of the file's mods are not on
+here (their cards are missing until they are).
+
+On Android an export is offered with **Share** (the system's share sheet,
+`ReportProvider` serving `exports/` only -- never `backups/` or `imports/`)
+and **Save to Downloads**; an import opens the system's document picker, and
+the file is copied into `imports/` on a thread of its own before it is read.
+On a desktop both are the system's file dialogs.
 
 ### Settings: the stored value and the one the game sees (`platform/settings.c`)
 
@@ -1544,10 +1729,10 @@ move, Enter activates, Esc closes (with no menu open it is Exit game, asking fir
 | Menu | Items |
 |---|---|
 | File | Save/load state, slots 1-4, screenshot, reload settings, confirm before quitting, exit |
-| Audio | Master/music/SFX sliders, mute and focus-loss mute, Gaussian (console) or cubic (sharper) voice interpolation (`audio_interpolation`) |
+| Audio | Master/music/SFX sliders, mute and focus-loss mute, Gaussian (console) or cubic (sharper) voice interpolation (`audio_interpolation`), Reverb (`audio_reverb`, see [Reverb](#reverb)), Campaign music in Free Duel (`campaign_duel_music`: a duel from the Free Duel grid plays the opponent's campaign song, [notes/bgm-frontend-commands.md](bgm-frontend-commands.md#the-campaigns-duel-song-by-opponent)) |
 | Video | Window scale and Menu size submenus, window mode, scaling/aspect/filter/VSync choices |
 | View | Fusion helper (`fusion_helper`, [notes/fusion-helper.md](fusion-helper.md)), Card passwords, Library: show every card, Free Duel progress (see [View > Free Duel progress](#view--free-duel-progress)); Duel rank submenu: Off, Rank, Rank and score (`rank_meter` 0/1/2, see [Duel rank](#duel-rank)); Opponent's name for COM; Japanese buttons |
-| Game | Game speed and Frame rate submenus, Card drops, Deck slots, card browsing, Restart game |
+| Game | Game speed and Frame rate submenus, Card drops, Deck slots, card browsing, Skip the intro movie (`skip_intro`, as a mod's: the title at once, and no intro when it is left alone), Restart game |
 | Mods | opens the mods window, which lists every mod found in `mods/` beside the executable, in the player's mods folder if they chose one, and in the user directory (`notes/modding.md`) |
 | Debug | HUD levels, pause/step, frame and VRAM dumps |
 | Trace | Live frames, disc, SPU, input and state log-channel switches |
@@ -2188,12 +2373,30 @@ settings that are off at their defaults:
 
 While every effect is at its default, the pass is not used, and the picture
 is drawn by the fixed-function quad exactly as before. The SDL_Render
-fallback (no OpenGL) has no pass, and neither has the OpenGL ES path
-(Android, below): where it does not run, Video > Color, CRT scanlines,
+fallback (no OpenGL) has no pass: there Video > Color, CRT scanlines,
 Reduce flashes and Sharp bilinear are dimmed with the reason beside them
-("not on Android yet", "needs OpenGL"), and xBR, the OpenGL picture's at
-2x and up there, says "needs Internal 2x" at 1x (`Menu_SetPresentPass`,
-from `use_gl`). On a phone (2400x1080) with Integer scaling, Internal 4x
+("needs desktop OpenGL", "needs OpenGL ES 3": `Menu_SetPresentPass`).
+
+**On OpenGL ES 3 (Android, below)** the same programs run in the context
+SDL's renderer draws in: `es_show_filtered` (`sdl.c`) flushes the renderer,
+clears the window and draws the picture into it through the pass, and the
+renderer then draws the menu over it. No texture or copy is added, and with
+every effect off nothing of it runs. The source is `es_shown`, or at
+Internal 1x the software GPU's pixels in a texture of its own, red and blue
+exchanged by its swizzle. A sampler object sets the filter, since SDL
+remembers the one it set on its texture. `present_pass.c` picks the profile
+when it starts (`PresentPass_InitCore`, `PresentPass_InitEs`): GLSL 1.20 and
+fixed function, 1.50 on macOS, 3.00 ES; the last two share a vertex buffer.
+The flash level is kept in `GL_RGB10_A2` there, the most bits ES 3.0 can
+draw into. xBR is not part of it: over the whole screen it took the A22 to
+21 frames a second, so at 1x its row says "needs Internal 2x", as before.
+Checked (2026-12-12), `MEMORIES_GLES=1` against desktop GL on Mesa, at 1x, 2x
+and 4x: at most 24 pixels of 691,200 differ by more than 2 levels; the same
+after `MEMORIES_TEST_GL_RESET`; over the full-duel replay the biggest rise
+in brightness is 0.42, and 0.26 with Reduce flashes, on both. On the A22
+every effect holds 60 frames a second at Internal 4x.
+
+On a phone (2400x1080) with Integer scaling, Internal 4x
 shows the 1280x960 picture pixel for pixel, so Filtering has nothing to
 filter there; at 1x and 2x, or with Fit to window, Smooth shows.
 
@@ -4309,9 +4512,9 @@ make its textures again without the other. (Wrapping the pass's own
 texture as an SDL texture does not work: SDL's `GLES2_CreateTexture`
 specifies the storage of a texture it is handed, which wipes it.) A
 repaint of the menu over a still frame shows the same texture again.
-`use_gl` stays 0 on this path: the desktop presenter and Video > Color
-(`present_pass.c`, fixed function) are desktop only; their menu rows are
-dimmed there ("Present pass" above). A device without
+`use_gl` stays 0 on this path: the desktop presenter is not used, and the
+effects of `present_pass.c` are drawn in the renderer's context ("Present
+pass" above). A device without
 ES 3 (or a failed context) gets the renderer SDL picks and the software
 picture, as before, and Video > HD text says "needs OpenGL ES 3".
 
@@ -4889,7 +5092,7 @@ had.
 Library opens: every card but the variants, in card order. A cell is then a
 card by `Cards_LibraryEntry(cell)`, and the grid's rows follow
 `Cards_LibraryEntryCount()` in place of the card count
-(`src/game/card_grid.h`). The grid's cursor (`Library_GetGridCursorCardId`),
+(`src/game/library.c`). The grid's cursor (`Library_GetGridCursorCardId`),
 its drawing (`Library_DrawCardGrid`), the panels past the disc's and the
 heading's total ask the same two functions, each in a `MEMORIES_PC` block; the
 retail branches are as they were. With the variants folded and no other card
@@ -4942,9 +5145,45 @@ an entry the row shows (the card itself at first); everything else is in
   variants): `Cards_RowScroll` is called each frame from the pane's input,
   waits (`ROW_PAUSE_START`), moves a letter every `ROW_STEP` frames, waits at
   the end and starts again, and each step makes the page's text boxes again
-  with the name's window from that letter;
+  with the name's window from that letter. Its place in the scroll (the card,
+  the letter, the frames waited) is in a save state (chunk `row-scroll`,
+  `Cards_RowScrollState`): a state saved while a name scrolled loads with the
+  same letter, where before it started over, and an older state without the
+  chunk loads with the scroll reset. The folded chest's row shows a picked
+  variant of an entry (build_deck_fold.c), which only L3/R3 change and the game
+  does not know: its picks are kept too (chunk `deck-fold`, with each
+  workspace's guest address and the next slot, since a slot follows the order
+  the game asks in), so a load shows the card that was on screen; without the
+  chunk a row shows the entry's head;
 - `BuildDeck_ReturnCardToChest` and `BuildDeck_TakeCardFromChest` set the
   entry's row again after every move.
+### Card finishes (foil)
+
+A card's `finish` (`glossy` or `royal`, notes/more-cards.md; `Cards_Finish`) puts
+a shimmer over the card in its big view. `src/pc/cards/card_foil.c` makes it as
+a list of gouraud quads (`CardFoil_Quads`: pure, the same quads for the same
+ticks, tested in `tests/pc/card_foil_test.c`), and `CardPreview_DrawDetailPanel` (the card's
+drawing, in its `MEMORIES_PC` blocks) submits them as `POLY_G4` packets of the
+projected case 4 with the additive semi-transparency rate (the packet attribute
+`0x50000000`, `0x04000000` more when the card turns in 3D). Nothing is drawn
+from a texture. They are submitted first among the card's pieces: the packet
+submitted last is drawn first, so the foil ends up over them all. The clock is
+`Platform_VBlankCount`, the card's colour word's red scales it (a card that
+fades out takes its foil with it), and the card's box and picture's window are
+the frame layout's and art's when a full-bleed style gives them, else retail's
+(140x192, and 102x96 at 19,50).
+
+- glossy: a 6x6 rainbow grid over the picture, and every 270 VBlanks two glints
+  (arms going right-then-down and down-then-right) run from the top-left corner
+  round the card's edge to the bottom-right, with another pair round the
+  picture's edge: a narrow bright band over a soft wide one, with a fading tail;
+- royal: a 6x8 grid of colours turning round the card's middle, and, for 170 of
+  every 260 VBlanks, the shards (a jittered 5x7 grid cut in triangles) that a
+  band running to the bottom-right lights in rainbow colours.
+
+The game's 32-bit build has no stack probe (the `_alloca` stub is an
+`outside_resident_image` one), so a game function's frame must stay under a page:
+the quads are a static buffer.
 
 ### Card passwords (View)
 
@@ -5245,7 +5484,10 @@ bit-identical. How (details in `src/pc/guest/state.h`):
   pack bought twice from one state, loaded in place in between, dealt
   other cards; a state without the chunk loads as before, with the seed
   left as it is), and the mods' own rand seed (chunk `mod-rng`, the one
-  sequence `mod_libc.c` gives every mod). A chunk whose layout changed is
+  sequence `mod_libc.c` gives every mod), the cards whose art went out last
+  (chunk `card-art-shown`), the Build Deck cursor row's scroll (chunk
+  `row-scroll`, cards.h) and the folded chest's picks (`deck-fold`,
+  build_deck_fold.h). A chunk whose layout changed is
   reported and skipped, leaving that subsystem as it is. Nothing native is
   stored by address; timers, the disc file, the window and the audio device
   belong to the process. The exception is text the port compiles (a
@@ -5376,7 +5618,7 @@ bit-identical. How (details in `src/pc/guest/state.h`):
 
 The port does not use memory cards for saving. Every load and save the game
 asks for goes through `MemCardDialog_Request` / `MemCardDialog_Poll`
-(`src/game/mem_card_dialog_runtime.c`); under `MEMORIES_PC` those hand the
+(`src/game/mem_card.c`); under `MEMORIES_PC` those hand the
 request to the save slot menu (`src/pc/saves/save_menu.c`) instead of the
 card dialog. The menu is drawn in the overlay (`debug/hud.c` calls
 `SaveMenu_Draw`), is driven by the game pad (Cross picks, Circle backs out,
@@ -5462,6 +5704,17 @@ copy's progress outside the traded card data. Each slot replacement is
 atomic, and when the second write fails the first slot is put back as it
 was, so the trade happens to both saves or to neither.
 
+**Deleting a save** (issue #581): in the Save game list, Triangle on a slot asks
+"Delete this save?", with No chosen. The slot marked (current) is refused, as
+it is the game in play, and an empty one only buzzes; a damaged one can go.
+The file is not erased: it is renamed to `saves/deleted/slotNN-<n>.sav`, `n`
+going up with every delete, and the 10 newest are kept, so a save deleted by
+mistake is put back by copying it to `saves/slotNN.sav`. What is kept
+under its token (`packs/`, `tower/`, its part of `cards/`) stays as long as the
+copy does (`SaveSlots_ProgressTokens`); a new save has a new token and reads
+none of it. An export of the saves takes `saves/deleted` along, and a
+replay deletes only its own copies, as it plays on folders of its own.
+
 The first time the saves are used, the save on each old memory card image
 (`memcard1.mcd`, `memcard2.mcd`) is copied into slot 1 and 2, never over a
 slot that is already there. `saves/.cards-imported` marks that done; a card
@@ -5471,7 +5724,7 @@ The first time the `saves` folder is created, the game's save
 (`BASLUS-01411-YUGIOH`) on `memcard1.mcd` and `memcard2.mcd` is copied into
 slots 1 and 2. The card images are only read. `pc_save_slots` tests the slot
 files and the import. `pc_save_menu` covers save/load/cancel, overwrite
-defaults, pair selection, trade validation and backup consistency. The
+and delete defaults, pair selection, trade validation and backup consistency. The
 menu's own state is a save-state chunk (`save-menu`), so a state taken with
 the menu open resumes in it; each poll supplies the current build's
 integrity callback, including after loading a state in a fresh process.
@@ -5540,7 +5793,7 @@ Native pieces (all under `src/pc/`):
 | LIBGPU | `sdk/libgpu.c` | Environments, `DrawOTag` through `Memories_GpuCollect`, image transfers. `DrawOTag` snapshots the list and it is rasterized at `DrawSync` or before the next VRAM access, where the hardware would have finished it. Drawing inside `DrawOTag` put ~8 ms between `VSync` and `Input_UpdatePads`; whenever a second VBlank got in there the pad code published each press twice (two cursor steps, two sounds). `DrawSync` also runs what the cooperative clock owes, so a frame's overrun is counted before `Graphics_SyncFrame` reads the game's VBlank counter (see "VSync(0)" under the clock) |
 | LIBGS | `sdk/libgs.c` | Ported from the resident assembly against the library's guest globals (`GsDRAWENV` `0x800FE048`, `GsDISPENV` `0x800FE0A8`, ...): graph init, display-buffer swap, OT clear/sort, `GsSortSprite`/`FastSprite`/`FlipSprite`/`Poly`/`BoxFill` |
 | LIBDS/LIBCD | `sdk/libds.c` | ISO9660 lookup and sector delivery from the disc image on the VBlank tick (8 sectors per tick; faster than hardware). Resolved LBAs equal `disc_layout.json`. XA "play" only advances the head |
-| SPU | `audio/spu.c`, `sdk/libspu.c`, `platform/audio_alsa.c` | 24 ADPCM voices, hardware ADSR, pitch, volumes, Gaussian interpolation, CD/XA input, mixed on an ALSA thread at 44.1 kHz. The menu's output volume is a separate gain the mixer walks to its target over about 36 ms, because stepping it mid-waveform is an audible click and dragging the slider made a burst of them. No reverb, noise, sweeps or pitch modulation. Key on/off cross threads as atomic bit sets (a key-off after a still-pending key-on is applied after it); no locks where a signal handler runs. `SpuSetVoiceAttr` follows the decompiled library (`tmp/port-research/psyz/decomp/src/libspu/sr_sv.c`): pitch, then sample note, then note, so a note overrides a pitch in the same call, with the library's integer note-to-pitch; ADSR modes are written only with their rates. The sound-effect voice sends mask `0xFFFF` with pitch `0x1000` and note `0x2400` against sample note `0x3C00`; applying the pitch last played every effect two octaves high. `pc_spu_mix` (`tests/pc/spu_mix_test.c`; `test_native.py` on macOS) holds the mixer to two SHA-256 digests over ten minutes of a seeded register schedule: each call's output, envelopes and key status, and every 16th call's `spu` chunk; the second pass restarts from a state, then saves, scrambles, loads and saves again mid-stream and requires the same bytes. The digests are the same on GCC and Clang, x86-64, i386 and arm64; spu.c is built with `-fwrapv` there as in the game, whose master-volume product wraps when two dozen loud voices overflow it |
+| SPU | `audio/spu.c`, `sdk/libspu.c`, `platform/audio_alsa.c` | 24 ADPCM voices, hardware ADSR, pitch, volumes, Gaussian interpolation, CD/XA input, mixed on an ALSA thread at 44.1 kHz. The menu's output volume is a separate gain the mixer walks to its target over about 36 ms, because stepping it mid-waveform is an audible click and dragging the slider made a burst of them. The reverb is psx-spx's (see [Reverb](#reverb)); no noise, sweeps or pitch modulation. Key on/off cross threads as atomic bit sets (a key-off after a still-pending key-on is applied after it); no locks where a signal handler runs. `SpuSetVoiceAttr` follows the decompiled library (`tmp/port-research/psyz/decomp/src/libspu/sr_sv.c`): pitch, then sample note, then note, so a note overrides a pitch in the same call, with the library's integer note-to-pitch; ADSR modes are written only with their rates. The sound-effect voice sends mask `0xFFFF` with pitch `0x1000` and note `0x2400` against sample note `0x3C00`; applying the pitch last played every effect two octaves high. `pc_spu_mix` (`tests/pc/spu_mix_test.c`; `test_native.py` on macOS) holds the mixer to two SHA-256 digests over ten minutes of a seeded register schedule: each call's output, envelopes and key status, and every 16th call's `spu` chunk; the second pass restarts from a state, then saves, scrambles, loads and saves again mid-stream and requires the same bytes. The digests are the same on GCC and Clang, x86-64, i386 and arm64; spu.c is built with `-fwrapv` there as in the game, whose master-volume product wraps when two dozen loud voices overflow it |
 | Modules | `guest/modules.c`, `MODULES` in `tools/pc/build_game32.py` | Modules built for the shared `0x80168000` bank are all linked in. Clashing symbols become `<module>__<name>`, their variables move to `ovl_<module>_data/bss` and are restored from a startup copy when the module's first sector lands on the bank (`CdGetSector` reports loader writes), and guest-address calls are resolved against the identifier word at the start of the loaded image. Data the module's C leaves undefined is pinned to the guest addresses the loader fills. Linked so far: `password` (`0x15`, also name entry) |
 | Interrupts | `sdk/libetc.c`, `platform/x11.c` | A 1 kHz `SIGALRM` drives VBlank (59.94 Hz), root counter 2 (the sequencer: `SetRCnt` without the system-clock flag selects sysclk/8, so `0xE000` is 73.8 Hz), disc delivery and MDEC completion. Critical sections defer them |
 | XA/STR/MDEC | `sdk/libds.c`, `sdk/libpress.c` | XA ADPCM sectors decode into the SPU's CD input; streaming reads run at the drive's real rate (75/150 sectors per second). `St*` assembles STR frames in host slots; `DecDCTvlc2` emits genuine MDEC run-level words (bitstream v2), and the software MDEC fills each `DecDCTout` strip and then runs the game's callback. Floating-point IDCT; 15- and 24-bit output; 24-bit display mode is presented |
@@ -5594,7 +5847,7 @@ address is; say what was read and what was observed working, not just the
 name.
 
 Shared-source guards added for the host compiler (GCC 16):
-`src/game/graphics_frame.h` / `graphics_frame_buffer.h` / `main_init.c` (an
+`src/game/main.h` / `graphics_frame_buffer.h` (an
 array of incomplete type is declared after the layout instead),
 `src/psyq/stdarg.h` (compiler builtins), `src/psyq/inline_c.h` (native GTE
 macros). The build also defines `_LANGUAGE_C`/`LANGUAGE_C`, which the MIPS
@@ -5607,7 +5860,7 @@ conversions.
 python3 tools/pc/package.py        # dist/yfm-redecomp-<date>-<commit>-{windows.zip,windows-x64.zip,linux.tar.gz}
 ```
 
-Builds all three (32-bit Windows, 64-bit Windows, Linux), smoke tests each,
+Builds all four (Windows and Linux, 32-bit and 64-bit), smoke tests each,
 and packs each as a folder a player unpacks
 and runs: the executable, the shipped mods, the mod SDK, this build's symbol
 table, an empty `game/` for their own `.bin`, and `tools/pc/release/README.txt`.
@@ -6072,11 +6325,80 @@ drifted.
   default now packs all three); since M1 below it carries the code mods'
   x86_64-windows objects and the SDK, and `test_package.py` checks the
   x86-64 executable and that each archive's mods have their own target's
-  objects. The release workflow
-  (pc-release.yml) does not build it yet: its Windows job's later steps
-  (the FM Editor, VirusTotal) key on the runner being Windows, so a second
-  Windows entry would need them keyed on the system, and the 64-bit
-  libraries (`tmp/pc/win64-deps`) a cache of their own.
+  objects.
+
+### Shipping the 64-bit Windows game
+
+The release workflow now builds it beside the 32-bit one
+(`.github/workflows/pc-release.yml`, `notes/pc-release.md`):
+
+- **The package job** has a third matrix entry, `windows-x64`, on
+  `windows-2022`. It packs `-windows-x64.zip` through `package.py
+  windows-x64` (the same `--skip-smoke` as the others: a runner has no
+  disc), with a cache of its own for `tmp/pc/tools` (llvm-mingw, where
+  `fetch_tools` puts it) and `tmp/pc/win64-deps` (the same downloads built
+  for x86_64). Its SDK takes the Windows guest pass (`sdk-guest-ir`) and the
+  x86_64-windows export list from `sdk-exports-x64`'s artifact
+  (`tmp/sdk-exports/win64`). The FM Editor is built in the 32-bit Windows
+  entry only (it is one program for both games), and VirusTotal runs in
+  both, on each archive's own `memories-pc.exe`: same file name, another
+  program. Each job uploads only its own archive
+  (`yfm-redecomp-*-<system>.zip`), the editor's going with the 32-bit
+  Windows one.
+- **The 64-bit export job** (`sdk-exports-x64`) builds the game and then
+  runs the checks of it that need no disc: `check_x64_casts.py`,
+  `check_layouts.py --target x86_64-windows`, `test_object_loader.py
+  --target windows-x64` and `test_mods_lifecycle.py --target windows-x64`.
+  The PC workflow (`pc-build.yml`, `core-windows`) runs the two loader
+  tests too, with `build_win32_deps.py --arch x86_64` for their libraries.
+- **The draft release** takes every `yfm-redecomp-*` artifact
+  (`download-artifact` with a pattern and `merge-multiple`), so
+  `-windows-x64.zip` is attached beside `-windows.zip` with no change there.
+- **The two archives' top folders differ** (`yfm-redecomp-<version>` and
+  `-x64`), so unpacking one does not touch the other's folder. Copying one
+  into the other's mixes them (the files of the same name from the copy,
+  the rest from both), but a code mod's objects, named per width, just sit
+  side by side; what fails is the exe with the other width's `SDL3.dll`
+  (`0xc000007b`). Keep each in its own folder.
+
+### 64-bit Linux
+
+```sh
+python3 tools/pc/build_game32.py --target linux-x64   # tmp/pc/linux64/memories-pc
+python3 tools/pc/smoke.py --linux-x64                 # its pictures, mod loader and mods; needs a disc
+```
+
+The same model as the 64-bit Windows game: 4-byte stored pointers through
+`G32`, guest memory at the PlayStation's addresses, the x86-64 assembly (which
+has a System V half for this target) and the cooperative clock only. It needs
+clang 21 or later (GCC has no `__ptr32`; the build checks the compiler first)
+with `llvm-objcopy` and its siblings: the ones on PATH, or the official LLVM
+21.1.8 archive, 2 GB, fetched the first time.
+Its libraries are Debian 11's amd64 ones, fetched the first time into
+`tmp/pc/linux64-sysroot` with SDL3 built against them
+(`build_linux_sysroot.py --arch amd64`), as the 32-bit game's are. So it runs on
+other people's Linux: it asks only for glibc 2.29 or later and the system's
+`libGL.so.1`, and for no 32-bit library. Releases carry it as
+`-linux-x64.tar.gz` (`package.py linux-x64`).
+
+What differs from 64-bit Windows:
+
+- **Addresses.** The game's sections are at the 32-bit Linux game's fixed
+  addresses (0x01000000 and up) and the port's from 0x08000000. Code is
+  compiled `-fpie` and linked `-no-pie`: RIP-relative addresses reach guest
+  RAM at 0x80000000 from there, where the signed 32-bit ones of `-fno-pie` do
+  not (the link fails with "relocation truncated"). Code mods are compiled the
+  same way, for the same reason.
+- **Faults.** A null-pointer access of the game is moved to kernel RAM by
+  changing the register and running the one instruction with the trap flag
+  (`on_fault`, `on_step64` in `image.c`); the view of low RAM it goes to is
+  mapped with `MAP_32BIT`, since the address must fit a 4-byte pointer.
+- **Save states** name their system "Linux x64": they hold x86-64 stack
+  frames, so a 32-bit state does not load here, nor the other way round.
+- **Code mods** are `<library>.x86_64-linux.o`, built by
+  `build_mod.py` with the others. A code mod made before this target has no
+  such object: it stays off, with the reason beside it in Game > Mods. Data
+  mods and Lua scripts work as they are.
 
 **Mod SDK M1 (2026-10-05): code mods on 64-bit Windows.** A code mod is an
 object per target (`notes/modding.md`, "Code mods"): `build_mod.py` builds
@@ -6271,6 +6593,10 @@ adb install -r tmp/pc/android-x86/memories-x86.apk
   package is `br.com.gasparjs.yfm` in this fork (the official app's is `org.yfmredecomp.game`; the Java classes keep that package); the activity is SDL's own
   `SDLActivity`. Our own Java is each `src/pc/platform/android/*.java`,
   compiled with SDL's.
+- **Icon.** `src/pc/platform/android/res`, which `aapt2` compiles into the APK.
+  `tools/pc/android/make_icon.py <picture>` makes its files from one square
+  picture, whose subject has to stay in the middle 60 percent: Android 8 and
+  later show the middle two thirds, cut to the phone's shape.
 - `--target android-armeabi-v7a` is refused: 32-bit ARM was removed.
 
 **The disc image.** On the first run the game finds no image and shows its
@@ -6280,7 +6606,10 @@ reaches (Downloads, an SD card, a cloud drive), with no adb and no root.
 Any document is offered (the system knows no type for a `.bin`); the chosen
 one is checked where it is (`SLUS_014.11` on a raw image, as `game_files.c`
 checks) before anything is copied, and a file that is not the disc gets the
-desktop's "Unable to use this ROM" and the welcome box again. A good image
+desktop's "Unable to use this ROM" and the welcome box again. Another
+region's disc is named in that refusal ("This is the European disc (English,
+SLES-03947). The game needs the USA disc, SLUS-01411."), by the executable in
+its ISO root (`GameFiles_OtherRegion`). A good image
 is copied into the app's external files folder, `game/rpg-yfm.bin` under
 `/sdcard/Android/data/org.yfmredecomp.game/files/` (this fork's app:
 `br.com.gasparjs.yfm`), since the right to read
@@ -6565,7 +6894,13 @@ launch, let it crash, remove the line, launch again; `adb shell ls
   crash monitor (it re-executes the program) and the update check, restarts
   the game through a small activity of its own (`Platform_RestartGame`,
   below), asks SDL for landscape, a fullscreen (immersive) window
-  and Back for the game, and runs the port's `main`. It has the disc picker
+  and Back for the game, and runs the port's `main`. Once the window is
+  made, the system bars' backgrounds go transparent
+  (`Android_ClearSystemBars`, `SystemBars.java`): the activity's theme,
+  `Theme.NoTitleBar.Fullscreen`, has the window paint the hidden status
+  bar's background in black, and a device that keeps its inset (an AYN
+  Thor, Android 13) showed a 55 px strip over the picture and the menu bar
+  (issue #466). It has the disc picker
   (`Platform_SelectDisc`) and says what a failed guest mapping means
   (`Platform_GuestMemoryHelp`: the step that failed, from
   `Memories_GuestMapError` in `image.c`, such as the address range that
@@ -6580,9 +6915,9 @@ launch, let it crash, remove the line, launch again; `adb shell ls
 - `src/pc/compat/android/`: `android_compat.h`, force-included in every
   native unit (below-API fallbacks, no system headers), and a header-only
   `fontconfig/fontconfig.h` answering the port's few fontconfig calls with
-  `/system/fonts`. `src/pc/render/gl_desktop_none.c` replaces
-  `present_pass.c`: desktop GL's fixed function does not exist in GLES and
-  is never reached there.
+  `/system/fonts`. `src/pc/render/gl_desktop_none.c` completes the link:
+  desktop GL's fixed function does not exist in GLES and is never reached
+  there.
 - In the SDL backend (`sdl.c`), under `SDL_PLATFORM_ANDROID`: Back closes
   a menu or answers a notice as Esc does, closes the deck slot screen, and
   otherwise asks "Quit the game?" with Quit, Menu (opens the first menu: the
@@ -6599,8 +6934,8 @@ launch, let it crash, remove the line, launch again; `adb shell ls
   picture when it shows (where the window is always the whole screen,
   `bar_overlays`), so the picture and the touch controls never move: MENU on
   the touch controls opens it (Simple's opens its Game menu, and STATES its
-  File menu), as do a tap at the top of the screen and Back's Menu. The
-  mouse SDL makes of a finger does not hover: before, its
+  File menu), as do a tap on a menu's title at the top of the screen and
+  Back's Menu. The mouse SDL makes of a finger does not hover: before, its
   last place (0,0 at start, the top after a tap on the bar) kept the bar
   shown for good, and its move to a tap opened the menu that the press then
   closed. Everything else there is the desktop's.
@@ -6717,6 +7052,10 @@ untouched: with a mouse every path is the old one, pixel for pixel.
   be a plain `<mods>/<name>`, never a link ([Mod
   manager](mods-window.md)). Nothing in it is Android-specific code:
   `ModsWindow_SetImport` is what turns the button on.
+- **Moving your saves** File > Export saves... and Import saves... ("Moving
+  your progress to another phone or PC" above): an export is offered with
+  Share and Save to Downloads; an import's document is copied into
+  `imports/` on a thread of its own, checked, and applied by a restart.
 - **HD pack...** In the Mods panel's top bar, left of Save: downloads the
   latest release's HD pack (`yfm-redecomp-hd-mod-<tag>.zip`) from GitHub and
   installs it through the importer, off, as an import ([Mod
@@ -6980,8 +7319,7 @@ Paused on 2026-09-29 until the 64-bit (relocatable guest) work is done.
   Controls... are panels inside the window (above).
 - **Restart:** done through `Restart.java` (above); the crash monitor,
   which re-executes the program, stays off.
-- Video > Color (the present pass, desktop GL's fixed function) and no
-  update check. Internal 2x and 4x, HD text and PGXP are drawn by the GPU
+- No update check. Internal 2x and 4x, HD text and PGXP are drawn by the GPU
   on OpenGL ES 3 ("OpenGL ES 3 (Android)"); a phone without ES 3 keeps the
   software picture, which is slow above 1x.
 - Android TV: out of scope (no document picker there; M3's notes on the TV
@@ -7192,6 +7530,21 @@ or 0xC0000000 starts the game all the same.
   (0x9FF00000) go that way, as on macOS; before, on Android they were raw
   fixed mappings that the runtime did not know, so a held range broke the
   translations and the interpreter stack. Linux's own flag value is kept.
+  Such a mapping is in a state (`MEMORIES_REGION_MAPPING`), and a load in a
+  process that had not mapped it makes it there; the code mod that held it
+  (3D Monsters' model arenas, 0x90000000 up) has no variables in the state
+  and maps it again after its reset. The load offers each mapping it made
+  that way (`GuestRuntime_OfferMapping`), and the first fixed request of
+  the same address and length, readable and writable, takes it
+  (`GuestRuntime_ClaimMapping`) with the state's bytes in it, as a load in
+  the process that made it leaves them, so a play from here sees what its
+  recording saw.
+  The offer goes with the mapping's region (an unmap, or a later load
+  that frees it), and a second request or another length is refused, so
+  a clash still fails with `EEXIST`. Before, the
+  mod got `EEXIST` and drew no monster ("no arena at 0x90000000"), and a
+  play from here recorded with a 3D monster on the field was out of step
+  on Android (issue #567).
 - **Unlowered units** (`build_arm64.py` `UNLOWERED`: `audio/spu.c`), in
   both arm64 translated builds, Android and macOS. The guest pass lowers
   every access of a port unit through `GuestRuntime_ResolveData`, which a

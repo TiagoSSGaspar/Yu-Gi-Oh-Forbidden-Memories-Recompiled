@@ -28,7 +28,7 @@
 #include "psyq/libgte.h"
 #include "psyq/libgpu.h"
 #include "psyq/libgs.h"
-#include "game/view_state.h"
+#include "game/view_state_orbit.h"
 #include "game/ordering_tables.h"
 #include "game/model.h"
 #include "pc/mods/modapi.h"
@@ -49,7 +49,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-extern MATRIX D_800FE148; /* GsWSMATRIX: GsSetRefView2's world-screen matrix */
+extern MATRIX gGraphics_LightSourceMatrix; /* GsWSMATRIX: GsSetRefView2's world-screen matrix */
 extern u8 gDuel_bTerrain;  /* 0 the plain board, 1 the Forest, ... */
 
 typedef struct {
@@ -375,8 +375,8 @@ static int grown(int k)
  * turn switch and would otherwise look through a trunk. */
 static void sight(void)
 {
-    long long ex = D_800F2848.view.vpx, ez = D_800F2848.view.vpz, dx = D_800F2848.view.vrx - ex,
-              dz = D_800F2848.view.vrz - ez, length2 = dx * dx + dz * dz;
+    long long ex = gViewState_Current.view.vpx, ez = gViewState_Current.view.vpz, dx = gViewState_Current.view.vrx - ex,
+              dz = gViewState_Current.view.vrz - ez, length2 = dx * dx + dz * dz;
     int k;
     for (k = 1; k <= mesh.objects; k++) {
         long long ox = mesh.ox[k] - ex, oz = mesh.oz[k] - ez, t, px, pz, d;
@@ -454,11 +454,11 @@ static long long view_h, edge_side, edge_top, edge_bottom, eye_x, eye_y, eye_z;
 
 static void view_begin(void)
 {
-    const MATRIX *m = &D_800FE148;   /* the eye the picture is projected from: -R^T t */
+    const MATRIX *m = &gGraphics_LightSourceMatrix;   /* the eye the picture is projected from: -R^T t */
     eye_x = -((long long)m->m[0][0] * m->t[0] + (long long)m->m[1][0] * m->t[1] + (long long)m->m[2][0] * m->t[2]) / 4096;
     eye_y = -((long long)m->m[0][1] * m->t[0] + (long long)m->m[1][1] * m->t[1] + (long long)m->m[2][1] * m->t[2]) / 4096;
     eye_z = -((long long)m->m[0][2] * m->t[0] + (long long)m->m[1][2] * m->t[1] + (long long)m->m[2][2] * m->t[2]) / 4096;
-    int h = D_800F2848.projection, w = CENTRE_X + MARGIN_X, t = CENTRE_Y + MARGIN_Y, b = SCREEN_H - CENTRE_Y + MARGIN_Y;
+    int h = gViewState_Current.projection, w = CENTRE_X + MARGIN_X, t = CENTRE_Y + MARGIN_Y, b = SCREEN_H - CENTRE_Y + MARGIN_Y;
     view_h = h;
     edge_side = isqrt(h * h + w * w);
     edge_top = isqrt(h * h + t * t);
@@ -469,7 +469,7 @@ static void view_begin(void)
  * eye nor wholly past one of the picture's edges (with their margins). */
 static int in_view(int x, int y, int z, int r)
 {
-    const MATRIX *m = &D_800FE148;
+    const MATRIX *m = &gGraphics_LightSourceMatrix;
     long long vx = ((m->m[0][0] * (long long)x + m->m[0][1] * y + m->m[0][2] * z) >> 12) + m->t[0];
     long long vy = ((m->m[1][0] * (long long)x + m->m[1][1] * y + m->m[1][2] * z) >> 12) + m->t[1];
     long long vz = ((m->m[2][0] * (long long)x + m->m[2][1] * y + m->m[2][2] * z) >> 12) + m->t[2];
@@ -631,7 +631,7 @@ static void emit_ground(const TerrainQuad *q, int sign, int splits)
 
 static void draw_mesh(int sign)
 {
-    GsOT *back = D_800E9D90[3], *middle = D_800E9D90[2];
+    GsOT *back = gGraphics_apOrderingTables[3], *middle = gGraphics_apOrderingTables[2];
     int back_entry = (1 << back->length) - 1, middle_last = (1 << middle->length) - 1;
     int i, j;
 
@@ -676,7 +676,7 @@ static void draw_mesh(int sign)
  * sorted with the cards, so it sweeps over the board too. */
 static void draw_ring(int radius, int ground_y)
 {
-    GsOT *middle = D_800E9D90[2];
+    GsOT *middle = gGraphics_apOrderingTables[2];
     int middle_last = (1 << middle->length) - 1, i, j;
     int strength = clampi(level < 400 ? level * FULL / 400 : (FULL - level) * FULL / 700, 0, FULL);
     TerrainQuad q;
@@ -738,7 +738,7 @@ static void draw_posts(int sign)
             prim.g0 = (u8)(z == 0 ? 255 : 40);
             prim.b0 = (u8)(z > 0 ? 255 : 40);
             setXY4(&prim, a.sx, a.sy, b.sx, b.sy, c.sx, c.sy, d.sx, d.sy);
-            GsSortPoly(&prim, D_800E9D90[2], 1);
+            GsSortPoly(&prim, gGraphics_apOrderingTables[2], 1);
         }
     }
 }
@@ -777,8 +777,8 @@ void Terrain_Draw(void)
     drawn_before = 1;
     last_drawn = clock_frames;
 
-    if (shown < 0 || (level == 0 && !tunable("debug", 0)) || D_800F2C40[2].field_E1F == 0 ||
-        D_800F2848.field_04 >= tunable("pitch", 4096)) {
+    if (shown < 0 || (level == 0 && !tunable("debug", 0)) || gModel_aSlots[2].is_active == 0 ||
+        gViewState_Current.orbit_angle >= tunable("pitch", 4096)) {
         return;
     }
     if (!page_in_bank(BASE_PAGE, ATLAS_BASE) ||
@@ -786,10 +786,10 @@ void Terrain_Draw(void)
         return;
     }
 
-    GsSetRefView2(&D_800F2848.view);
-    SetGeomScreen(D_800F2848.projection);
+    GsSetRefView2(&gViewState_Current.view);
+    SetGeomScreen(gViewState_Current.projection);
     SetGeomOffset(0xA0, 0x6C);
-    GsSetLsMatrix(&D_800FE148);
+    GsSetLsMatrix(&gGraphics_LightSourceMatrix);
     sign = front_sign();
     if (sign) {
         if (level > 0) {
@@ -806,6 +806,6 @@ void Terrain_Draw(void)
     if (said++ % 600 == 0) {
         say("drawing the %s, level %d, pitch %d: %d quads tried, %d unprojected, %d from behind, %d off screen; "
             "%d objects and %d ground drawn, %d left out unseen\n", SCENERIES[shown].name, level,
-            D_800F2848.field_04, n_tried, n_unprojected, n_back, n_off, n_objects, n_ground, n_culled);
+            gViewState_Current.orbit_angle, n_tried, n_unprojected, n_back, n_off, n_objects, n_ground, n_culled);
     }
 }

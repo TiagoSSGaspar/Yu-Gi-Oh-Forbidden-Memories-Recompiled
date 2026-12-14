@@ -41,6 +41,36 @@ int Hm_KeepValue(HmCard c)
     return 800;
 }
 
+static int enemy_perm_immune(const HmBoard *b, int own_slot, int enemy_slot)
+{
+    if (b->enemy[enemy_slot].flags & HM_IMMUNE) return 1;
+    if (own_slot >= 0 && (b->enemy_immune[enemy_slot] & (1u << own_slot))) return 1;
+    return 0;
+}
+static int enemy_immune(const HmBoard *b, int own_slot, int enemy_slot, int hits)
+{
+    if (enemy_perm_immune(b, own_slot, enemy_slot)) return 1;
+    return hits < b->enemy_shields[enemy_slot];
+}
+static int own_pierces(const HmBoard *b, int own_slot, int enemy_slot)
+{
+    if (b->own[own_slot].flags & HM_PIERCE) return 1;
+    return (b->own_pierce[own_slot] & (1u << enemy_slot)) != 0;
+}
+static int own_perm_immune(const HmBoard *b, HmCard c, int own_slot, int enemy_slot)
+{
+    if (c.flags & HM_IMMUNE) return 1;
+    if (own_slot >= 0 && enemy_slot >= 0 && (b->own_immune[own_slot] & (1u << enemy_slot))) return 1;
+    return 0;
+}
+static int enemy_pierces(const HmBoard *b, int enemy_slot, HmCard c, int own_slot)
+{
+    (void)c;
+    if (b->enemy[enemy_slot].flags & HM_PIERCE) return 1;
+    if (own_slot >= 0 && (b->enemy_pierce[enemy_slot] & (1u << own_slot))) return 1;
+    return 0;
+}
+
 /* Hidden cards arrive redacted (id=-1), with no secret identity or stats,
  * and are taken as 1800 ATK; so is a monster the opponent may still play
  * (`unknown`). Enemies in `dead` are gone by then. */
@@ -50,21 +80,41 @@ static int threat_edge(const HmBoard *b, int e, HmCard c, int defense)
 {
     return c.zone >= 1 && c.zone <= 5 ? b->hit[e][c.zone - 1][defense != 0] : 0;
 }
-static int threat(const HmBoard *b, HmCard c, int defense, unsigned dead, int unknown)
+static int threat_slot(const HmBoard *b, HmCard c, int own_slot, int defense, unsigned dead, int unknown)
 {
-    int loss = 0, i, diff;
+    int loss = 0, i, diff, breakers = 0;
+    int shields = own_slot >= 0 ? b->own_shields[own_slot] : 0;
     if (b->enemy_pinned) return 0;
+    if (shields > 0 && !(c.flags & HM_IMMUNE)) {
+        for (i = 0; i < 5; i++) if (b->enemy[i].id && !(dead & (1u << i))) {
+            HmCard e = b->enemy[i];
+            int power = e.id < 0 ? HM_UNSEEN : e.attack + Hm_StarBonus(e.star, c.star) + threat_edge(b, i, c, defense);
+            if (power > (defense ? c.defense : c.attack) && !own_perm_immune(b, c, own_slot, i))
+                breakers++;
+        }
+        if (unknown && HM_UNSEEN > (defense ? c.defense : c.attack))
+            breakers++;
+    }
     for (i = 0; i < 5; i++) if (b->enemy[i].id && !(dead & (1u << i))) {
         HmCard e = b->enemy[i];
         int power = e.id < 0 ? HM_UNSEEN : e.attack + Hm_StarBonus(e.star, c.star) + threat_edge(b, i, c, defense);
         diff = power - (defense ? c.defense : c.attack);
-        if (diff > 0) loss = max(loss, (defense ? 0 : diff) + value(c) / 2);
+        if (diff > 0) {
+            int pierce = e.id > 0 && enemy_pierces(b, i, c, own_slot);
+            int dmg = (defense && !pierce) ? 0 : diff;
+            int immune = own_perm_immune(b, c, own_slot, i) || (shields > 0 && breakers <= shields);
+            loss = max(loss, dmg + (immune ? 0 : value(c) / 2));
+        }
     }
     diff = HM_UNSEEN - (defense ? c.defense : c.attack);
-    if (unknown && diff > 0) loss = max(loss, (defense ? 0 : diff) + value(c) / 2);
+    if (unknown && diff > 0) {
+        int immune = (c.flags & HM_IMMUNE) || (shields > 0 && breakers <= shields);
+        loss = max(loss, (defense ? 0 : diff) + (immune ? 0 : value(c) / 2));
+    }
     return loss;
 }
-static int safety(const HmBoard *b, HmCard c, int defense) { return threat(b, c, defense, 0, 0); }
+static int safety_slot(const HmBoard *b, int slot, int defense) { return threat_slot(b, b->own[slot], slot, defense, 0, 0); }
+static int safety(const HmBoard *b, HmCard c, int defense) { return threat_slot(b, c, -1, defense, 0, 0); }
 
 /* Own `c`'s battle edge attacking enemy `e` in its position (HmBoard.edge). */
 static int attack_edge(const HmBoard *b, HmCard c, int e)
@@ -116,8 +166,13 @@ int Hm_ChooseStar(const HmBoard *b, const HmOptions *o, HmCard c, int pinned)
             int defends = (e.flags & HM_DEFENSE) != 0;
             int diff = c.attack + Hm_StarBonus(current.star, e.star) -
                 (defends ? e.defense : e.attack) + attack_edge(b, c, i);
-            if (diff > 0 && (!wall_only || (!defends && diff >= b->enemy_lp)))
-                score = max(score, (defends ? 0 : diff * 4) + value(e) + 400 - up);
+            if (diff > 0) {
+                int immune = (e.flags & HM_IMMUNE) || b->enemy_shields[i] > 0;
+                int damage = !defends || (c.flags & HM_PIERCE) ? diff : 0;
+                int removed = immune ? 0 : value(e) + 400;
+                if ((damage > 0 || removed > 0) && (!wall_only || damage >= b->enemy_lp))
+                    score = max(score, damage * 4 + removed - up);
+            }
         }
         if (score > best) { best = score; answer = choice; }
     }
@@ -134,9 +189,10 @@ typedef struct {
 
 /* An attacker stays in attack position through the opponent's turn: what
  * that costs over the safer stance it could otherwise take. */
-static int exposed(const HmBoard *b, HmCard a, unsigned dead)
+static int exposed(const HmBoard *b, int slot, unsigned dead)
 {
-    return max(0, threat(b, a, 0, dead, 1) - threat(b, a, 1, dead, 1));
+    HmCard a = b->own[slot];
+    return max(0, threat_slot(b, a, slot, 0, dead, 1) - threat_slot(b, a, slot, 1, dead, 1));
 }
 /* A trade that takes the last monster, one that would otherwise hold
  * (in defense against no more ATK than its DEF, or in attack against less
@@ -159,7 +215,7 @@ static int emptied(const HmBoard *b, int attacker, unsigned dead, unsigned targe
     return most;
 }
 
-static int attack_options(AttackSearch *s, unsigned used, unsigned dead, Attack *out)
+static int attack_options(AttackSearch *s, unsigned used, unsigned dead, unsigned hits, Attack *out)
 {
     int i, j, n = 0, targets = 0;
     for (j = 0; j < 5; j++) if (s->b->enemy[j].id && !(dead & (1u << j))) targets++;
@@ -171,7 +227,7 @@ static int attack_options(AttackSearch *s, unsigned used, unsigned dead, Attack 
         if (!targets) {
             /* A 0 ATK attack changes nothing and would tie any sequence. */
             if (a.attack > 0)
-                out[n++] = (Attack){i, -1, a.attack, 0, 0, a.attack * 4 - exposed(s->b, a, dead), 0, walled};
+                out[n++] = (Attack){i, -1, a.attack, 0, 0, a.attack * 4 - exposed(s->b, i, dead), 0, walled};
             continue;
         }
         for (j = 0; j < 5; j++) {
@@ -197,45 +253,97 @@ static int attack_options(AttackSearch *s, unsigned used, unsigned dead, Attack 
                     int odds = min(100, a.attack * 100 / (2 * HM_UNSEEN));
                     if (a.attack < 2000 - s->o->blind_risk * 20) continue;
                     move.gain = odds * (HM_UNSEEN + 400) / 100 * s->o->blind_risk / 50 -
-                        max(0, HM_UNSEEN - a.attack) - exposed(s->b, a, dead);
+                        max(0, HM_UNSEEN - a.attack) - exposed(s->b, i, dead);
                 } else {
                     if (a.attack < 3000 - s->o->blind_risk * 20) continue;
-                    move.gain = 100 + s->o->blind_risk * 3 - exposed(s->b, a, dead);
+                    move.gain = 100 + s->o->blind_risk * 3 - exposed(s->b, i, dead);
                 }
             } else {
-                diff = a.attack + Hm_StarBonus(a.star, e.star) -
-                    ((e.flags & HM_DEFENSE) ? e.defense : e.attack) + attack_edge(s->b, a, j);
-                if (diff < 0 || (diff == 0 && ((e.flags & HM_DEFENSE) || !s->o->trades))) continue;
-                move.damage = (e.flags & HM_DEFENSE) ? 0 : diff;
-                move.removed = value(e) + 400;
-                move.lost = diff == 0 ? value(a) + 400 + emptied(s->b, i, dead, 1u << j) :
-                    exposed(s->b, a, dead | (1u << j));
-                move.gain = move.damage * 4 + move.removed - move.lost;
+                int hits_j = (int)((hits >> (j * 3)) & 7u);
+                int def_pos = (e.flags & HM_DEFENSE) != 0;
+                int e_imm = enemy_immune(s->b, i, j, hits_j);
+                /* Only "always" saves an attacker: the shields and the "attacked_by" ones are a defender's. */
+                int a_imm = (a.flags & HM_IMMUNE) != 0;
+                int pierce = own_pierces(s->b, i, j);
+                int kills, lost = 0;
+                diff = a.attack + Hm_StarBonus(a.star, e.star) - (def_pos ? e.defense : e.attack) +
+                    attack_edge(s->b, a, j);
+                if (diff < 0 || (diff == 0 && (def_pos || e_imm || (!s->o->trades && !a_imm)))) continue;
+                kills = (def_pos ? diff > 0 : diff >= 0) && !e_imm;
+                /* A battle that destroys both: the winner is lost as in a trade. */
+                if ((a.flags | e.flags) & (HM_DOOM | HM_DOOM_SPARE)) {
+                    int all = ((a.flags | e.flags) & HM_DOOM) != 0;
+                    if (all || !e_imm) kills = 1;
+                    lost = all || !a_imm;
+                }
+                move.damage = def_pos ? (pierce ? diff : 0) : diff;
+                if (!kills && move.damage <= 0) {
+                    /* A 0-damage hit on an immune monster is only worthwhile when it strips
+                     * an N-hit shield and enough unused attackers remain to finish it this turn,
+                     * OR if the shield is persistent (copy/duel) and persistent_shield_attacks is enabled. */
+                    int shields = s->b->enemy_shields[j];
+                    int need = shields - hits_j + 1, avail = 0, k;
+                    int is_persistent = s->b->enemy_shield_reset[j] != HM_RESET_TURN;
+                    if (enemy_perm_immune(s->b, i, j) || shields <= hits_j) continue;
+                    for (k = 0; k < 5; k++) {
+                        HmCard c = s->b->own[k];
+                        int d;
+                        if (!monster(c) || (c.flags & HM_USED) || (used & (1u << k))) continue;
+                        if (enemy_perm_immune(s->b, k, j)) continue;
+                        d = c.attack + Hm_StarBonus(c.star, e.star) - (def_pos ? e.defense : e.attack) +
+                            attack_edge(s->b, c, j);
+                        if (d > 0 || (d == 0 && !def_pos &&
+                            (s->o->trades || (c.flags & HM_IMMUNE))))
+                            avail++;
+                    }
+                    if (avail < need) {
+                        /* Cannot finish this monster in the current turn. */
+                        if (!is_persistent || !s->o->persistent_shield_attacks) continue;
+                        /* When chipping persistent shields across turns, only attack if
+                         * the attacker takes zero recoil damage (diff >= 0, checked above).
+                         * Award high-priority progress gain (+500 minus risk) to wear down the shield. */
+                    }
+                    move.removed = 0;
+                    move.lost = exposed(s->b, i, avail < need ? dead : dead | (1u << j));   /* chipped, it stays */
+                    move.gain = (avail < need) ? (500 - move.lost) : (-move.lost);
+                } else {
+                    unsigned next_dead = kills ? (dead | (1u << j)) : dead;
+                    move.removed = kills ? value(e) + 400 : 0;
+                    move.lost = (lost || (diff == 0 && !a_imm)) ? value(a) + 400 + emptied(s->b, i, dead, kills ? (1u << j) : 0) :
+                        exposed(s->b, i, next_dead);
+                    move.gain = move.damage * 4 + move.removed - move.lost;
+                }
             }
             out[n++] = move;
         }
     }
-    /* Stable best-first ordering; economical attacker breaks ties. */
+    /* Stable best-first ordering; a multi-hit target already in progress comes
+     * first so bounded continuation search finishes breaking its shield, and
+     * an economical attacker breaks ties. */
     for (i = 1; i < n; i++) {
         Attack v = out[i];
+        int v_prog = v.t >= 0 && ((hits >> (v.t * 3)) & 7u) > 0;
         j = i;
-        while (j && (out[j-1].gain < v.gain ||
-               (out[j-1].gain == v.gain && s->b->own[out[j-1].a].attack > s->b->own[v.a].attack))) {
-            out[j] = out[j-1]; j--;
+        while (j) {
+            int j_prog = out[j-1].t >= 0 && ((hits >> (out[j-1].t * 3)) & 7u) > 0;
+            if (v_prog > j_prog || (v_prog == j_prog && (out[j-1].gain < v.gain ||
+                (out[j-1].gain == v.gain && s->b->own[out[j-1].a].attack > s->b->own[v.a].attack)))) {
+                out[j] = out[j-1]; j--;
+            } else break;
         }
         out[j] = v;
     }
     return n;
 }
 
-static void attack_search(AttackSearch *s, unsigned used, unsigned dead,
+static void attack_search(AttackSearch *s, unsigned used, unsigned dead, unsigned hits,
                           int damage, int score, int depth, Attack first, int walled)
 {
     Attack moves[25];
     int n, i;
     if (s->nodes >= s->o->budget) return;
     s->nodes++;
-    n = attack_options(s, used, dead, moves);
+    n = attack_options(s, used, dead, hits, moves);
     /* All root alternatives, up to three promising continuations per node. */
     if (depth) n = min(n, 3);
     for (i = 0; i < n; i++) {
@@ -243,8 +351,10 @@ static void attack_search(AttackSearch *s, unsigned used, unsigned dead,
         int next_damage = damage + m.damage, wins = next_damage >= s->b->enemy_lp;
         int next_score = score + m.gain;
         int ranked = next_score + (wins ? HM_WIN : 0);
-        /* A wall's attack counts only in a sequence that wins the duel. */
-        if ((wins || !(walled || m.walled)) && (ranked > s->best.score ||
+        /* A wall's attack counts only in a sequence that wins the duel; a move that gains nothing (a hit on an
+         * immune monster) never does. */
+        if ((m.damage > 0 || m.removed > 0 || m.uncertain || m.gain > 0) &&
+            (wins || !(walled || m.walled)) && (ranked > s->best.score ||
             (ranked == s->best.score && ranked > 0 &&
             s->best.selection[9] && s->b->own[root.a].attack <
             s->b->own[s->best.selection[9]-1].attack))) {
@@ -254,7 +364,8 @@ static void attack_search(AttackSearch *s, unsigned used, unsigned dead,
             s->best.selection[10] = (unsigned char)(root.t < 0 ? 58 : root.t + 56);
         }
         if (!m.uncertain && depth < 4 && next_damage < s->b->enemy_lp)
-            attack_search(s, used | (1u << m.a), dead | (m.t < 0 ? 0 : 1u << m.t),
+            attack_search(s, used | (1u << m.a), dead | (m.removed ? (1u << m.t) : 0),
+                          hits + (m.t < 0 ? 0 : (1u << (m.t * 3))),
                           next_damage, next_score, depth + 1, root, walled || m.walled);
     }
 }
@@ -263,7 +374,7 @@ static HmDecision attacks(const HmBoard *b, const HmOptions *o)
 {
     AttackSearch s = {b, o, {{0}, 0, 0, 0}, 0};
     Attack first = {0};
-    if (!b->pinned) attack_search(&s, 0, 0, 0, 0, 0, first, 0);
+    if (!b->pinned) attack_search(&s, 0, 0, 0, 0, 0, 0, first, 0);
     s.best.nodes = s.nodes;
     return s.best;
 }
@@ -303,7 +414,7 @@ static int guarded(const HmBoard *b)
     if (b->enemy_pinned) return 0;
     for (i = 0; i < 5; i++) if (monster(b->own[i])) {
         HmCard c = b->own[i];
-        int up = safety(b, c, 0), down = safety(b, c, 1);
+        int up = safety_slot(b, i, 0), down = safety_slot(b, i, 1);
         int held = (c.flags & HM_USED) ? ((c.flags & HM_DEFENSE) ? down : up) : min(up, down);
         loss += held; mine++;
         if (!held) falls = 0;
@@ -452,7 +563,7 @@ HmDecision Hm_PlanField(const HmBoard *b, const HmOptions *o, const HmRules *r,
     if (retail && !o->defense && !o->attacks) { best.result = 3; return best; }
     for (i = 0; i < 5; i++) if (b->own[i].id && !(b->own[i].flags & HM_USED)) {
         HmCard c = b->own[i];
-        int down = safety(b, c, 1), up = safety(b, c, 0);
+        int down = safety_slot(b, i, 1), up = safety_slot(b, i, 0);
         best.result = 2;
         best.selection[9] = i + 1;
         /* Equally safe (nothing visible can attack): the stronger stance,
@@ -499,8 +610,12 @@ static void consider_monster(HandSearch *s, HmCard card, int count, int field)
         HmCard e = s->b->enemy[i];
         int diff = card.attack + Hm_StarBonus(card.star, e.star) -
             ((e.flags & HM_DEFENSE) ? e.defense : e.attack) + attack_edge(s->b, card, i);
-        if (diff > 0) hit = max(hit, value(e) / 2 + ((e.flags & HM_DEFENSE) ? 0 : diff));
-        if (!(e.flags & HM_DEFENSE) && diff >= s->b->enemy_lp) hit = HM_WIN;
+        if (diff > 0) {
+            int immune = (e.flags & HM_IMMUNE) || s->b->enemy_shields[i] > 0;
+            int damage = !(e.flags & HM_DEFENSE) || (card.flags & HM_PIERCE) ? diff : 0;
+            hit = max(hit, (immune ? 0 : value(e) / 2) + damage);
+            if (damage >= s->b->enemy_lp) hit = HM_WIN;
+        }
     }
     if (!occupied(s->b->enemy) && !s->b->pinned) {
         hit = card.attack;

@@ -27,6 +27,9 @@ void Tables_Add(const char *mod, const struct JsonValue *manifest);
  * of the mod's instead of being written out in the manifest. */
 void Tables_AddFrom(const char *mod, const char *directory, const struct JsonValue *manifest);
 void Tables_Clear(void);
+/* Changes at every Tables_Clear and Tables_AddFrom: what a cache of answers
+ * made from these tables keys on (the fusion helper's). */
+unsigned Tables_Generation(void);
 
 /* A fusion rule for these two cards (in either order, or for their retail
  * bases): 1 with its result in *result, which is 0 when the rule forbids
@@ -141,11 +144,15 @@ int Tables_ChestOverflow(unsigned quantity, unsigned *starchips);
  * constant when no mod sets it, so without one nothing changes.
  *
  * The values live in 16-bit fields (DuelCardRecord, AiActiveCard,
- * DuelSideState), so 32767 is as far as ATK, DEF and LP go; the chest is a
- * byte a card (255) and the Free Duel records are halfwords. A value past
- * that is noted in the Mods window and held at the largest the game keeps. */
-#define TABLES_LIMIT_STAT_MAX 32767        /* s16 ATK/DEF */
-#define TABLES_LIMIT_LIFE_POINTS_MAX 32767 /* s16 LP */
+ * DuelSideState), unsigned on the PC (STAT16, LP16 in types.h): the game
+ * never keeps ATK, DEF or LP below zero, so 65535 is as far as they go. The
+ * bonuses beside them (stat_modifier, terrain_modifier) stay signed, so one
+ * is -32767 to 32767. The chest is a byte a card (255) and the Free Duel
+ * records are halfwords. A value past that is noted in the Mods window and
+ * held at the largest the game keeps. */
+#define TABLES_LIMIT_STAT_MAX 65535        /* u16 ATK/DEF (STAT16) */
+#define TABLES_LIMIT_LIFE_POINTS_MAX 65535 /* u16 LP (LP16) */
+#define TABLES_LIMIT_BONUS_MAX 32767       /* s16 stat_modifier, terrain_modifier */
 #define TABLES_LIMIT_CHEST_MAX 255         /* a byte a card in the chest */
 #define TABLES_LIMIT_RECORD_MAX 32767      /* s16 wins and losses */
 #define TABLES_LIMIT_TWO_PLAYER_RECORD_MAX 65535 /* u16 wins and losses on a 2P save */

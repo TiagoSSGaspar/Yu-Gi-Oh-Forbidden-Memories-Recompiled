@@ -13,18 +13,18 @@
 #define RECORD 4          /* the hand's record the placement plays */
 
 u16 gDuel_wSceneStateFlags;
-u8 D_8009B174;
-u8 D_8009B1D5;
-s8 D_8009B360[2] = {-1, 0};
-u16 gInput_wPad1Pressed;
-DisplayObject *D_800E9EF0[7];
-DuelCardRecord D_801A7AD8[DUEL_CARD_RECORD_COUNT];
+u8 gDuel_bSceneSubStep;
+u8 gDuel_bActiveSide;
+s8 gDuel_bSide0ControllerSelector[2] = {-1, 0};
+volatile u16 gInput_awPadPressed[INPUT_PAD_COUNT];
+DisplayObjectWorkSlots gDisplayObject_apWorkSlots;
+DuelCardRecord gDuel_aCardRecords[DUEL_CARD_RECORD_COUNT];
 static DisplayObject card_object;
 static int sounds[16], saved, no_stars = 1, landings;
 
 void SD_SEPlayFull(u32 id) { if (id < 16) sounds[id]++; }
-void DisplayObject_SavePosition(DisplayObjectSnapshot *o) { (void)o; saved++; }
-void DisplayObject_InterpolatePositionCosine(DisplayObjectPosition *o, s32 x, s32 y, s32 t)
+void DisplayObject_SavePosition(DisplayObject *o) { (void)o; saved++; }
+void DisplayObject_InterpolatePositionCosine(DisplayObject *o, s32 x, s32 y, s32 t)
 { (void)o; (void)x; (void)y; (void)t; }
 int NoStars_On(void) { return no_stars; }
 int Moth_Defends(int card_id) { return card_id == COCOON; }
@@ -35,18 +35,18 @@ int Equips_MultiplyPending(void) { return multiply_pending; }
  * asks (1 the star box, 4 straight down); step 3 answered, 4; step 4, the
  * card in its zone: the field. */
 static int entry_step = 4;
-void func_8001B170(void)
+void DuelScene_UpdateCardMove(void)
 {
     landings++;
     if (!(gDuel_wSceneStateFlags & DUEL_SCENE_FLAG_INITIALIZED)) {
         gDuel_wSceneStateFlags |= DUEL_SCENE_FLAG_INITIALIZED;
-        D_8009B174 = (u8)entry_step;
+        gDuel_bSceneSubStep = (u8)entry_step;
         return;
     }
-    if ((D_8009B174 & 0xF) == 2) { D_8009B174 = 3; return; }
-    if ((D_8009B174 & 0xF) == 1) { D_8009B174 = 3; return; }
-    if ((D_8009B174 & 0xF) == 3) { D_8009B174 = 4; return; }
-    if ((D_8009B174 & 0xF) == 4) gDuel_wSceneStateFlags = 5;
+    if ((gDuel_bSceneSubStep & 0xF) == 2) { gDuel_bSceneSubStep = 3; return; }
+    if ((gDuel_bSceneSubStep & 0xF) == 1) { gDuel_bSceneSubStep = 3; return; }
+    if ((gDuel_bSceneSubStep & 0xF) == 3) { gDuel_bSceneSubStep = 4; return; }
+    if ((gDuel_bSceneSubStep & 0xF) == 4) gDuel_wSceneStateFlags = 5;
 }
 
 static int position_setting = 1, applied = 1;
@@ -54,7 +54,7 @@ static int fake_setting(const MemoriesModHost *h, const char *key, int fallback)
 { (void)h; return !strcmp(key, "choose_position") ? position_setting : fallback; }
 static int fake_applied(const MemoriesModHost *h) { (void)h; return applied; }
 static int fake_hook(const MemoriesModHost *h, void *function, void *replacement, void **original)
-{ (void)h; assert(function == (void *)func_8001B170 && replacement == (void *)landing); *original = function; return 1; }
+{ (void)h; assert(function == (void *)DuelScene_UpdateCardMove && replacement == (void *)landing); *original = function; return 1; }
 static char drawn[4][64];
 static int drawn_count;
 static void fake_overlay_size(const MemoriesModHost *h, int *w, int *hh, int *scale)
@@ -76,26 +76,26 @@ static MemoriesMod fake_mod;
 static void place(int side, int card, int face_down, int kind, u16 extra)
 {
     memset(&card_object, 0, sizeof card_object);
-    card_object.field_6A = RECORD;
-    card_object.field_68 = (u8)kind;
-    D_800E9EF0[0] = &card_object;
-    memset(&D_801A7AD8[RECORD], 0, sizeof D_801A7AD8[RECORD]);
-    D_801A7AD8[RECORD].card_id = (s16)card;
-    D_801A7AD8[RECORD].flags = (u16)(DUEL_CARD_FLAG_OCCUPIED | (face_down ? DUEL_CARD_FLAG_FACE_DOWN : 0));
-    D_8009B1D5 = (u8)side;
+    card_object.kind_index.card_record_index = RECORD;
+    card_object.resource_branch_index = (u8)kind;
+    gDisplayObject_apWorkSlots.slots[0] = &card_object;
+    memset(&gDuel_aCardRecords[RECORD], 0, sizeof gDuel_aCardRecords[RECORD]);
+    gDuel_aCardRecords[RECORD].card_id = (s16)card;
+    gDuel_aCardRecords[RECORD].status.f.flags = (u16)(DUEL_CARD_FLAG_OCCUPIED | (face_down ? DUEL_CARD_FLAG_FACE_DOWN : 0));
+    gDuel_bActiveSide = (u8)side;
     gDuel_wSceneStateFlags = (u16)(8 | extra);
-    D_8009B174 = 0;
-    gInput_wPad1Pressed = 0;
+    gDuel_bSceneSubStep = 0;
+    gInput_awPadPressed[0] = 0;
 }
-static int step(void) { return D_8009B174 & 0xF; }
-static int defends(void) { return (D_801A7AD8[RECORD].flags & DUEL_CARD_FLAG_DEFENSE_POSITION) != 0; }
-static u8 angle(void) { return card_object.field_20.b.field_22; }
+static int step(void) { return gDuel_bSceneSubStep & 0xF; }
+static int defends(void) { return (gDuel_aCardRecords[RECORD].status.f.flags & DUEL_CARD_FLAG_DEFENSE_POSITION) != 0; }
+static u8 angle(void) { return card_object.field_20.b.rotation_z; }
 static void frames(int n) { while (n--) landing(); }
-static void press(u16 pad) { gInput_wPad1Pressed = pad; landing(); gInput_wPad1Pressed = 0; }
+static void press(u16 pad) { gInput_awPadPressed[0] = pad; landing(); gInput_awPadPressed[0] = 0; }
 
 int main(void)
 {
-    fake_host.api = 31;
+    fake_host.api = 36;
     fake_host.setting = fake_setting;
     fake_host.applied = fake_applied;
     fake_host.hook = fake_hook;
@@ -159,9 +159,9 @@ int main(void)
      * the turn as before. */
     entry_step = 1;
     place(0, MONSTER, 0, 1, 0);
-    D_801A7AD8[RECORD].flags |= DUEL_CARD_FLAG_USE_GUARDIAN_STAR_2;
+    gDuel_aCardRecords[RECORD].status.f.flags |= DUEL_CARD_FLAG_USE_GUARDIAN_STAR_2;
     landing();
-    assert(step() == STEP_RISE && !(D_801A7AD8[RECORD].flags & DUEL_CARD_FLAG_USE_GUARDIAN_STAR_2));
+    assert(step() == STEP_RISE && !(gDuel_aCardRecords[RECORD].status.f.flags & DUEL_CARD_FLAG_USE_GUARDIAN_STAR_2));
     /* With the stars: the box first (the game's 1, 3), the turn after it. */
     no_stars = 0;
     place(0, MONSTER, 0, 1, 0);
@@ -191,8 +191,8 @@ int main(void)
     /* A card already in the middle (one star, or the star choice the mods
      * pick: the entry's step 4): no rise, the turn at once. */
     place(0, MONSTER, 0, 1, 0);
-    card_object.field_30.h.field_30 = MIDDLE_X;
-    card_object.field_30.h.field_32 = MIDDLE_Y;
+    card_object.xy.h.x = MIDDLE_X;
+    card_object.xy.h.y = MIDDLE_Y;
     saved = 0;
     landing();
     assert(step() == STEP_TURN && !defends() && saved == 0);

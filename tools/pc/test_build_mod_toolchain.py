@@ -169,17 +169,17 @@ class Toolchain(unittest.TestCase):
     def test_last_line_says_what_was_built_and_what_not(self):
         """sdk/build-mod.bat tells the modder to read it: a build that left objects out says so last."""
         self.program("gcc")   # only the 32-bit object can be built
-        self.assertIn("build_mod: built i386; NOT built: x86_64-windows, aarch64-translated (the message above says why)",
+        self.assertIn("build_mod: built i386; NOT built: x86_64-windows, x86_64-linux, aarch64-translated (the message above says why)",
                       self.main_output(self.mod()))
         with mock.patch.object(build_mod, "programs", lambda: (None, True)), \
                 mock.patch.object(build_mod, "find_objcopy", lambda: "llvm-objcopy"), \
                 mock.patch.object(build_mod, "translation_problem", lambda *a, **k: "no guest pass"):
-            self.assertIn("build_mod: built i386, x86_64-windows; NOT built: aarch64-translated", self.main_output(self.mod()))
+            self.assertIn("build_mod: built i386, x86_64-windows, x86_64-linux; NOT built: aarch64-translated", self.main_output(self.mod()))
             self.assertEqual(self.main_output(self.mod(), "--target", "i386").strip(), "build_mod: built i386")
         with mock.patch.object(build_mod, "programs", lambda: (None, True)), \
                 mock.patch.object(build_mod, "find_objcopy", lambda: "llvm-objcopy"), \
                 mock.patch.object(build_mod, "translation_problem", lambda *a, **k: None):
-            self.assertEqual(self.main_output(self.mod()).strip(), "build_mod: built i386, x86_64-windows, aarch64-translated")
+            self.assertEqual(self.main_output(self.mod()).strip(), "build_mod: built i386, x86_64-windows, x86_64-linux, aarch64-translated")
 
     def test_asked_for_a_64bit_target(self):
         self.program("gcc")   # the 32-bit object could be built; the one asked for cannot

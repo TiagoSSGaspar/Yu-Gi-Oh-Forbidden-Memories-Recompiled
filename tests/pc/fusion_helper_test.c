@@ -5,13 +5,13 @@
 #include "../../src/pc/cards/fusion_helper.c"
 #include <assert.h>
 
-u8 D_8009B26C, D_8009B26E, D_8009B174, D_8009B1D5;
-s8 D_8009B360[2];
+u8 gMain_bActiveModeState, gMain_bModeRunnerStep, gDuel_bSceneSubStep, gDuel_bActiveSide;
+s8 gDuel_bSide0ControllerSelector[2];
 u16 gDuel_wSceneStateFlags;
 u8 gDuel_bEffectState, gDuel_bQuitDialogState;
 u16 gDuel_wCardEffectFlags;
-DuelHandSlot D_800EA030[HAND_SIZE];
-DuelCardRecord D_801A7AD8[DUEL_CARD_RECORD_COUNT];
+DuelHandSlot gDuelHand_aSlots[HAND_SIZE];
+DuelCardRecord gDuel_aCardRecords[DUEL_CARD_RECORD_COUNT];
 s32 gDuel_adwCardStats[800];
 
 static int fusion_calls;
@@ -34,6 +34,10 @@ void Tables_EquipBoost(int equip, int monster, int *attack, int *defense)
 int Tables_StatCap(int defense) { (void)defense; return 9999; }
 int Tables_StatCapEither(void) { return 9999; }
 s32 Duel_GetTerrainBoost(s32 type) { (void)type; return 0; }
+/* The helper's cache key reads these (upstream's fusion_helper.c); none changes here. */
+int Fields_Active(void) { return 0; }
+int Tower_DuelRules(void) { return 0; }
+unsigned Tables_Generation(void) { return 0; }
 s32 Duel_CheckFusion(s32 a, s32 b) { return CardRules_Fusion(a, b); }
 s32 Duel_CheckEquip(s32 a, s32 b) { return CardRules_Equip(a, b); }
 void DuelScene_UpdateCardPlacement(void) {}
@@ -65,7 +69,7 @@ static DuelHandSlot extra[5];
 static int hand_count;
 static const void *slot_at(int slot)
 {
-    if (slot < HAND_SIZE) return &D_800EA030[slot];
+    if (slot < HAND_SIZE) return &gDuelHand_aSlots[slot];
     return slot < hand_count ? &extra[slot - HAND_SIZE] : NULL;
 }
 /* Extra hand plays' layout: across the width of five, each card at 14 +
@@ -76,27 +80,27 @@ static void deal(int count)
     int slot;
     memset(objects, 0, sizeof(objects));
     memset(extra, 0, sizeof(extra));
-    memset(D_800EA030, 0, sizeof(D_800EA030));
-    memset(D_801A7AD8, 0, sizeof(D_801A7AD8));
+    memset(gDuelHand_aSlots, 0, sizeof(gDuelHand_aSlots));
+    memset(gDuel_aCardRecords, 0, sizeof(gDuel_aCardRecords));
     hand_count = count;
     for (slot = 0; slot < count; slot++) {
         DuelHandSlot *pick = (DuelHandSlot *)slot_at(slot);
         int record = slot < HAND_SIZE ? slot : DUEL_CARD_SIDE_RECORD_COUNT + slot - HAND_SIZE;
-        objects[slot].field_6A = (u8)record;
-        objects[slot].field_30.h.field_30 = (u16)(14 + 240 * slot / (count - 1));
-        objects[slot].field_30.h.field_32 = 170;
+        objects[slot].kind_index.card_record_index = (u8)record;
+        objects[slot].xy.h.x = (u16)(14 + 240 * slot / (count - 1));
+        objects[slot].xy.h.y = 170;
         pick->object = (u8 *)&objects[slot];
-        D_801A7AD8[record].card_id = (s16)(slot + 1);
-        D_801A7AD8[record].attack = 1000;
-        D_801A7AD8[record].defense = 1000;
-        D_801A7AD8[record].flags = DUEL_CARD_FLAG_OCCUPIED;
+        gDuel_aCardRecords[record].card_id = (s16)(slot + 1);
+        gDuel_aCardRecords[record].attack = 1000;
+        gDuel_aCardRecords[record].defense = 1000;
+        gDuel_aCardRecords[record].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     }
 }
 static void mark(int slot, int order)
 {
     DuelHandSlot *pick = (DuelHandSlot *)slot_at(slot);
-    pick->child = (u8 *)&objects[9];
-    pick->active_09 = (u8)order;
+    pick->order_marker = (u8 *)&objects[9];
+    pick->selection_order = (u8)order;
 }
 static void draw(void)
 {
@@ -110,8 +114,8 @@ static void draw(void)
  * the next card's, so that it is on the part of the card left showing. */
 static void badge_on(const char *number, int slot)
 {
-    int i = find(number), left = screen_x(objects[slot].field_30.h.field_30);
-    int next = screen_x(objects[slot + 1].field_30.h.field_30);
+    int i = find(number), left = screen_x(objects[slot].xy.h.x);
+    int next = screen_x(objects[slot + 1].xy.h.x);
     assert(i >= 0);
     assert(drawn[i].x > left && drawn[i].x < next);
 }
@@ -119,9 +123,9 @@ static void badge_on(const char *number, int slot)
 int main(void)
 {
     FusionHelper_Viewport(0, 0, 640, 480);
-    D_8009B26C = 3; D_8009B26E = 0x81; D_8009B174 = 1;
+    gMain_bActiveModeState = 3; gMain_bModeRunnerStep = 0x81; gDuel_bSceneSubStep = 1;
     gDuel_wSceneStateFlags = 4;
-    D_8009B360[0] = -1;
+    gDuel_bSide0ControllerSelector[0] = -1;
     gDuel_adwCardStats[723 - 1] = 3000 / CARD_STAT_SCALE;
 
     /* The disc's five: cards 1-5 make nothing. */

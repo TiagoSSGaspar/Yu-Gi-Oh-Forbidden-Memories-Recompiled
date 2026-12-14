@@ -71,6 +71,21 @@ int SaveSlots_ReadState(int slot, unsigned char state[SAVE_SLOT_STATE_SIZE], Sav
  * zeros to a whole block, under a new token. Written beside the slot and
  * renamed over it, so a failed write leaves the old save. 0 on success. */
 int SaveSlots_WriteFile(int slot, const unsigned char *image, size_t bytes);
+/* Delete a slot: its file is renamed into saves/deleted/ (kept there, the
+ * SAVE_SLOT_DELETED_COUNT newest only), so the player can put it back by
+ * hand, and the slot is emptied only once that rename worked. A new save in
+ * the slot has a new token, so it inherits nothing of the deleted one's. 0 on
+ * success; -1 with SaveSlots_LastError saying why, and nothing changed. */
+#define SAVE_SLOT_DELETED_COUNT 10
+int SaveSlots_Delete(int slot);
+/* The tokens of the kept copies, the newest first: how many, at most `room`;
+ * -1 when one cannot be read. */
+int SaveSlots_KeptTokens(unsigned *out, int room);
+/* Every token whose progress beside the saves (packs/, tower/, cards/) is
+ * still somebody's: the slots' (0 for one without), then the kept copies'. How
+ * many; -1 when one cannot be read, and then nothing may be forgotten. */
+#define SAVE_SLOT_TOKENS (SAVE_SLOT_COUNT + SAVE_SLOT_DELETED_COUNT)
+int SaveSlots_ProgressTokens(unsigned out[SAVE_SLOT_TOKENS]);
 /* Patch `bytes` at `offset` of an existing slot, the same way; the token
  * stays. */
 int SaveSlots_WriteAt(int slot, long offset, const unsigned char *data, size_t bytes);

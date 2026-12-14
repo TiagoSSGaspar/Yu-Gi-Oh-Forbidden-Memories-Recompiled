@@ -43,8 +43,9 @@ def host_llvm():
 
 # What the pass (host_compiler) is built from in the official Linux x86-64
 # archive is linux_toolchain.json's "parts" (patterns; a * also spans
-# folders): llvm-config, the headers, the static libraries and lld, about
-# 620 MB of its 2 GB; the rest (clang, the other tools) is never unpacked.
+# folders): llvm-config, the headers, the static libraries and lld; and what
+# the 64-bit Linux game is built with (build_game32.py linux_clang): clang,
+# its headers and the object tools. The rest of its 2 GB is never unpacked.
 # The parts are in that file, not here, so that the release workflow's
 # cache of them (keyed by its hash) changes with them.
 # The archive's static libraries are ThinLTO bitcode, not objects (the

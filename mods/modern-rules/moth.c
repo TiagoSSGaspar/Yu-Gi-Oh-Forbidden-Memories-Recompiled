@@ -16,23 +16,34 @@
  * and the field wait for it (Moth_Hold), looking only while nothing is in
  * play: a battle lifts its monsters off their records as it starts. */
 #include "types.h"
-#include "game/duel_apply_card_object_flags.h"
+#include "game/duel_scene.h"
 #include "game/duel_card.h"
 #include "game/duel_card_layout.h"
-#include "game/duel_card_record_lifecycle.h"
-#include "game/duel_deck_card.h"
-#include "game/duel_effect_request.h"
-#include "game/duel_effect_resource_setup.h"
-#include "game/duel_ritual_controller.h"
-#include "game/duel_scene_state.h"
-#include "game/duel_side_state.h"
+#include "game/duel_effect_object_pool.h"
+#include "game/card_preview.h"
+#include "game/ai_script.h"
+#include "game/duel_session_controls.h"
 #include "game/file_transfer.h"
 #include "game/sound.h"
 #include "psyq/libgte.h"
 #include "psyq/libgpu.h"
-#include "unmatched.h"
+#include "game/ai.h"
+#include "game/main.h"
+#include "game/main_mode_state.h"
+#include "game/build_deck.h"
+#include "game/duel_effect_text.h"
+#include "game/text_stream_commands.h"
+#include "game/game_over.h"
+#include "game/mem_card.h"
+#include "game/model.h"
+#include "game/movie_pipeline.h"
+#include "game/display_asset_banks.h"
+#include "game/paired_player_name_glyphs.h"
+#include "game/direct_polygon_renderers.h"
+#include "game/shared_primitive_renderers.h"
 #include "moth.h"
 #include "state.h"
+#include "../extra-hand-plays/game_views.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -52,7 +63,7 @@ static const MemoriesModHost *host;
 static int on(void) { return host->applied(host) && host->setting(host, "moth_evolution", 1); }
 static int larva(int id) { return id == MOTH_PETIT || id == MOTH_LARVAE; }
 static int moth_pair(int a, int b) { return (larva(a) && b == MOTH_COCOON) || (a == MOTH_COCOON && larva(b)); }
-static int held(int r) { return (D_801A7AD8[r].flags & DUEL_CARD_FLAG_OCCUPIED) && D_801A7AD8[r].card_id == S.card[r]; }
+static int held(int r) { return (gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) && gDuel_aCardRecords[r].card_id == S.card[r]; }
 
 static void fusion(MemoriesModEvent *e)
 {
@@ -60,7 +71,7 @@ static void fusion(MemoriesModEvent *e)
     e->result = MOTH_COCOON;
     e->handled = 1;
     if ((gDuel_wSceneStateFlags & SCENE_MASK) == SCENE_PLACEMENT)
-        S.made[D_8009B1D5 & 1] = (u8)(D_800E9FF0[D_8009B1D5 & 1].rank.turns_taken + 1);
+        S.made[gDuel_bActiveSide & 1] = (u8)(gDuel_aSideStates[gDuel_bActiveSide & 1].rank.turns_taken + 1);
 }
 
 /* The cocoons whose records lost them. Destroyed (the record empty) after 4
@@ -71,8 +82,8 @@ static void settle(void)
     int r;
     for (r = 0; r < DUEL_CARD_RECORD_COUNT; r++) {
         if (!S.turns[r] || r == S.evolving || S.due[r] || held(r)) continue;
-        if (!(D_801A7AD8[r].flags & DUEL_CARD_FLAG_OCCUPIED) && S.card[r] == MOTH_COCOON &&
-            S.turns[r] - 1 >= MOTH_GREAT_TURN && D_801A7AD8[r].data) {
+        if (!(gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) && S.card[r] == MOTH_COCOON &&
+            S.turns[r] - 1 >= MOTH_GREAT_TURN && gDuel_aCardRecords[r].data) {
             S.due[r] = MOTH_GREAT;
             continue;
         }
@@ -86,12 +97,12 @@ static void monster(MemoriesModEvent *e)
     if (e->phase != MEMORIES_AFTER || !on() || r < 0 || r >= DUEL_CARD_RECORD_COUNT) return;
     side = r / DUEL_CARD_SIDE_RECORD_COUNT;
     if (e->c == MEMORIES_MONSTER_SUMMON) {
-        if (e->a == MOTH_COCOON && S.made[side] == (u8)(D_800E9FF0[side].rank.turns_taken + 1)) {
+        if (e->a == MOTH_COCOON && S.made[side] == (u8)(gDuel_aSideStates[side].rank.turns_taken + 1)) {
             S.turns[r] = 1;
             S.card[r] = MOTH_COCOON;
             S.due[r] = 0;
-            D_801A7AD8[r].flags |= DUEL_CARD_FLAG_DEFENSE_POSITION;
-            Duel_ApplyCardObjectFlags((DuelCardDisplayObject *)D_801A7AD8[r].object);
+            gDuel_aCardRecords[r].status.f.flags |= DUEL_CARD_FLAG_DEFENSE_POSITION;
+            Duel_ApplyCardObjectFlags(gDuel_aCardRecords[r].object);
         }
         S.made[side] = 0;
     } else if (e->c == MEMORIES_MONSTER_DRAW && S.turns[r] && held(r) && S.card[r] == MOTH_COCOON) {
@@ -104,46 +115,46 @@ static void monster(MemoriesModEvent *e)
  * (DuelEffect_StartRitual, DuelEffect_ApplyRitual): 1 while it goes on. */
 static int evolve(void)
 {
-    DuelCardRecord *card = &D_801A7AD8[(int)S.evolving];
+    DuelCardRecord *card = &gDuel_aCardRecords[(int)S.evolving];
     DuelDeckCardRecord *deck = (DuelDeckCardRecord *)card->data;
     int into = S.due[(int)S.evolving];
     switch (S.step) {
     case 0: {   /* the ritual's light and sound, the new card's picture asked for */
         DuelEffectRequest *request = DuelEffect_CreateRequest(0x12);
         if (request) {
-            request->field_00 = 0xA0;
-            request->field_02 = 0x78;
-            request->field_1A = 1;
+            request->x = 0xA0;
+            request->y = 0x78;
+            request->phase = 1;
         }
         SD_SEPlayFull(2);
-        func_80029164(1, into);
+        CardPreview_RequestResourceTransfer(1, into);
         S.step = 1;
         return 1;
     }
     case 1: {   /* the picture in: into the card's picture block */
         RECT rect;
-        if ((D_8009B0F4_abs & FILE_TRANSFER_REQUEST_BLOCKED_MASK) | D_8009B134_abs) return 1;
+        if ((gFile_dwTransferState & FILE_TRANSFER_REQUEST_BLOCKED_MASK) | gFile_dwCancelRequestState) return 1;
         deck->id = (u16)into;
         card->card_id = (s16)into;
-        /* The picture's source, as the ritual reads it (D_800EA128[20], [21]). */
-        rect.x = D_800EA128[20] + 56;
-        rect.y = D_800EA128[21];
+        /* The picture's source, as the ritual reads it (gCardPreview_Resources[1].src_x and src_y). */
+        rect.x = gCardPreview_Resources[1].src_x + 56;
+        rect.y = gCardPreview_Resources[1].src_y;
         rect.w = 8;
         rect.h = 88;
-        StoreImage(&rect, (u32 *)(D_8018C2D8 + deck->data_block_index * 1408));
+        StoreImage(&rect, gDuel_aCardThumbnailBlocks[deck->data_block_index].words);
         S.step = 2;
         return 1;
     }
     default: {  /* the record remade: face up, in attack, what equips gave the cocoon kept */
-        u16 flags = card->flags;
+        u16 flags = card->status.f.flags;
         s16 stat = card->stat_modifier, defense = card->defense_modifier;
         DuelCard_DeactivateRecord(card);
-        func_80024D34(S.evolving, deck->deck_index);
-        card->flags = (u16)((flags | card->flags | DUEL_CARD_FLAG_OCCUPIED) &
+        Duel_SetupFieldCardFromDeck(S.evolving, deck->deck_index);
+        card->status.f.flags = (u16)((flags | card->status.f.flags | DUEL_CARD_FLAG_OCCUPIED) &
                             ~(DUEL_CARD_FLAG_FACE_DOWN | DUEL_CARD_FLAG_DEFENSE_POSITION));
         card->stat_modifier = stat;
         card->defense_modifier = defense;
-        Duel_ApplyCardObjectFlags((DuelCardDisplayObject *)card->object);
+        Duel_ApplyCardObjectFlags(card->object);
         S.card[(int)S.evolving] = (s16)into;
         S.turns[(int)S.evolving] = 0;   /* nothing comes after either */
         S.due[(int)S.evolving] = 0;
@@ -168,13 +179,13 @@ int Moth_Hold(void)
     return Moth_Hold();
 }
 
-static const char *T(const char *english) { return host->api >= 31 ? host->text(host, english) : english; }
-/* Where a point of the game's picture is on the canvas (API 31), else a 4:3
+static const char *T(const char *english) { return host->api >= 36 ? host->text(host, english) : english; }
+/* Where a point of the game's picture is on the canvas (API 36), else a 4:3
  * picture as tall as the canvas, in its middle. */
 static void picture_point(int x, int y, int *cx, int *cy)
 {
     int width, height, scale;
-    if (host->api >= 31) {
+    if (host->api >= 36) {
         host->picture_point(host, x, y, cx, cy);
         return;
     }
@@ -227,8 +238,8 @@ static unsigned overlay_signature(void)
 
 int Moth_Defends(int card_id)
 {
-    int side = D_8009B1D5 & 1;
-    return on() && card_id == MOTH_COCOON && S.made[side] == (u8)(D_800E9FF0[side].rank.turns_taken + 1);
+    int side = gDuel_bActiveSide & 1;
+    return on() && card_id == MOTH_COCOON && S.made[side] == (u8)(gDuel_aSideStates[side].rank.turns_taken + 1);
 }
 
 int Moth_Install(const MemoriesModHost *from, MemoriesMod *mod)

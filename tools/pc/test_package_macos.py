@@ -22,7 +22,7 @@ LANGUAGES = {f'{name}.txt' for name in ('en-eu', 'fr', 'de', 'it', 'es')}
 # and the port's own words in other languages (src/pc/platform/ui_text.h)
 LANGUAGES |= {f'ui/{path.name}' for path in (ROOT / 'languages/ui').glob('*.json')}
 LICENSES = {'SDL3.txt', 'libpng.txt', 'zlib.txt', 'FreeType.txt'}
-REQUIRED_EXPORTS = {'Duel_DrawFieldCards', 'D_800E9DB0', 'SoftGpu_Bank'}
+REQUIRED_EXPORTS = {'Duel_DrawFieldCards', 'gMain_apFrameServiceCallbacks', 'SoftGpu_Bank'}
 
 
 def mach_uuid(image):

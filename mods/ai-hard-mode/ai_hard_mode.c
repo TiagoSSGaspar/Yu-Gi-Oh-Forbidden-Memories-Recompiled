@@ -3,31 +3,22 @@
 #include "planner.h"
 #define AI_GET_HAND_SIZE_RETURNS_S32 /* Native override serves word-sized callers. */
 #include "game/ai.h"
-#include "game/ai_opponent_data.h"
-#include "game/ai_script_commands.h"
+#include "game/ai_script.h"
 #include "game/duel_card.h"
-#include "game/duel_card_checks.h"
-#include "game/duel_card_state_helpers.h"
-#include "game/duel_deck_card.h"
-#include "game/duel_hand.h"
+#include "game/duel_scene.h"
 #define D_8009B360_AS_SIDE_ARRAY
-#include "game/duel_side_state.h"
 #define DUEL_TERRAIN_SCALAR_IN_DATA
-#include "game/duel_terrain_boost.h"
-#include "game/duel_check_ritual.h"
-#include "game/duel_calc_guardian_star_matchup.h"
+#include "game/duel_effect_object_pool.h"
+#include "game/duel_card_stat_rules.h"
 #define DUEL_PACKAGE_STAGE_RAW_ARENAS
-#include "game/duel_load_package_stage.h"
-#include "game/func_8001B938.h"
-#include "game/func_80018004.h"
-#include "game/display_object_core.h"
+#include "game/display_object_system.h"
 #include "pc/cards/cards.h"
-#include "pc/cards/tables.h"
 #include "pc/cards/monster_effects_duel.h"
+#include "pc/cards/fields.h"
+#include "pc/cards/tables.h"
 #include "pc/mods/modapi.h"
 #include <string.h>
 
-extern unsigned char D_800EAE88[];
 static const MemoriesModHost *host;
 static void *original_init, *original_run, *original_window, *original_swap;
 static void *original_search[5];
@@ -39,9 +30,9 @@ static int setting(const char *key, int fallback, int low, int high)
 }
 static int active(void)
 {
-    return D_8009B1D5 < 2 && D_8009B360[D_8009B1D5] >= 0 &&
+    return gDuel_bActiveSide < 2 && gDuel_bSide0ControllerSelector[gDuel_bActiveSide] >= 0 &&
         gDuel_bOpponentID >= 1 && gDuel_bOpponentID < AI_OPPONENT_COUNT &&
-        (gAiScript_State.script_base == D_801A8000 || gAiScript_State.script_base == D_801A9800);
+        (gAiScript_State.script_base == (u8 *)&gFile_StagingBuffer || gAiScript_State.script_base == gAiScript_abFieldScript);
 }
 static int sees_hidden(void)
 {
@@ -64,24 +55,25 @@ static HmOptions options(void)
     o.blind_risk = setting("blind_risk", 50, 0, 100);
     o.material_cost = setting("material_cost", 150, 0, 1000);
     o.trades = setting("equal_trades", 1, 0, 1);
+    o.persistent_shield_attacks = setting("persistent_shield_attacks", 1, 0, 1);
     o.blind_defense = setting("blind_defense", 1, 0, 1);
     return o;
 }
 static int actual_hand(int side)
 {
     int i, n = 0;
-    for (i = 0; i < 5; i++) n += D_800E9FF0[side].hand[i] >= 0;
+    for (i = 0; i < 5; i++) n += gDuel_aSideStates[side].hand[i] >= 0;
     return n;
 }
 static int available(int side)
 {
-    int h = actual_hand(side), left = 40 - D_800E9FF0[side].deck_draw_cursor;
+    int h = actual_hand(side), left = 40 - gDuel_aSideStates[side].deck_draw_cursor;
     if (left < 0) left = 0;
     if (left > 40) left = 40;
     /* The retail materializer's deck encoding starts at slot 16. */
     return h < 5 ? h : h + left;
 }
-/* The cards a side's snapshot lists after its field (func_80027DF8): the
+/* The cards a side's snapshot lists after its field (Ai_ExportSideSnapshot): the
  * held cards, then the deck left, up to the empty record that ends them.
  * Counted, not worked out from the five and the deck: a mod that keeps a
  * hand past five (Extra hand plays) lists the cards past the fifth between
@@ -101,7 +93,7 @@ static s32 window(void)
         ((s32 (*)(void))original_window)();
     if (n < 0) n = 0;
     if (n > HM_HAND) n = HM_HAND;
-    if (n > available(D_8009B1D5)) n = available(D_8009B1D5);
+    if (n > available(gDuel_bActiveSide)) n = available(gDuel_bActiveSide);
     return (s8)n;
 }
 static void clear_tails(void)
@@ -117,6 +109,10 @@ static void initialize(u8 *script)
 {
     ((void (*)(u8 *))original_init)(script);
     if (active()) clear_tails();
+}
+static int doom(int action)
+{
+    return action == MONSTER_DO_DESTROY_BOTH ? HM_DOOM : action ? HM_DOOM_SPARE : 0;
 }
 static HmCard card_info(int id)
 {
@@ -137,6 +133,11 @@ static HmCard card_info(int id)
     c.defense = ((stats >> CARD_STAT_DEFENSE_SHIFT) & CARD_STAT_VALUE_MASK) * CARD_STAT_SCALE;
     c.star = (stats >> CARD_STAT_GUARDIAN_STAR_1_SHIFT) & 15;
     c.star2 = (stats >> CARD_STAT_GUARDIAN_STAR_2_SHIFT) & 15;
+    if (c.type < CARD_TYPE_MAGIC) {
+        if (MonsterEffects_BattleImmunity(-1, -id) < 0) c.flags |= HM_IMMUNE;
+        if (MonsterEffects_HasPiercingDamage(-id, -1)) c.flags |= HM_PIERCE;
+        c.flags |= doom(MonsterEffects_DestroysBoth(-id));
+    }
     return c;
 }
 static int terrain(int type, int field)
@@ -158,37 +159,97 @@ static HmCard snapshot(int index, int effective, int secret)
     if (!a.card_id) return c;
     /* Redact before looking up metadata, including custom effect identities. */
     if (secret && !sees_hidden() && (a.flags & HM_DOWN)) {
-        c.id = -1; c.flags = a.flags;
+        c.id = -1; c.flags = a.flags & (HM_USED | HM_DOWN | HM_DEFENSE);
         c.type = index >= 61 ? 21 : 0;
         return c;
     }
     c = card_info(a.card_id);
-    c.flags = a.flags;
+    c.flags = (c.flags & (HM_IMMUNE | HM_PIERCE | HM_DOOM | HM_DOOM_SPARE)) | (a.flags & (HM_USED | HM_DOWN | HM_DEFENSE));
     if (effective) { c.attack = a.attack; c.defense = a.defense; }
     c.star = a.guardian_star;
     return c;
 }
+static unsigned char card_shield_reset(int card_id)
+{
+    const MonsterEffect *effects;
+    const MonsterEffectEx *effects_ex = NULL;
+    int n, e;
+    if (card_id <= 0) return HM_RESET_TURN;
+    n = Cards_MonsterEffects(card_id, &effects);
+    Cards_MonsterEffectsEx(card_id, &effects_ex);
+    for (e = 0; e < n; e++) {
+        const MonsterEffectEx *ex = effects_ex ? &effects_ex[e] : NULL;
+        if (effects[e].when == MONSTER_WHEN_FACE_UP &&
+            effects[e].action == MONSTER_DO_BATTLE_IMMUNITY &&
+            ex && ex->battle_modifier != MONSTER_BATTLE_MOD_ALWAYS &&
+            ex->battle_modifier <= MONSTER_BATTLE_MOD_AFTER_3_ATTACKS)
+            return ex->battle_reset;
+    }
+    return HM_RESET_TURN;
+}
+
 static HmBoard board(const HmOptions *o)
 {
     HmBoard b = {0};
-    int i, j, side = D_8009B1D5;
-    b.hand_count = window(); b.terrain = gDuel_bTerrain;
+    int i, j, side = gDuel_bActiveSide;
+    b.hand_count = window();
+    /* Added fields borrow a retail gDuel_bTerrain package solely for the
+     * original board renderer.  Planning must score their logical field,
+     * just as Duel_GetTerrainBoost does. */
+    b.terrain = Fields_Active() >= 0 ? Fields_Active() : gDuel_bTerrain;
     b.spellbinding = (int)Tables_Value(TABLES_VALUE_SPELLBINDING, 500);
     b.shadow_spell = (int)Tables_Value(TABLES_VALUE_SHADOW_SPELL, 1000);
-    b.lp = D_800E9FF0[side].life_points.unsigned_value;
-    b.max_lp = D_800E9FF0[side].max_life_points;
-    b.enemy_lp = D_800E9FF0[side ^ 1].life_points.unsigned_value;
-    b.pinned = D_800E9FF0[side].swords_turns_remaining != 0;
+    b.lp = gDuel_aSideStates[side].life_points.unsigned_value;
+    b.max_lp = gDuel_aSideStates[side].max_life_points;
+    b.enemy_lp = gDuel_aSideStates[side ^ 1].life_points.unsigned_value;
+    b.pinned = gDuel_aSideStates[side].swords_turns_remaining != 0;
     /* The opponent's count drops at the start of its own turn
        (DuelScene_UpdateDrawPhase), so at 1 it attacks again on its next
        turn. */
-    b.enemy_pinned = D_800E9FF0[side ^ 1].swords_turns_remaining > 1;
+    b.enemy_pinned = gDuel_aSideStates[side ^ 1].swords_turns_remaining > 1;
     for (i = 0; i < 5; i++) {
         b.own[i] = snapshot(1 + i, o->effective, 0);
         if (b.own[i].id) b.own[i].zone = i + 1;
         b.enemy[i] = snapshot(56 + i, o->effective, 1);
         b.back[i] = snapshot(6 + i, o->effective, 0);
         b.enemy_back[i] = snapshot(61 + i, o->effective, 1);
+    }
+    /* Battle immunity and piercing (MonsterEffects_*), of each monster against all, and of each pair. */
+    for (i = 0; i < 5; i++) {
+        int j, own_rec = side * 15 + 5 + i, enemy_rec = (side ^ 1) * 15 + 5 + i;
+        if (b.own[i].id > 0) {
+            int imm = MonsterEffects_BattleImmunity(-1, own_rec);
+            if (imm < 0) b.own[i].flags |= HM_IMMUNE;
+            else if (imm > 0) {
+                b.own_shields[i] = (unsigned char)imm;
+                b.own_shield_reset[i] = card_shield_reset(b.own[i].id);
+            }
+            if (MonsterEffects_HasPiercingDamage(own_rec, -1)) b.own[i].flags |= HM_PIERCE;
+            b.own[i].flags |= doom(MonsterEffects_DestroysBoth(own_rec));
+        }
+        if (b.enemy[i].id > 0) {
+            int imm = MonsterEffects_BattleImmunity(-1, enemy_rec);
+            if (imm < 0) b.enemy[i].flags |= HM_IMMUNE;
+            else if (imm > 0) {
+                b.enemy_shields[i] = (unsigned char)imm;
+                b.enemy_shield_reset[i] = card_shield_reset(b.enemy[i].id);
+            }
+            if (MonsterEffects_HasPiercingDamage(enemy_rec, -1)) b.enemy[i].flags |= HM_PIERCE;
+            b.enemy[i].flags |= doom(MonsterEffects_DestroysBoth(enemy_rec));
+        }
+        for (j = 0; j < 5; j++) {
+            int e_rec = (side ^ 1) * 15 + 5 + j;
+            if (b.own[i].id > 0 && b.enemy[j].id > 0) {
+                if (MonsterEffects_BattleImmunity(own_rec, e_rec) < 0)
+                    b.enemy_immune[j] |= (unsigned char)(1u << i);
+                if (MonsterEffects_HasPiercingDamage(own_rec, e_rec))
+                    b.own_pierce[i] |= (unsigned char)(1u << j);
+                if (MonsterEffects_BattleImmunity(e_rec, own_rec) < 0)
+                    b.own_immune[i] |= (unsigned char)(1u << j);
+                if (MonsterEffects_HasPiercingDamage(e_rec, own_rec))
+                    b.enemy_pierce[j] |= (unsigned char)(1u << i);
+            }
+        }
     }
     /* The "combat" boosts each monster puts on the one it battles, as the
        game foresees them; not for a hidden enemy, nor on printed stats. */
@@ -235,11 +296,11 @@ static void defense_stopper(void) { search(4, 0, 1); }
 
 static void retail_star(HmBoard *b, const HmOptions *o)
 {
-    int i, dest = D_800EAE88[6], id = 0;
+    int i, dest = gAi_Selection.bytes[6], id = 0;
     HmCard c;
-    if (dest >= 1 && dest <= 5 && !D_800EAE88[8]) id = b->own[dest-1].id;
-    for (i = 0; i < 5 && D_800EAE88[i]; i++) {
-        int slot = D_800EAE88[i] - 11, next;
+    if (dest >= 1 && dest <= 5 && !gAi_Selection.bytes[8]) id = b->own[dest-1].id;
+    for (i = 0; i < 5 && gAi_Selection.bytes[i]; i++) {
+        int slot = gAi_Selection.bytes[i] - 11, next;
         if (slot < 0 || slot >= b->hand_count) return;
         if (!id) id = b->hand[slot].id;
         else {
@@ -249,7 +310,7 @@ static void retail_star(HmBoard *b, const HmOptions *o)
         }
     }
     c = card_info(id);
-    if (c.id && c.type < 20) D_800EAE88[7] = Hm_ChooseStar(b, o, c, b->pinned);
+    if (c.id && c.type < 20) gAi_Selection.bytes[7] = Hm_ChooseStar(b, o, c, b->pinned);
 }
 
 static s32 run(void)
@@ -259,25 +320,25 @@ static s32 run(void)
     HmDecision d, retail = {{0}, 0, 0, 0};
     int hand, fallback = 0;
     if (!active()) return ((s32 (*)(void))original_run)();
-    o = options(); hand = gAiScript_State.script_base == D_801A8000;
+    o = options(); hand = gAiScript_State.script_base == (u8 *)&gFile_StagingBuffer;
     if ((hand && !o.hand) || (!hand && (!o.attacks || !o.defense || !o.spells))) {
         retail.result = ((s32 (*)(void))original_run)();
         if (!retail.result) return 0;
-        memcpy(retail.selection, D_800EAE88, 12);
+        memcpy(retail.selection, gAi_Selection.bytes, 12);
         fallback = 1;
         /* Discard temporary target marks left by the retail interpreter. */
-        func_80028220(); clear_tails();
+        Ai_RefreshBoardSnapshot(); clear_tails();
     }
     b = board(&o);
     if (hand && !o.hand) {
         if (o.guardian) retail_star(&b, &o);
-        memcpy(retail.selection, D_800EAE88, 12);
+        memcpy(retail.selection, gAi_Selection.bytes, 12);
         d = retail;
     } else {
         d = hand ? Hm_PlanHand(&b, &o, &rules) : Hm_PlanField(&b, &o, &rules, fallback ? &retail : 0);
     }
     if (!d.result) return ((s32 (*)(void))original_run)();
-    memcpy(D_800EAE88, d.selection, 12);
+    memcpy(gAi_Selection.bytes, d.selection, 12);
     if (setting("trace", 0, 0, 1))
         host->log(host, "opponent=%d phase=%s result=%d card=%d target=%d defense=%d score=%d nodes=%d",
                   gDuel_bOpponentID, hand ? "hand" : "field", d.result,
@@ -286,22 +347,22 @@ static s32 run(void)
     return d.result;
 }
 
-/* Same materialization contract as func_8001BAF0, choosing the least valuable
+/* Same materialization contract as Duel_ApplyAiHandSelection, choosing the least valuable
  * unreserved held card instead of the first. Every swap stays within this
  * side's existing combined-deck records; no card is created or discarded. */
 static void swap_selection(void)
 {
-    int held[5], i, j, chosen, side = D_8009B1D5;
+    int held[5], i, j, chosen, side = gDuel_bActiveSide;
     if (!active() || !setting("preserve_hand", 1, 0, 1)) {
         ((void (*)(void))original_swap)(); return;
     }
-    for (i = 0; i < 5; i++) held[i] = D_8009B1C8->hand[i];
-    for (i = 0; i < 5 && D_800EAE88[i]; i++)
-        if (D_800EAE88[i] >= 11 && D_800EAE88[i] < 16) held[D_800EAE88[i]-11] = -1;
-    for (i = 0; i < 5 && D_800EAE88[i]; i++) {
-        int slot = D_800EAE88[i], index, v, record;
+    for (i = 0; i < 5; i++) held[i] = gDuel_pActiveSideState->hand[i];
+    for (i = 0; i < 5 && gAi_Selection.bytes[i]; i++)
+        if (gAi_Selection.bytes[i] >= 11 && gAi_Selection.bytes[i] < 16) held[gAi_Selection.bytes[i]-11] = -1;
+    for (i = 0; i < 5 && gAi_Selection.bytes[i]; i++) {
+        int slot = gAi_Selection.bytes[i], index, v, record;
         DuelDeckCardRecord *a, *other, tmp;
-        DuelCardDisplayObject *old;
+        DisplayObject *old;
         if (slot < 16) continue;
         if (slot >= 11 + (actual_hand(side) < 5 ? actual_hand(side) : listed(0))) return;
         index = gDuel_aActiveCards[slot].deck_index;
@@ -314,13 +375,13 @@ static void swap_selection(void)
         a = &gDuel_aDeckCardRecords[held[chosen]]; other = &gDuel_aDeckCardRecords[index];
         v = a->deck_index; a->deck_index = other->deck_index; other->deck_index = v;
         tmp = *a; *a = *other; *other = tmp;
-        record = D_800907CC[chosen + side * 5];
-        old = (DuelCardDisplayObject *)D_800EA030[chosen].object;
+        record = gDuel_abHandCardRecordIndices[chosen + side * 5];
+        old = gDuelHand_aSlots[chosen].object;
         Duel_SetupCardRecord(record, a->deck_index);
-        D_800EA030[chosen].object = (u8 *)func_80018004(&D_801A7AD8[record], old->out_x, old->out_y);
+        gDuelHand_aSlots[chosen].object = Duel_CreateHandCardDisplayObject(&gDuel_aCardRecords[record], old->xy.s.x, old->xy.s.y);
         DisplayObject_ReleaseIfPresent(old);
-        D_8009B1C8->hand[chosen] = a->deck_index;
-        D_800EAE88[i] = chosen + 11;
+        gDuel_pActiveSideState->hand[chosen] = a->deck_index;
+        gAi_Selection.bytes[i] = chosen + 11;
         held[chosen] = -1;
     }
 }
@@ -337,8 +398,8 @@ int MemoriesModInit(const MemoriesModHost *from, MemoriesMod *mod)
     host->provide(host, "on", (void *)hard_on);
     return host->hook(host, (void *)AiScript_Init, (void *)initialize, &original_init) &&
         host->hook(host, (void *)AiScript_Run, (void *)run, &original_run) &&
-        host->hook(host, (void *)Ai_GetHandSize, (void *)window, &original_window) &&
-        host->hook(host, (void *)func_8001BAF0, (void *)swap_selection, &original_swap) &&
+        host->hook(host, (void *)Ai_GetHandSearchCount, (void *)window, &original_window) &&
+        host->hook(host, (void *)Duel_ApplyAiHandSelection, (void *)swap_selection, &original_swap) &&
         host->hook(host, (void *)AiScript_FindStrongest, (void *)strongest, &original_search[0]) &&
         host->hook(host, (void *)AiScript_FindWeakest, (void *)weakest, &original_search[1]) &&
         host->hook(host, (void *)AiScript_FindCard, (void *)find_card, &original_search[2]) &&

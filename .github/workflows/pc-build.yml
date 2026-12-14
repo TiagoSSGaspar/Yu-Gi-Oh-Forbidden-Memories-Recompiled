@@ -58,18 +58,25 @@ jobs:
           path: |
             tmp/pc/llvm-mingw
             tmp/pc/win32-deps
-          key: win32-${{ env.LLVM_MINGW }}-${{ hashFiles('tools/pc/build_win32_deps.py') }}
+            tmp/pc/win64-deps
+          key: win32-${{ env.LLVM_MINGW }}-${{ hashFiles('tools/pc/build_win32_deps.py', 'tools/pc/dependency_archives.py') }}
       - name: llvm-mingw, Ninja and the libraries
         run: |
           if [ ! -d tmp/pc/llvm-mingw ]; then
             curl --fail --location --retry 3 --silent --show-error --output llvm-mingw.zip \
               "https://github.com/mstorsjo/llvm-mingw/releases/download/20260922/$LLVM_MINGW.zip"
             echo "$LLVM_MINGW_SHA256  llvm-mingw.zip" | sha256sum --check --strict
-            mkdir -p tmp/pc && unzip -q llvm-mingw.zip -d tmp/pc && mv "tmp/pc/$LLVM_MINGW" tmp/pc/llvm-mingw
+            # Python's unzip: the runner's Git Bash has none of its own.
+            mkdir -p tmp/pc
+            python -m zipfile -e llvm-mingw.zip tmp/pc
+            mv "tmp/pc/$LLVM_MINGW" tmp/pc/llvm-mingw
           fi
           cygpath -w "$PWD/tmp/pc/llvm-mingw/bin" >> "$GITHUB_PATH"
           python -m pip install --quiet ninja
       - run: '[ -f tmp/pc/win32-deps/lib/libpng16.a ] || python tools/pc/build_win32_deps.py'
+      # The 64-bit libraries too, for the 64-bit mod loader and lifecycle tests
+      # (tmp/pc/win64-deps, the same downloads built for x86_64).
+      - run: '[ -f tmp/pc/win64-deps/lib/libpng.a ] || python tools/pc/build_win32_deps.py --arch x86_64'
       - run: >-
           cmake -S . -B tmp/pc/tests -G Ninja -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER=i686-w64-mingw32-clang
@@ -79,6 +86,14 @@ jobs:
       - run: python tools/pc/test_controls_backend.py --target windows --software
       - run: python tools/pc/test_path_layout.py --build tmp/pc/tests
       - run: cmake --build tmp/pc/tests --target pc_audit
+      # The mod loader and the mods lifecycle in a 64-bit Windows process, with
+      # the x86_64-windows objects the 64-bit Windows game loads (no disc
+      # needed): what the loader says of a 32-bit object, that a code mod with
+      # only one is off with its note, and that a data-only mod works.
+      - name: The mod loader and the mods lifecycle in a 64-bit process
+        run: |
+          python tools/pc/test_object_loader.py --target windows-x64
+          python tools/pc/test_mods_lifecycle.py --target windows-x64
   core-macos:
     # The standard macos-15 image is ARM64; the Intel image has a distinct
     # macos-15-intel label (actions/runner-images).

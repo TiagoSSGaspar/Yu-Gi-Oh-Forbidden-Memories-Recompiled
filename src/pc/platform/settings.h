@@ -77,6 +77,9 @@ typedef enum {
     SET_DUEL_HUD_EDGES,         /* widescreen: the duel's life-point panel and FIELD box at the picture's edges */
     SET_LIBRARY_FOLD_VARIANTS,  /* the Library shows a card and its variants as one entry */
     SET_BUILD_DECK_FOLD_VARIANTS,  /* the Build Deck's chest does too */
+    SET_AUDIO_REVERB,           /* the SPU's reverb (src/pc/audio/spu_reverb.h) */
+    SET_SKIP_INTRO,             /* the intro movie is not played (title_screen.c) */
+    SET_CAMPAIGN_DUEL_MUSIC,    /* a Free Duel plays the opponent's campaign song (free_duel/campaign_music.h) */
     SET_COUNT
 } SettingId;
 
@@ -92,6 +95,7 @@ const char *Settings_LastError(void);
  * is told once and not on every save a moved window makes. */
 const char *Settings_TakeNewError(void);
 int Settings_Get(SettingId id);
+int Settings_Default(SettingId id);
 void Settings_Set(SettingId id, int value);
 const char *Settings_Key(SettingId id);
 /* The id a key (or a legacy key) names, -1 when no setting has it. */

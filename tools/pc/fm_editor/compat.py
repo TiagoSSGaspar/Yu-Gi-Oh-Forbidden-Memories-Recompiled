@@ -19,7 +19,7 @@ from pathlib import Path
 from .gamedata import FRAME_COLOR_NAMES, TYPE_MAGIC
 from .model import type_named
 
-HOST_API = 32
+HOST_API = 37
 
 # The release each mod API first shipped in, for the hints. An API past the
 # last listed is newer than every release.
@@ -234,7 +234,7 @@ def features(manifest: dict, project=None) -> list:
             add(18, "a card's own frame style (\"frame_style\")")
     for what in _frame_features(manifest.get("card_layout")):
         add(18, what)
-    # --- API 20 (19 is held for #391's monster effects) ---------------------
+    # --- API 20 -------------------------------------------------------------
     if "fields" in manifest:
         add(20, "mod-defined duel fields (\"fields\")")
     for entry in _entries(manifest.get("cards")):
@@ -282,9 +282,35 @@ def features(manifest: dict, project=None) -> list:
                 part = digits.get(key) if isinstance(digits.get(key), dict) else node.get(key)
                 if isinstance(part, dict) and "color" in part:
                     add(27, "a \"color\" on %sdigit strip's \"%s\"" % (where, key))
-    # --- API 32 (the fork's own; 31 is the lang files' text and cards) -------
+    # --- API 31 ---------------------------------------------------------------
+    for entry in _entries(manifest.get("cards")):
+        copy = entry.get("copy")
+        if "variant_permille" in entry and isinstance(copy, str) and ":" in copy:
+            add(31, "a variant of a card a mod added (\"copy\" is its identity)")
+    # --- API 32 -------------------------------------------------------------
+    for entry in _entries(manifest.get("cards")):
+        if "finish" in entry:
+            add(32, "a card's foil finish (\"finish\")")
+    # --- API 33 -------------------------------------------------------------
+    for node, where in [(layout, "")] + [(style, "a frame style's ") for style in
+                                          (styles.values() if isinstance(styles, dict) else ())]:
+        title = node.get("title") if isinstance(node, dict) else None
+        if isinstance(title, dict) and title.get("font"):
+            add(33, "a font for %sname (\"title\" \"font\")" % (where or "the card's "))
+    # --- API 34 -------------------------------------------------------------
+    for entry in _entries(manifest.get("cards")):
+        for effect in _entries(entry.get("monster_effects")):
+            if effect.get("do") == "battle_immunity":
+                add(34, "a monster effect's \"battle_immunity\"")
+            if effect.get("do") == "piercing":
+                add(34, "a monster effect's \"piercing\"")
+            if effect.get("do") in ("destroy_both", "destroy_both_non_battle_immune", "multiple_attacks"):
+                add(34, "a monster effect's \"%s\"" % effect["do"])
+            if "conditions" in effect:
+                add(34, "a monster effect's \"conditions\"")
+    # --- API 37 (the fork's own; 36 is the lang files' text and cards) -------
     if manifest.get("downloads"):
-        add(32, "files the game downloads (\"downloads\")")
+        add(37, "files the game downloads (\"downloads\")")
     return out
 
 

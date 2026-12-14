@@ -25,7 +25,7 @@ def require(condition, message):
 
 
 def exercise(folder: Path) -> dict:
-    from . import build_info, file_dialogs, manifest, pngio, settings, validate
+    from . import build_info, file_dialogs, images, manifest, pngio, settings, validate
     from .app import App
     from .tests.map_fixture import MapFixture
 
@@ -133,9 +133,26 @@ def exercise(folder: Path) -> dict:
             require(not problems, f"reopened mod does not validate: {problems}")
             require(manifest.build(app.project) == value, "reopened manifest changed")
             require(list(saved.rglob("*.png")), "exported art is missing")
+            # The packaged editor ships Pillow (images.PILLOW): a JPEG imports
+            # and is kept as a PNG. Run from the source without it, PNGs only.
+            formats = list(images.extensions())
+            if images.available():
+                from PIL import Image as PilImage
+                jpeg = folder / "picture.jpg"
+                PilImage.new("RGB", (102, 96), (200, 30, 40)).save(jpeg, "JPEG")
+                require(images.kind(jpeg.read_bytes()) == "JPG", "the JPEG was not written")
+                app.art.goto(1)
+                require(app.art.use_file("art", str(jpeg)), "the Art tab refused a JPEG")
+                with mock.patch.object(file_dialogs, "askopenfilename", return_value=str(jpeg)):
+                    app.ui.pages["title"].add_picture()
+                require(any(entry.get("image", "").startswith("ui/title-picture")
+                            for entry in app.ui.pages["title"].pictures_list()), "the Title page refused a JPEG")
+                require(any(name.endswith(".png") and blob[:8] == pngio.SIGNATURE
+                            for name, blob in app.project.files.items()), "a JPEG was not kept as a PNG")
             require(not callbacks, "\n".join(callbacks))
             return {"build": build_info.current(), "tabs": tabs, "ui_pages": pages,
-                    "export_reopen": True, "art": True, "tower": True, "bust": True}
+                    "export_reopen": True, "art": True, "tower": True, "bust": True,
+                    "picture_formats": formats, "pillow": images.available()}
         finally:
             app.dirty = False
             app.destroy()

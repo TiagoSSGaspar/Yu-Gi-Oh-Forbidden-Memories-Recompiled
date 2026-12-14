@@ -1,0 +1,113 @@
+#ifndef MEMORIES_PC_MODS_LUA_RUNTIME_H
+#define MEMORIES_PC_MODS_LUA_RUNTIME_H
+/* Lua script mods: one Lua 5.4 state per script, sandboxed and budgeted
+ * (notes/modding.md, "Script mods").
+ *
+ * A state is made with a counting allocator and a limit, on the host heap: a
+ * save state, which holds the guest's memory and rewinds it on load, neither
+ * carries nor frees it.
+ *
+ * The Lua sources are upstream's (src/pc/third_party/lua): what the sandbox
+ * leaves out is not opened, or removed after, never cut from them.
+ *
+ * This interface is plain C: no SDL, no game. What a script reaches is lent
+ * through MemoriesLuaHost, which mods.c fills in with a C mod's entries. */
+#include <stddef.h>
+
+typedef struct MemoriesLua MemoriesLua;
+typedef struct lua_State lua_State;
+
+/* What the runtime says of a script that ended: its error message (`why`,
+ * empty while it runs well) and whether it is disabled (an error ended it). */
+typedef struct MemoriesLuaStatus {
+    int disabled;
+    char why[512];
+} MemoriesLuaStatus;
+
+/* The host's side of a script, as MemoriesModHost is for C: the entries
+ * below are the host functions a script reaches as `yfm` (lua_yfm.h), and
+ * `context` is the host's own (the Mod record in mods.c). Any left NULL is
+ * absent from what the script can do, which is how a test leaves out what it
+ * does not test.
+ *
+ * mod_id and mod_directory name the mod: the chunk name of its script
+ * ("@mods/<id>/<file>") and the folders it reads. open_data opens a file of
+ * the mod's own data folder, as host->open_data does, and the runtime checks
+ * every name through Paths_Contained itself, so a host that does not is
+ * still safe. pad reads a pad port; rand draws from the mods' random
+ * sequence (mod_libc.c), so a Lua draw and a C draw advance the same one --
+ * the one a save state carries. overlay_* are the drawing entries: they work
+ * only inside the overlay callback, as a C mod's do. */
+typedef struct MemoriesLuaHost {
+    void *context;
+    const char *mod_id;
+    const char *mod_directory;
+    void (*log)(void *context, const char *text);
+    int (*log_enabled)(void *context);
+    int (*setting)(void *context, const char *key, int fallback);
+    void (*set_setting)(void *context, const char *key, int value);
+    void *(*open_data)(void *context, const char *relative, const char *mode);
+    int (*close_data)(void *context, void *file);
+    size_t (*read_data)(void *context, void *file, void *out, size_t size);
+    size_t (*write_data)(void *context, void *file, const void *data, size_t size);
+    unsigned short (*pad)(void *context, int port);
+    int (*rand)(void *context);
+    void (*overlay_size)(void *context, int *width, int *height, int *scale);
+    void (*draw_text)(void *context, int x, int middle, const char *text, unsigned long rgb, int scale);
+    int (*text_width)(void *context, const char *text, int scale);
+    void (*fill)(void *context, int x, int y, int w, int h, unsigned long rgb, unsigned alpha);
+} MemoriesLuaHost;
+
+/* Create a state of `limit` bytes at most (0: MemoriesLua_DefaultLimit), open
+ * the sandbox's libraries (no io, os, package, debug, require, dofile,
+ * loadfile, no bytecode, no string.dump, no math.random) and install
+ * `host`'s functions as `yfm`. NULL when there is no memory for it. */
+MemoriesLua *MemoriesLua_New(const MemoriesLuaHost *host, size_t limit);
+void MemoriesLua_Free(MemoriesLua *lua);
+
+/* The state, for a host function of another unit (lua_yfm.c). NULL after a
+ * script error disabled it. */
+lua_State *MemoriesLua_State(MemoriesLua *lua);
+
+/* The bytes Lua holds now, and the limit they are held to (the allocator's
+ * count: what Lua asked for, the wasted part of a block aside). */
+size_t MemoriesLua_Bytes(const MemoriesLua *lua);
+size_t MemoriesLua_Limit(const MemoriesLua *lua);
+
+/* Load mod-relative `file` as text and run it (its top level) with `budget`
+ * instructions at most: 1 when it ran and is enabled, 0 when it failed (the
+ * status says why, and it is disabled: every later call does nothing). The
+ * chunk name is "@mods/<id>/<file>". */
+int MemoriesLua_Load(MemoriesLua *lua, const char *file, long budget);
+/* Run the script's function `name`, with `budget` instructions at most: 1
+ * when it ran (or the script defined none), 0 when it failed. The overlay
+ * callback is `overlay` (the drawing functions work only in it). */
+int MemoriesLua_Call(MemoriesLua *lua, const char *name, long budget);
+/* Whether the script defines the function `name` (a callback it need not have). */
+int MemoriesLua_Defines(const MemoriesLua *lua, const char *name);
+/* Whether the overlay callback runs now. */
+int MemoriesLua_InOverlay(const MemoriesLua *lua);
+
+/* Take one hook's count of instructions off the budget, as if they had run on L
+ * (what the sandbox charges for a new coroutine): an error once it is spent. */
+void MemoriesLua_Charge(lua_State *L);
+
+/* How the script stands: never disabled without a reason. */
+const MemoriesLuaStatus *MemoriesLua_Status(const MemoriesLua *lua);
+
+/* The bytes of a mod's script file, read from `directory` (mod-relative
+ * `file`, contained), into a malloc'd string the caller frees. NULL when it
+ * cannot be read, with why in `why`. */
+char *MemoriesLua_ReadScript(const char *directory, const char *file, size_t *size, char *why, size_t why_size);
+
+/* The per-script memory limit when none is given: MEMORIES_LUA_MEMORY_MB
+ * when it is a whole number above 0 (below 4096), else
+ * MEMORIES_LUA_MEMORY_DEFAULT (8 MiB). */
+size_t MemoriesLua_DefaultLimit(void);
+
+/* The instruction budget of each kind of call: a callback (init, frame,
+ * overlay) and a script's top level, which may build tables. */
+#define MEMORIES_LUA_CALLBACK_BUDGET 200000L
+#define MEMORIES_LUA_LOAD_BUDGET 20000000L
+
+#endif

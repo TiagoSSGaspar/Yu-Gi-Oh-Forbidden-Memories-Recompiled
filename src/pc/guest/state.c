@@ -56,11 +56,18 @@
 #define OLD_LINUX_STACK_BASE 0x70000000u
 /* Which system's build made a state ("system" chunk): the game code's
  * layout, which the stack's return addresses point into, is the compiler's
- * for that system. States from before the chunk tell by the stack. */
+ * for that system. States from before the chunk tell by the stack.
+ * linux-x64 names its own system, "Linux x64": a 64-bit Linux state holds
+ * x86-64 stack frames of the SysV ABI, where the 32-bit game's are i386's,
+ * so neither can load the other's even though both say "Linux" by the
+ * executable's name; the 32-bit one keeps "Linux", which its states have
+ * always carried. */
 #ifdef _WIN32
 #define SYSTEM "Windows"
 #elif defined(__ANDROID__)
 #define SYSTEM "Android"
+#elif defined(__x86_64__)
+#define SYSTEM "Linux x64"
 #else
 #define SYSTEM "Linux"
 #endif
@@ -74,8 +81,13 @@
  * saved stack cannot be carried into it: on Windows, where symbols have no
  * sizes, a function whose extent stayed the same passed for unchanged and
  * the state resumed a byte off (Graphics_SyncFrame's call to VSync). So
- * states from before 3 are refused. */
-#define VERSION 3u
+ * states from before 3 are refused.
+ * 4: the game on upstream's decomp of 2026-11-21 (#520): its variables are laid
+ * out anew (renamed, folded, some pinned to guest RAM and some not), which a
+ * state cannot be carried across, and on Windows and Android the data chunks
+ * would load by size into the wrong variables. States from before are
+ * refused, as an update's. */
+#define VERSION 4u
 
 /* Provided by the link: the fixed-address sections of the game objects. */
 extern char __start_game_text[], __stop_game_text[];
@@ -93,11 +105,15 @@ typedef struct Region {
 
 static Region *regions;
 static unsigned region_count;
-#if defined(_WIN32) || defined(__ANDROID__) || (defined(__aarch64__) && !defined(MEMORIES_TRANSLATED))
+#if defined(_WIN32) || defined(__ANDROID__) || (defined(__aarch64__) && !defined(MEMORIES_TRANSLATED)) || \
+    (defined(__x86_64__) && !defined(_WIN32))
 /* Windows has no ucontext, and neither has Android's C library (bionic).
  * A context there is the stack pointer of a suspended
  * Memories_ContextSwitch (state_i386.S, state_x86_64.S, state_aarch64.S),
- * which keeps the callee-saved registers on that stack. */
+ * which keeps the callee-saved registers on that stack. linux-x64 takes the
+ * same x86-64 switch rather than ucontext: it is the one the 64-bit Windows
+ * game runs, and ucontext's own switch there would save a different set of
+ * registers (xmm included) than a state's entry describes. */
 #define ASM_CONTEXT_SWITCH 1
 void Memories_ContextSwitch(uintptr_t *from_sp, const uintptr_t *to_sp);
 static uintptr_t service_context, game_context;
@@ -205,15 +221,24 @@ static void leave_game_stack(void)
 
 #if defined(__x86_64__)
 /* What Memories_ContextSwitch (state_x86_64.S) pops to start `function` on
- * a stack whose top is `limit`: xmm6-xmm15 (20 words), eight registers,
- * then the return into `function`, 16-byte aligned so that `function`
- * starts as a called function does, with room above it for the shadow
- * space a Win64 callee may write. Returns the context. */
+ * a stack whose top is `limit`: on Win64 xmm6-xmm15 (20 words) and eight
+ * registers (rbx, rbp, rdi, rsi, r12-r15); on System V (linux-x64) six
+ * (rbx, rbp, r12-r15). Then the return into `function`, 16-byte aligned so
+ * that `function` starts as a called function does, with room above it for
+ * the shadow space a Win64 callee may write. Returns the context. */
 static uintptr_t switch_frame(uintptr_t limit, void (*function)(void))
 {
+#ifdef _WIN32
     uintptr_t *slot = (uintptr_t *)((limit - 64) & ~(uintptr_t)15);
     uintptr_t *frame = slot - 8 - 20;
     memset(frame, 0, (size_t)((char *)(slot + 8) - (char *)frame));
+#else
+    /* r15, r14, r13, r12, rbx, rbp, then the return address: aligned as a
+     * call leaves it (rsp + 8 16-byte aligned inside the callee). */
+    uintptr_t *slot = (uintptr_t *)((limit - 64) & ~(uintptr_t)15);
+    uintptr_t *frame = slot - 6;
+    memset(frame, 0, (size_t)((char *)(slot + 8) - (char *)frame));
+#endif
     *slot = (uintptr_t)function;
     return (uintptr_t)frame;
 }
@@ -613,8 +638,13 @@ static void apply(void)
     Mods_Reset(); /* another game: whatever the mods were holding is not it */
     AudioReplace_StateLoaded(); /* replacement sounds are not in the state: the song restarts */
     {
+        /* A mod loads here what it had in the saved game (3D Monsters' models), and the loader polls the
+         * clock: held, that takes no time of the game. */
         MemoriesModEvent event = {MEMORIES_EVENT_LOAD, MEMORIES_AFTER, 0, 0, 0, 0, 0};
+        PlatformClock clock;
+        Platform_ClockHold(&clock);
         Mods_Dispatch(&event);
+        Platform_ClockRelease(&clock);
     }
     fprintf(stderr, "memories-pc: state loaded\n");
     const int value = LibEtc_StateResumed(); /* the fields VSync(0) reports, as for the game that saved it */
@@ -939,8 +969,8 @@ static int load_image(uint8_t *image, size_t length, const char *path)
             strcpy(saved_by, "Windows"); /* before the chunk, only Windows had this stack */
         }
         if (strcmp(saved_by, SYSTEM)) {
-            refuse("%s was saved by the %s build; a state loads only in a build for the system that saved it", path,
-                   saved_by);
+            refuse("%s was saved by the %s build, and this one is %s: a state loads only in a build for the "
+                   "system that saved it", path, saved_by, SYSTEM);
             free(image);
             return -1;
         }
@@ -1005,7 +1035,7 @@ void Memories_StatePoint(unsigned presented_frames)
 {
     static const MemoriesStateActions actions = {save, load_requested};
     if (!from_game_code()) return;
-    Memories_StateNoteGap(*(const volatile uint8_t *)(uintptr_t)(MEMORIES_GUEST_RAM + 0x9B26Cu)); /* D_8009B26C */
+    Memories_StateNoteGap(*(const volatile uint8_t *)(uintptr_t)(MEMORIES_GUEST_RAM + 0x9B26Cu)); /* gMain_bActiveModeState */
     Memories_StateProcess(&requests, presented_frames, &actions);
 }
 

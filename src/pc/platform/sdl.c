@@ -12,6 +12,7 @@
 #include "paths.h"
 #include "menu.h"
 #include "pc/saves/deck_menu.h"
+#include "pc/saves/save_transfer.h"
 #include "pc/render/present_pass.h"
 #include "mods_window.h"
 #include "mod_downloads_ui.h"
@@ -104,10 +105,15 @@ static int use_gl;
  * presents, in an ES 3.0 context asked of it, and the OpenGL picture pass
  * (gl_picture.c) draws in that context between the renderer's batches
  * (es_enter, es_leave). The pass's frame is shown through a texture of
- * SDL's own, es_shown, which the pass copies the shown area into. */
+ * SDL's own, es_shown, which the pass copies the shown area into. With an
+ * effect on, present_pass.c draws that texture (or the software GPU's
+ * picture) into the window itself, in the same context (es_show_filtered). */
 static int es_wanted;           /* ask for an ES 3.0 context for the renderer */
 static SDL_GLContext es_context; /* the renderer's, when it is ES 3 */
 static int es_picture;          /* the pass is on in it */
+static int es_effects;          /* present_pass.c runs in it */
+static GLuint es_sampler, es_soft; /* es_show_filtered: how it reads a picture; the software GPU's */
+static int es_soft_w, es_soft_h;
 static SDL_Texture *es_shown;
 static int es_shown_w, es_shown_h, es_shown_last; /* last: the window's last frame was the pass's */
 static PFNGLBINDFRAMEBUFFERPROC es_bind_framebuffer;
@@ -143,6 +149,17 @@ static volatile uint16_t wheel_now;
  * until it comes up). */
 static volatile uint16_t touch_bits;
 static int touch_mouse_on_pad;
+/* Editing the touch layout (touch_pad.h, Platform_EditTouchLayout): an edit
+ * was begun and not settled yet, the clock the game had, to give it back, and
+ * how the window was held (1 portrait). */
+static int touch_edit_open, touch_edit_clock, touch_edit_portrait;
+/* The mouse's left button is a finger in the edit, held now. */
+static int touch_edit_mouse;
+#define TOUCH_EDIT_MOUSE UINT64_MAX
+static void touch_edit_settle(void);
+static void save_touch_layout(void);
+static void load_touch_layout(void);
+static int touch_layout_loaded;
 static int pointer_x, pointer_y, pointer_inside, cursor_hidden;
 /* The mouse for a mod that steers with it (mod API 23, Mods_SetMouse): the
  * motion gathered since the mod last asked and the buttons held, over the
@@ -512,6 +529,85 @@ int Platform_ChosenReplay(char *path, size_t size, char *why, size_t why_size)
     }
     if (!replay_pick.result) return -1;
     snprintf(path, size, "%s", replay_pick.path);
+    return 1;
+}
+
+/* File > Import saves... and Export saves... (platform.h): as Platform_ChooseReplay, each with its own answer. */
+typedef struct SavesPick {
+    SDL_AtomicInt done;
+    int result, open;
+    char path[1024], error[256];
+} SavesPick;
+static SavesPick saves_in, saves_out;
+
+static void SDLCALL saves_picked(void *userdata, const char *const *files, int filter)
+{
+    SavesPick *pick = userdata;
+    (void)filter;
+    if (!files) {
+        snprintf(pick->error, sizeof(pick->error), "%s", SDL_GetError());
+        pick->result = -1;
+    } else if (files[0] && strlen(files[0]) < sizeof(pick->path)) {
+        snprintf(pick->path, sizeof(pick->path), "%s", files[0]);
+        pick->result = 1;
+    } else if (files[0]) {
+        snprintf(pick->error, sizeof(pick->error), "%s", UI("its path is too long"));
+        pick->result = -1;
+    }
+    SDL_SetAtomicInt(&pick->done, 1);   /* published last: SDL may call from another thread */
+}
+
+static const SDL_DialogFileFilter saves_filters[] = {{"Saves (.yfmsaves)", "yfmsaves"}};
+
+static int saves_open(SavesPick *pick)
+{
+    if (saves_in.open || saves_out.open) return 0;
+    memset(pick, 0, sizeof(*pick));
+    return pick->open = 1;
+}
+
+static int saves_answer(SavesPick *pick, char *path, size_t size, char *why, size_t why_size)
+{
+    if (!pick->open || !SDL_GetAtomicInt(&pick->done)) return 0;
+    pick->open = 0;
+    if (pick->result < 0) snprintf(why, why_size, UI("Could not choose a file: %s."), pick->error);
+    if (pick->result != 1) return pick->result < 0 ? -2 : -1;
+    snprintf(path, size, "%s", pick->path);
+    return 1;
+}
+
+void Platform_ChooseSavesImport(void)
+{
+    if (saves_open(&saves_in)) SDL_ShowOpenFileDialog(saves_picked, &saves_in, window, saves_filters, 1, NULL, false);
+}
+
+int Platform_ChosenSavesImport(char *path, size_t size, char *why, size_t why_size)
+{
+    return saves_answer(&saves_in, path, size, why, why_size);
+}
+
+void Platform_ChooseSavesExport(void)
+{
+    char folder[1024], name[64], suggestion[1100];
+    if (!saves_open(&saves_out)) return;
+    SaveTransfer_NewName(name, sizeof(name));
+    if (Paths_User(folder, sizeof(folder), "exports") || Paths_MakeDirs(folder)) snprintf(suggestion, sizeof(suggestion), "%s", name);
+    else snprintf(suggestion, sizeof(suggestion), "%s/%s", folder, name);
+    SDL_ShowSaveFileDialog(saves_picked, &saves_out, window, saves_filters, 1, suggestion);
+}
+
+int Platform_ChosenSavesExport(char *path, size_t size, char *why, size_t why_size)
+{
+    size_t length;
+    int answer = saves_answer(&saves_out, path, size, why, why_size);
+    if (answer != 1) return answer;
+#ifdef _WIN32
+    for (char *at = path; *at; at++)
+        if (*at == '\\') *at = '/';   /* as the game's own paths are (save_transfer.c) */
+#endif
+    /* Not every system's dialog adds the filter's extension. */
+    length = strlen(path);
+    if ((length < 9 || SDL_strcasecmp(path + length - 9, ".yfmsaves")) && length + 10 < size) strcat(path, ".yfmsaves");
     return 1;
 }
 #endif /* Android's are android.c's: the system's picker, the document copied into replays/received/ */
@@ -1636,9 +1732,17 @@ void Platform_AudioStats(int *queued_frames, unsigned *underruns)
 
 int HERE(Platform_StartAudio)(void (*mix)(int16_t *, size_t))
 {
-    const char *dump = getenv("MEMORIES_DUMP_AUDIO");
+    const char *dump = getenv("MEMORIES_DUMP_AUDIO"), *reverb = getenv("MEMORIES_DUMP_REVERB");
     SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, 44100};
     sigset_t previous;
+    if (reverb && *reverb) {
+        char events[1024];
+        FILE *frames = fopen(reverb, "wb"), *changes;
+        snprintf(events, sizeof(events), "%s.txt", reverb);
+        changes = frames ? fopen(events, "w") : NULL;
+        if (changes) Spu_SetReverbDump(frames, changes);
+        else if (frames) fclose(frames);
+    }
     if (dump || getenv("MEMORIES_NO_AUDIO") || getenv("MEMORIES_HEADLESS") || !window) {
         return Platform_StartSilentAudio(mix, dump);
     }
@@ -1705,6 +1809,18 @@ static void relayout(void)
     layout.win_w = window_w;
     layout.win_h = window_h;
     if (TouchPad_Layout(window_w, window_h, menu)) menu_dirty = 1;
+    /* The player's own touch layout, read once the window's size is known. */
+    if (!touch_layout_loaded) {
+        touch_layout_loaded = 1;
+        load_touch_layout();
+    }
+    /* Turned over (or resized across) while editing: the edit is of the layout
+     * held one way, so it ends with Cancel, as the keys' Back does. */
+    if (TouchPad_Editing() && touch_edit_portrait != (window_h > window_w)) {
+        TouchPad_EditEnd(0);
+        touch_edit_settle();
+        menu_dirty = 1;
+    }
     if (Panel_Shown()) layout_panel();
     layout.pixel_x = (float)output_w / (float)window_w;
     layout.pixel_y = (float)output_h / (float)window_h;
@@ -1898,12 +2014,18 @@ static void upload_overlay(int x, int y, int w, int h)
     }
 }
 
+/* A rectangle of the window through PresentPass_Quad, which takes clip space. */
+static void clip_quad(float x, float y, float w, float h, float s0, float t0, float s1, float t1)
+{
+    PresentPass_Quad(2 * x / layout.win_w - 1, 1 - 2 * y / layout.win_h,
+                     2 * w / layout.win_w, -2 * h / layout.win_h, s0, t0, s1, t1);
+}
+
 static void gl_quad_part(GLuint texture, float x, float y, float w, float h, float s0, float t0, float s1, float t1)
 {
     glBindTexture(GL_TEXTURE_2D, texture);
 #ifdef __APPLE__
-    PresentPass_Quad(2 * x / layout.win_w - 1, 1 - 2 * y / layout.win_h,
-                     2 * w / layout.win_w, -2 * h / layout.win_h, s0, t0, s1, t1);
+    clip_quad(x, y, w, h, s0, t0, s1, t1);
 #else
     glBegin(GL_QUADS);
     glTexCoord2f(s0, t0); glVertex2f(x, y);
@@ -2020,6 +2142,11 @@ static void draw_overlay(int *x, int *y, int *w, int *h)
      * Without the pad they keep their place in Hud_Draw. */
     if (TouchPad_Shown()) Hud_DrawMods(&canvas);
     TouchPadArt_Draw(&canvas, &tx, &ty, &tw, &th); /* under the menu and the HUD */
+    if (TouchPad_Editing()) { /* the edit's frames, controls and hint, over every button */
+        int ex, ey, ew, eh;
+        TouchPadArt_DrawEdit(&canvas, &ex, &ey, &ew, &eh);
+        bounds_grow(&tx, &ty, &tw, &th, ex, ey, ew, eh);
+    }
     /* The save and deck slot menus keep between the pad's columns (they are
      * played with the pad) and below its top row, and below the bar while
      * it shows (pushing the picture down or drawn over it); from the top
@@ -2063,6 +2190,81 @@ static void draw_overlay(int *x, int *y, int *w, int *h)
         *w = x1 - *x;
         *h = y1 - *y;
     }
+}
+
+/* OpenGL ES with an effect on (present_pass.h): the window cleared and the
+ * picture drawn into it through the pass, as the desktop presenter does.
+ * 0: nothing was drawn, and SDL's renderer shows the picture plainly. */
+static int es_show_filtered(void)
+{
+    static PFNGLACTIVETEXTUREPROC active_texture;
+    static PFNGLGENSAMPLERSPROC gen_samplers;
+    static PFNGLBINDSAMPLERPROC bind_sampler;
+    static PFNGLSAMPLERPARAMETERIPROC sampler_parameter;
+    int output_w, output_h, w, h, smoothed, effects;
+    GLuint texture;
+    GLint filter = Settings_Get(SET_FILTER) ? GL_LINEAR : GL_NEAREST;
+    if (!es_context || !es_effects || !PresentPass_Wanted()) return 0;
+    if (!SDL_GetWindowSizeInPixels(window, &output_w, &output_h)) return 0;
+    if (!active_texture) {
+        active_texture = (PFNGLACTIVETEXTUREPROC)SDL_GL_GetProcAddress("glActiveTexture");
+        gen_samplers = (PFNGLGENSAMPLERSPROC)SDL_GL_GetProcAddress("glGenSamplers");
+        bind_sampler = (PFNGLBINDSAMPLERPROC)SDL_GL_GetProcAddress("glBindSampler");
+        sampler_parameter = (PFNGLSAMPLERPARAMETERIPROC)SDL_GL_GetProcAddress("glSamplerParameteri");
+    }
+    if (!active_texture || !gen_samplers || !bind_sampler || !sampler_parameter) return 0;
+    es_enter();
+    active_texture(GL_TEXTURE0);
+    if (es_shown_last && es_shown) {
+        texture = (GLuint)SDL_GetNumberProperty(SDL_GetTextureProperties(es_shown),
+                                                SDL_PROP_TEXTURE_OPENGLES2_TEXTURE_NUMBER, 0);
+        w = es_shown_w;
+        h = es_shown_h;
+        smoothed = GlPicture_Scale() >= 2;
+    } else {
+        /* A texture of our own: how SDL orders the one it makes of these
+         * pixels is its own business. ES takes no BGRA, so red and blue are
+         * exchanged as it is read. */
+        w = picture_w;
+        h = picture_h;
+        smoothed = 0;
+        if (!es_soft) glGenTextures(1, &es_soft);
+        texture = es_soft;
+        glBindTexture(GL_TEXTURE_2D, es_soft);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        if (es_soft_w != w || es_soft_h != h) {
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_BLUE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, GL_RED);
+            es_soft_w = w;
+            es_soft_h = h;
+        }
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, picture_pixels);
+    }
+    if (!es_sampler) {
+        gen_samplers(1, &es_sampler);
+        sampler_parameter(es_sampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        sampler_parameter(es_sampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    /* A sampler, since SDL remembers the filter it set on its texture. */
+    sampler_parameter(es_sampler, GL_TEXTURE_MIN_FILTER, filter);
+    sampler_parameter(es_sampler, GL_TEXTURE_MAG_FILTER, filter);
+    bind_sampler(0, es_sampler);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    PresentPass_TextureSize(w, h);
+    effects = PresentPass_Begin(texture, h, 0.0f, 0.0f, 1.0f, 1.0f, smoothed);
+    if (effects) {
+        glViewport(0, 0, output_w, output_h);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        clip_quad(layout.dst.x, layout.dst.y, layout.dst.w, layout.dst.h, 0, 0, 1, 1);
+        PresentPass_End();
+    }
+    bind_sampler(0, 0);
+    es_leave();
+    return effects;
 }
 
 static void show(void)
@@ -2143,15 +2345,17 @@ static void show(void)
     physical.y = layout.dst.y * layout.pixel_y;
     physical.w = layout.dst.w * layout.pixel_x;
     physical.h = layout.dst.h * layout.pixel_y;
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-    SDL_RenderClear(renderer);
-    /* OpenGL ES: the pass's frame (es_take_frame), also when the menu is
-     * repainted over it. */
-    if (es_shown_last && es_shown) {
-        SDL_SetTextureScaleMode(es_shown, Settings_Get(SET_FILTER) ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
-        SDL_RenderTexture(renderer, es_shown, NULL, &physical);
-    } else {
-        SDL_RenderTexture(renderer, picture, NULL, &physical);
+    if (!es_show_filtered()) {
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        /* OpenGL ES: the pass's frame (es_take_frame), also when the menu is
+         * repainted over it. */
+        if (es_shown_last && es_shown) {
+            SDL_SetTextureScaleMode(es_shown, Settings_Get(SET_FILTER) ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+            SDL_RenderTexture(renderer, es_shown, NULL, &physical);
+        } else {
+            SDL_RenderTexture(renderer, picture, NULL, &physical);
+        }
     }
     SDL_RenderTexture(renderer, overlay, NULL, NULL);
     if (window_shot_pending) {
@@ -2573,6 +2777,27 @@ static void pump(void)
         if (event.type == SDL_EVENT_MOUSE_MOTION && event.motion.which == SDL_TOUCH_MOUSEID &&
             (touch_mouse_on_pad || TouchPad_Covers((int)event.motion.x, (int)event.motion.y)))
             continue;
+        /* A mouse edits the touch layout too; the menu bar stays the menu's. */
+        if (TouchPad_Editing() && SDL_GetWindowFromEvent(&event) == window) {
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT &&
+                event.button.y >= Menu_Height()) {
+                touch_edit_mouse = 1;
+                TouchPad_Finger(TOUCH_FINGER_DOWN, TOUCH_EDIT_MOUSE, (int)event.button.x, (int)event.button.y);
+                menu_dirty = 1;
+                continue;
+            }
+            if (event.type == SDL_EVENT_MOUSE_MOTION && touch_edit_mouse) {
+                if (TouchPad_Finger(TOUCH_FINGER_MOVE, TOUCH_EDIT_MOUSE, (int)event.motion.x, (int)event.motion.y))
+                    menu_dirty = 1;
+                continue;
+            }
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT && touch_edit_mouse) {
+                touch_edit_mouse = 0;
+                TouchPad_Finger(TOUCH_FINGER_UP, TOUCH_EDIT_MOUSE, (int)event.button.x, (int)event.button.y);
+                menu_dirty = 1;
+                continue;
+            }
+        }
         if (mouse_relative && SDL_GetWindowFromEvent(&event) == window) {
             if (event.type == SDL_EVENT_MOUSE_MOTION && event.motion.which != SDL_TOUCH_MOUSEID) {
                 mouse_gather(event.motion.xrel, event.motion.yrel);
@@ -2595,11 +2820,15 @@ static void pump(void)
             window && SDL_GetWindowFromEvent(&event) == window) {
             if (text_event(&event)) continue;
         }
-        /* A tap at the top of the screen shows the hidden bar under it, so
-         * the press lands on the bar's menu there. */
+        /* A tap on a menu's title at the top of the screen shows the hidden
+         * bar under it, so the press lands on that menu. A tap on the bar's
+         * empty part opens nothing: it shows nothing either, and goes to the
+         * game. Before, the bar showed for two frames and hid again, and the
+         * picture flickered (issue #556). */
         if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.which == SDL_TOUCH_MOUSEID) {
             pointer_is_mouse = 0;
-            if (covers_screen() && event.button.y < Menu_Height() && menu_reveal_frames < 2) menu_reveal_frames = 2;
+            if (covers_screen() && Menu_BarItemAt(menu_event.x, menu_event.y) >= 0 && menu_reveal_frames < 2)
+                menu_reveal_frames = 2;
         }
         if ((event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) && !event.key.repeat)
             LOG(LOG_INPUT, "key %s %s (scancode %d), input %s", SDL_GetScancodeName(event.key.scancode),
@@ -2689,6 +2918,11 @@ static void pump(void)
             update_display_refresh();
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
+            if (TouchPad_Editing()) { /* the edit ends with Cancel, as Back does */
+                TouchPad_EditEnd(0);
+                touch_edit_settle();
+                menu_dirty = 1;
+            }
             if(!controls_window)ControlsRuntime_ResetKeys(); mouse_bits=wheel_now=0;wheel_frames=0;
             /* host->mouse's buttons too: a release away from the window is never seen */
             mouse_held = 0;
@@ -2747,6 +2981,21 @@ static void pump(void)
             if (event.key.repeat) {
                 break;
             }
+            /* Editing the touch layout: the keys are the edit's. Enter (or
+             * the pad's Cross) is Done, Escape (or Circle, or Android's Back)
+             * is Cancel, R resets, + and - resize the selected button.
+             * Nothing else reaches the game, which is paused under it. */
+            if (TouchPad_Editing()) {
+                if (down && (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_X)) TouchPad_EditEnd(1);
+                else if (down && (key == SDLK_ESCAPE || key == SDLK_C || key == SDLK_AC_BACK)) TouchPad_EditEnd(0);
+                else if (down && key == SDLK_R) TouchPad_EditPress(TOUCH_EDIT_RESET);
+                else if (down && (key == SDLK_PLUS || key == SDLK_EQUALS || key == SDLK_KP_PLUS))
+                    TouchPad_EditPress(TOUCH_EDIT_LARGER);
+                else if (down && (key == SDLK_MINUS || key == SDLK_KP_MINUS)) TouchPad_EditPress(TOUCH_EDIT_SMALLER);
+                touch_edit_settle();
+                menu_dirty = 1;
+                break;
+            }
             /* Alt+Enter (either Enter), beside the Fullscreen binding. The
              * press stops here, so the Enter under Alt never reaches the pad
              * as Start; Alt itself is a reserved modifier (controls.c). */
@@ -2790,7 +3039,8 @@ static void pump(void)
     if (mods_window && ModsWindow_Tick()) mods_dirty = 1; /* the folder picker's answer */
     if (mods_window && mods_dirty) draw_mods();
     mods_dirty = 0;
-    if (TouchPad_SetMode(Settings_Get(SET_TOUCH_PAD))) menu_dirty = 1;
+    /* A pad set to hide shows while its layout is edited. */
+    if (TouchPad_SetMode(TouchPad_Editing() ? TOUCH_PAD_SHOW : Settings_Get(SET_TOUCH_PAD))) menu_dirty = 1;
     if (TouchPad_SetStyle(Settings_Get(SET_TOUCH_STYLE))) menu_dirty = 1;
     /* Once per pump, after every event of it: SDL delivers a tap as finger
      * events and mouse events made of them, and the pad yielding or coming
@@ -2800,26 +3050,30 @@ static void pump(void)
      * slot); SPEED steps Game speed through x1 to x4, back to x1 after x4 or
      * from any other speed, and saves it as the menu does. While a menu, a
      * notice or the bar drawn over the picture is up, the pad steps aside
-     * (touch_pad.h). */
-    if (TouchPad_TakeMenu()) {
+     * (touch_pad.h). While the layout is edited nothing else fires: the pad is
+     * the edit's, and the game is paused under it. */
+    if (!TouchPad_Editing() && TouchPad_TakeMenu()) {
         if (TouchPad_Style() == TOUCH_STYLE_SIMPLE) Menu_OpenAt(MENU_BAR_GAME);
         else Menu_Open();
         menu_dirty = 1;
     }
-    if (TouchPad_TakeStates()) {
+    if (!TouchPad_Editing() && TouchPad_TakeStates()) {
         Menu_OpenAt(MENU_BAR_FILE);
         menu_dirty = 1;
     }
-    if (TouchPad_TakeSpeed()) {
+    if (!TouchPad_Editing() && TouchPad_TakeSpeed()) {
         int speed = Settings_Get(SET_SPEED);
         Settings_Set(SET_SPEED, speed >= 100 && speed < 400 ? (speed / 100 + 1) * 100 : 100);
         Settings_Save();
         menu_dirty = 1;
     }
     update_menu_visibility();
-    if (TouchPad_Block(Menu_IsOpen() || Menu_NoticeShown() || (bar_overlays() && menu_visible) || Panel_Shown()))
+    /* The edit is its own overlay: it is not blocked by the menus, and none
+     * is open under it (opening one ends it, below). */
+    if (!TouchPad_Editing() &&
+        TouchPad_Block(Menu_IsOpen() || Menu_NoticeShown() || (bar_overlays() && menu_visible) || Panel_Shown()))
         menu_dirty = 1;
-    touch_bits = TouchPad_Update();
+    touch_bits = TouchPad_Editing() ? 0 : TouchPad_Update();
     {
         int focused = window && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS);
         int relative = mouse_wanted && focused && !Menu_IsOpen() && !Menu_NoticeShown() && !Panel_Shown() &&
@@ -2827,9 +3081,22 @@ static void pump(void)
         if (relative != mouse_relative) set_mouse_relative(relative);
     }
     Gamepad_Poll(current_frame);
-    if (HostActions_Run(&quit)) menu_dirty = 1;
+    /* The keys and shortcuts are the edit's while it lasts: nothing of them runs. */
+    if (!TouchPad_Editing() && HostActions_Run(&quit)) menu_dirty = 1;
     /* While a player's replay plays, the pad is its remote (replay_remote.h), unless a menu, a notice or a panel has it. */
-    if (ReplayRemote_Poll(Menu_IsOpen() || Menu_NoticeShown() || Panel_Shown())) menu_dirty = 1;
+    if (!TouchPad_Editing() && ReplayRemote_Poll(Menu_IsOpen() || Menu_NoticeShown() || Panel_Shown())) menu_dirty = 1;
+    /* An overlay or a menu opened under the edit ends it (Cancel). */
+    if (TouchPad_Editing() &&
+        (Menu_IsOpen() || Menu_NoticeShown() || Panel_Shown() || (bar_overlays() && menu_visible))) {
+        TouchPad_EditEnd(0);
+        touch_edit_settle();
+        menu_dirty = 1;
+        if (!TouchPad_Editing() &&
+            TouchPad_Block(Menu_IsOpen() || Menu_NoticeShown() || (bar_overlays() && menu_visible) || Panel_Shown()))
+            menu_dirty = 1;
+    }
+    /* Done or Cancel (the controls, a key, Back): the clock back, and the layout kept if Done. */
+    touch_edit_settle();
     /* A notice answers a controller and keeps the game's input at rest. */
     ControlsRuntime_Hold(Menu_NoticeShown());
     if (Menu_NoticePad(ControlsRuntime_TakePadPresses() | TouchPad_TakePresses(), &quit)) menu_dirty = 1;
@@ -2980,6 +3247,9 @@ static void create_window(const char *title)
         }
         if (!window) window = SDL_CreateWindow(title, 320 * fitted, 240 * fitted + Menu_Height(), flags);
     }
+#ifdef SDL_PLATFORM_ANDROID
+    if (window) Android_ClearSystemBars();
+#endif
 }
 
 /* The renderer's context is OpenGL ES 3: the pass in it, when start_pass. */
@@ -2998,6 +3268,7 @@ static void es_open(int start_pass)
     LOG(LOG_WINDOW, "OpenGL ES renderer %s, version %s, video %s", glGetString(GL_RENDERER), glGetString(GL_VERSION),
         SDL_GetCurrentVideoDriver());
     es_picture = start_pass ? GlPicture_Init() : 0;
+    es_effects = PresentPass_InitEs();
     es_leave();
 }
 
@@ -3039,7 +3310,10 @@ static void reset_renderer(void)
     fprintf(stderr, "memories-pc: the renderer's device was reset (%s); making it again\n",
             SDL_GetRendererName(renderer));
     GlPicture_Lost();
-    es_picture = 0;
+    PresentPass_Lost();
+    es_picture = es_effects = 0;
+    es_sampler = es_soft = 0;
+    es_soft_w = es_soft_h = 0;
     es_context = NULL;
     SDL_DestroyRenderer(renderer); /* and the textures */
     picture = overlay = es_shown = NULL;
@@ -3061,6 +3335,7 @@ static void reset_renderer(void)
         es_leave();
     }
     Menu_SetHdPicture(es_picture);
+    Menu_SetPresentPass(es_effects ? MENU_PRESENT_PASS_ES : 0);
     swap_interval = -1; /* set again on the new renderer */
     menu_dirty = 1;
 }
@@ -3698,7 +3973,8 @@ int Platform_Open(const char *title)
         Monitor_Fact("gpu", "no OpenGL: SDL renderer %s", SDL_GetRendererName(renderer));
         LOG(LOG_WINDOW, "SDL fallback renderer %s, video %s", SDL_GetRendererName(renderer), SDL_GetCurrentVideoDriver());
     }
-    Menu_SetPresentPass(use_gl); /* present_pass.c: the desktop presenter's alone */
+    /* present_pass.c: the desktop presenter, or OpenGL ES 3 */
+    Menu_SetPresentPass(use_gl ? MENU_PRESENT_PASS_ALL : es_effects ? MENU_PRESENT_PASS_ES : 0);
     /* The mods, now there is a window to show them on: a big one takes
      * minutes on a phone (loading.h). Nothing Menu_Init or the picture pass
      * set up above reads them; the window's pointer, mouse and overlay hooks
@@ -4335,6 +4611,7 @@ int Platform_CopyText(const char *text)
 }
 void Platform_OpenMods(void) { Memories_OnHostStack(open_mods_on_host, NULL); }
 void Platform_OpenControls(void) { Memories_OnHostStack(open_controls_on_host, NULL); }
+
 void Platform_Present(const uint16_t *vram, int stride, int x, int y, int w, int h, int rgb24)
 {
     PresentCall call = {vram, {stride, x, y, w, h, rgb24, 0}, NULL, 0};
@@ -4359,3 +4636,76 @@ int Platform_StartAudio(void (*mix)(int16_t *, size_t))
     return call.result;
 }
 #endif
+
+/* View > Touch controls > Edit touch layout: the pad over the game, outlined
+ * and edited by touch or key (the pump's), with the clock stopped, and given
+ * back as it was when Done or Cancel ends it. The menu this comes from still
+ * blocks the pad, so the edit unblocks it; a pad set to hide shows for the
+ * edit and is hidden again after, by the pump. */
+void Platform_EditTouchLayout(void)
+{
+    if (TouchPad_Editing()) return;
+    TouchPad_Block(0);
+    TouchPad_SetMode(TOUCH_PAD_SHOW);
+    if (!TouchPad_EditBegin()) return;
+    touch_edit_open = 1;
+    touch_edit_mouse = 0;
+    touch_edit_portrait = layout.win_h > layout.win_w;
+    touch_edit_clock = Platform_ClockRate();
+    if (touch_edit_clock) Platform_SetClockRate(0);
+    menu_dirty = 1;
+}
+
+/* The edit is over (Done, Cancel, Reset through its controls, a key, Back, a
+ * lost focus, a turned screen or a menu): the clock back, and the layout saved
+ * if Done kept it. Called once per pump and after each key. */
+static void touch_edit_settle(void)
+{
+    if (!touch_edit_open || TouchPad_Editing()) return;
+    touch_edit_open = 0;
+    if (touch_edit_clock) {
+        Platform_SetClockRate(touch_edit_clock);
+        touch_edit_clock = 0;
+    }
+    if (TouchPad_TakeKept()) save_touch_layout();
+    menu_dirty = 1;
+}
+
+/* `touch_<style>_<l|p>_<button>`: one named setting for each button's word
+ * (settings.h, Settings_SetNamed), only for the ones set: a word 0 is removed,
+ * so the file keeps what the player made and nothing for the untouched. */
+static void touch_layout_key(char *key, size_t size, int style, int portrait, int button)
+{
+    snprintf(key, size, "touch_%s_%s_%d", style == TOUCH_STYLE_SIMPLE ? "simple" : "game", portrait ? "p" : "l", button);
+}
+
+static void save_touch_layout(void)
+{
+    int style, portrait, b;
+    char key[48];
+    for (style = 0; style < 2; style++) {
+        for (portrait = 0; portrait < 2; portrait++) {
+            for (b = 0; b < TOUCH_BUTTONS; b++) {
+                int word = TouchPad_LayoutWord(style, portrait, (TouchButton)b);
+                touch_layout_key(key, sizeof(key), style, portrait, b);
+                if (word) Settings_SetNamed(key, word);
+                else Settings_RemoveNamed(key);
+            }
+        }
+    }
+    Settings_Save();
+}
+
+static void load_touch_layout(void)
+{
+    int style, portrait, b;
+    char key[48];
+    for (style = 0; style < 2; style++) {
+        for (portrait = 0; portrait < 2; portrait++) {
+            for (b = 0; b < TOUCH_BUTTONS; b++) {
+                touch_layout_key(key, sizeof(key), style, portrait, b);
+                TouchPad_SetLayoutWord(style, portrait, (TouchButton)b, Settings_GetNamed(key, 0));
+            }
+        }
+    }
+}

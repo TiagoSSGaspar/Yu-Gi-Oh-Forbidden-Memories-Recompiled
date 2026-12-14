@@ -2,33 +2,33 @@
 #include "cheats.h"
 #include "types.h"
 #include "game/card_constants.h"
-#include "game/save_data.h"
+#include "game/mem_card.h"
 #include "pc/cards/cards.h"
 #include "pc/cards/tables.h"
-#include "game/duel_side_state.h"
+#include "game/duel_scene.h"
 #include "game/main_modes.h"
 #include <stdio.h>
 #include <stdlib.h>
 
-extern u8 D_8009B26C; /* the active mode (main_mode_state.h, main_modes.h) */
-extern u8 D_8009B26E; /* main_run_duel.c: Main_RunDuel's step, 0x80 once set up */
+extern u8 gMain_bActiveModeState; /* the active mode (main_mode_state.h, main_modes.h) */
+extern u8 gMain_bModeRunnerStep; /* main_run_duel.c: Main_RunDuel's step, 0x80 once set up */
 
 /* A game is started or loaded: the save workspace holds a deck. Before
  * that it is scratch (the port's one test, as deck_menu.c's game_loaded). */
 int Cheats_SaveLoaded(void)
 {
-    return ((const SaveDataWorkspace *)D_801D0000)->state.player_deck[0] != 0;
+    return gSaveData_Workspace.state.player_deck[0] != 0;
 }
 
 /* Build Deck, and its screen before a duel (Main_RunDuel's first step,
  * 0x80 once set up, as deck_menu.c's duel_chest), copy the trunk into their
- * workspace as they open (func_800323F8) and write that copy back over it
- * as they close (func_800339D0): cards given in between are not listed,
+ * workspace as they open (BuildDeck_InitScreen) and write that copy back over it
+ * as they close (BuildDeck_UpdateExitConfirmation): cards given in between are not listed,
  * and leaving takes them back. */
 int Cheats_ChestOnScreen(void)
 {
-    int mode = D_8009B26C & 0x1F;
-    return mode == MAIN_MODE_BUILD_DECK || (mode == MAIN_MODE_DUEL && D_8009B26E == 0x80);
+    int mode = gMain_bActiveModeState & 0x1F;
+    return mode == MAIN_MODE_BUILD_DECK || (mode == MAIN_MODE_DUEL && gMain_bModeRunnerStep == 0x80);
 }
 
 /* The chest lives in the persistent save state at 0x801D0250: one byte per
@@ -83,7 +83,7 @@ int Cheats_UnlockAllFreeDuelists(void)
 }
 
 /* SaveDataState.starchips (0x801D07E0), which the duel's reward caps at
- * 999999 (func_800218F0) and the Password screen spends. That screen copies
+ * 999999 (DuelScene_UpdateResultRewards) and the Password screen spends. That screen copies
  * the balance for display when it opens and at each payment step, so a
  * change made while it is open shows from the next of those. */
 int Cheats_SetStarchips(unsigned value)
@@ -136,7 +136,7 @@ int Cheats_DeckCount(const char *list)
 
 int Cheats_SetDeck(const char *list)
 {
-    SaveDataWorkspace *save = (SaveDataWorkspace *)D_801D0000;
+    SaveDataWorkspace *save = &gSaveData_Workspace;
     int ids[DECK_SIZE], count = parse_deck(list, ids), i;
     if (!count) return 0;
     for (i = 0; i < DECK_SIZE; i++) save->state.player_deck[i] = (u16)ids[i % count];

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -17,7 +18,7 @@ from pe_layout import link_layout_problems, pe_layout_gaps
 ROOT = Path(__file__).resolve().parents[2]
 
 # build_mod.py's targets: each has its export list in every SDK.
-TARGETS = ("i386", "x86_64-windows", "aarch64-translated")
+TARGETS = ("i386", "x86_64-windows", "x86_64-linux", "aarch64-translated")
 
 
 def read_bytes(path, name):
@@ -216,9 +217,9 @@ def check_launchers(path, root, contents, windows):
 
 def check(path, guest_ir_wanted=True):
     windows = path.suffix == ".zip"
-    # The 64-bit Windows game (package.py windows-x64): an x86-64
-    # executable, with its code mods' x86_64-windows objects.
-    wide = path.name.endswith("-windows-x64.zip")
+    # The 64-bit games (package.py windows-x64, linux-x64): an x86-64
+    # executable, with its code mods' objects for it.
+    wide = path.name.endswith(("-windows-x64.zip", "-linux-x64.tar.gz"))
     if windows:
         with zipfile.ZipFile(path) as archive:
             assert archive.testzip() is None
@@ -235,6 +236,12 @@ def check(path, guest_ir_wanted=True):
             readme = archive.read(next(name for name in names if name.endswith("/README.txt") and name.count("/") == 1))
             assert wide == (b"needs a 64-bit build of this mod" in readme), \
                 "the README's Mods section is not this archive's"
+            # Which of the two Windows archives to take, and what does not
+            # cross between them (package.py X64_INTRO); the 32-bit README
+            # is the release's own, unchanged.
+            assert wide == (b"Two Windows games" in readme and b"-windows-x64.zip" in readme
+                            and b"Save states (F5/F7)" in readme), "the README does not say which archive this is"
+            assert wide == (b"Keep each in its own folder." in readme), "the README does not say to keep the two apart"
     else:
         with tarfile.open(path) as archive:
             members = archive.getmembers()
@@ -242,10 +249,23 @@ def check(path, guest_ir_wanted=True):
             assert all(item.isfile() or item.isdir() for item in members), "unexpected links or special files"
             executable = [item for item in members if item.name.endswith("/memories-pc")]
             assert len(executable) == 1 and executable[0].mode & 0o111, "Linux executable must be executable"
+            image = archive.extractfile(executable[0]).read()
+            machine = struct.unpack_from("<H", image, 18)[0]
+            assert machine == (62 if wide else 3), f"memories-pc is for machine {machine}"
+            # What the system has to have: an old C library and nothing that
+            # is linked in (build_linux_sysroot.py).
+            versions = {tuple(map(int, found.split(b"."))) for found in re.findall(rb"\0GLIBC_(\d+\.\d+)", image)}
+            assert versions and max(versions) <= (2, 31), f"memories-pc needs glibc {max(versions)}"
+            for library in (b"libSDL3.so", b"libfreetype.so.", b"libfontconfig.so.", b"libpng16.so."):
+                assert b"\0" + library not in image, f"memories-pc needs the system's {library.decode()}"
+            readme = archive.extractfile(next(item for item in members if item.name.endswith("/README.txt")
+                                              and item.name.count("/") == 1)).read()
+            assert wide == (b"needs a 64-bit build of this mod" in readme and b"Two Linux games" in readme
+                            and b"x86_64-linux.o" in readme), "the README is not this archive's"
+            assert wide != (b"This is a 32-bit program" in readme), "the README's Linux section is not this archive's"
     roots = {PurePosixPath(name).parts[0] for name in names}
     assert len(roots) == 1, "archive needs one top-level folder"
-    if windows:
-        assert next(iter(roots)).endswith("-x64") == wide, "the two Windows archives need distinct top folders"
+    assert next(iter(roots)).endswith("-x64") == wide, "a system's two archives need distinct top folders"
     assert all(not PurePosixPath(name).is_absolute() and ".." not in PurePosixPath(name).parts for name in names)
     contents = {str(PurePosixPath(name).relative_to(next(iter(roots)))) for name in names}
     required = {"README.txt", "LICENSE", "buildid", "commit", "game/README.txt",
@@ -264,8 +284,10 @@ def check(path, guest_ir_wanted=True):
     # Each code mod beside the game has the object for this game's target,
     # and not another target's.
     objects = [name for name in contents if name.startswith("mods/") and name.endswith(".o")]
-    ours = [name for name in objects if name.endswith(".x86_64-windows.o") == wide
-            and not name.endswith((".aarch64.o", ".aarch64-translated.o"))]
+    others = [f".{target}.o" for target in (*TARGETS, "aarch64")]
+    if wide:
+        others.remove(suffix := ".x86_64-windows.o" if windows else ".x86_64-linux.o")
+    ours = [name for name in objects if not name.endswith(tuple(others)) and (not wide or name.endswith(suffix))]
     assert objects and ours == objects, f"mods/ has another target's objects: {sorted(set(objects) - set(ours))}"
     # The SDK's export lists: one per target build_mod.py builds for, so it
     # checks every object it makes (tools/pc/package.py), and for a 32-bit

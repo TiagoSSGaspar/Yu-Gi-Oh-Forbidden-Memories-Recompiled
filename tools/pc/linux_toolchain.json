@@ -7,14 +7,26 @@
     "bin/llvm-config",
     "bin/lld",
     "bin/ld.lld",
+    "bin/clang",
+    "bin/clang-21",
+    "bin/llvm-nm",
+    "bin/llvm-objcopy",
+    "bin/llvm-objdump",
+    "bin/llvm-readelf",
+    "bin/llvm-readobj",
     "include/llvm/*",
     "include/llvm-c/*",
+    "lib/clang/21/include/*",
     "lib/libLLVM*"
   ],
   "unpacked": [
     "bin/llvm-config",
     "bin/ld.lld",
+    "bin/clang",
+    "bin/llvm-objdump",
+    "bin/llvm-readelf",
     "include/llvm/Config/llvm-config.h",
+    "lib/clang/21/include/stddef.h",
     "lib/libLLVMCore.a"
   ]
 }

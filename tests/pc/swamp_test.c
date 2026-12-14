@@ -10,9 +10,9 @@
 
 ModernRulesState gModernRules_State;
 u16 gDuel_wSceneStateFlags;
-u16 D_8009B170[2], D_8009B178[2];
-DisplayObject *D_800E9EF0[7];
-DuelCardRecord D_801A7AD8[DUEL_CARD_RECORD_COUNT];
+u16 gDuel_awSavedStatModifiers[2], gDuel_awSavedRecordFlags[2];
+DisplayObjectWorkSlots gDisplayObject_apWorkSlots;
+DuelCardRecord gDuel_aCardRecords[DUEL_CARD_RECORD_COUNT];
 static DisplayObject attacker_object, attacked_object;
 static int applied_flags;
 
@@ -25,7 +25,7 @@ s32 Duel_CalcCardStats(DuelCardRecord *card)
     int attack = base_attack(card->card_id) + card->stat_modifier;
     return (attack & 0xFFFF) | (1500 + card->stat_modifier) << 16;
 }
-void Duel_ApplyCardObjectFlags(DuelCardDisplayObject *object) { (void)object; applied_flags++; }
+void Duel_ApplyCardObjectFlags(DisplayObject *object) { (void)object; applied_flags++; }
 /* The wall of Kuribohs is tested on its own (multiply_test.c). */
 static int multiply_began, multiply_over;
 void Multiply_BattleBegan(void) { multiply_began++; }
@@ -39,17 +39,17 @@ void DuelScene_UpdateBattle(void)
 {
     battle_frames++;
     if (!(gDuel_wSceneStateFlags & SCENE_STARTED)) {
-        DuelCardRecord *attacked = &D_801A7AD8[attacked_object.field_6A];
-        D_8009B170[1] = (u16)attacked->stat_modifier;
-        D_8009B178[1] = attacked->flags;
-        attacked->flags &= (u16)~DUEL_CARD_FLAG_OCCUPIED;
+        DuelCardRecord *attacked = &gDuel_aCardRecords[attacked_object.kind_index.card_record_index];
+        gDuel_awSavedStatModifiers[1] = (u16)attacked->stat_modifier;
+        gDuel_awSavedRecordFlags[1] = attacked->status.f.flags;
+        attacked->status.f.flags &= (u16)~DUEL_CARD_FLAG_OCCUPIED;
         gDuel_wSceneStateFlags |= SCENE_STARTED;
         return;
     }
     if (battle_ends) {
-        DuelCardRecord *attacked = &D_801A7AD8[attacked_object.field_6A];
-        attacked->flags = battle_destroys ? 0 : (u16)(DUEL_CARD_FLAG_OCCUPIED | (D_8009B178[1] & 0xA00));
-        attacked->stat_modifier = (s16)D_8009B170[1];
+        DuelCardRecord *attacked = &gDuel_aCardRecords[attacked_object.kind_index.card_record_index];
+        attacked->status.f.flags = battle_destroys ? 0 : (u16)(DUEL_CARD_FLAG_OCCUPIED | (gDuel_awSavedRecordFlags[1] & 0xA00));
+        attacked->stat_modifier = (s16)gDuel_awSavedStatModifiers[1];
         gDuel_wSceneStateFlags = 5;
     }
 }
@@ -80,18 +80,18 @@ static MemoriesMod fake_mod;
 
 static void put(int r, int id, unsigned flags)
 {
-    memset(&D_801A7AD8[r], 0, sizeof D_801A7AD8[r]);
-    D_801A7AD8[r].card_id = (s16)id;
-    D_801A7AD8[r].flags = (u16)(DUEL_CARD_FLAG_OCCUPIED | flags);
-    D_801A7AD8[r].object = &attacked_object;
+    memset(&gDuel_aCardRecords[r], 0, sizeof gDuel_aCardRecords[r]);
+    gDuel_aCardRecords[r].card_id = (s16)id;
+    gDuel_aCardRecords[r].status.f.flags = (u16)(DUEL_CARD_FLAG_OCCUPIED | flags);
+    gDuel_aCardRecords[r].object = &attacked_object;
 }
 /* A battle against record `attacked`: its first frame, then the last. */
 static void battle_start(int attacked)
 {
-    attacker_object.field_6A = 5;
-    attacked_object.field_6A = (u8)attacked;
-    D_800E9EF0[0] = &attacker_object;
-    D_800E9EF0[1] = &attacked_object;
+    attacker_object.kind_index.card_record_index = 5;
+    attacked_object.kind_index.card_record_index = (u8)attacked;
+    gDisplayObject_apWorkSlots.slots[0] = &attacker_object;
+    gDisplayObject_apWorkSlots.slots[1] = &attacked_object;
     gDuel_wSceneStateFlags = SCENE_BATTLE;
     battle_ends = 0;
     battle();
@@ -105,7 +105,7 @@ static void battle_end(void)
 
 int main(void)
 {
-    fake_host.api = 31;
+    fake_host.api = 36;
     fake_host.setting = fake_setting;
     fake_host.applied = fake_applied;
     fake_host.hook = fake_hook;
@@ -125,16 +125,16 @@ int main(void)
     put(22, LAVA_BATTLEGUARD, 0);
     battle_start(20);
     assert(W.record == 20 && W.boost == 1550 && W.total == 3350);
-    assert((Duel_CalcCardStats(&D_801A7AD8[20]) & 0xFFFF) == 3350 && (s16)D_8009B170[1] == 1550);
-    assert(!(D_801A7AD8[20].flags & DUEL_CARD_FLAG_DEFENSE_POSITION) && !(D_8009B178[1] & DUEL_CARD_FLAG_DEFENSE_POSITION));
+    assert((Duel_CalcCardStats(&gDuel_aCardRecords[20]) & 0xFFFF) == 3350 && (s16)gDuel_awSavedStatModifiers[1] == 1550);
+    assert(!(gDuel_aCardRecords[20].status.f.flags & DUEL_CARD_FLAG_DEFENSE_POSITION) && !(gDuel_awSavedRecordFlags[1] & DUEL_CARD_FLAG_DEFENSE_POSITION));
     /* The line during the battle. */
     drawn_count = 0;
     overlay();
     assert(earlier == 1 && drawn_count == 1 && !strcmp(drawn, "Os irmãos do pântano se unem: 3350"));
     /* The battle over, the battleguard still there: its own ATK, in defense. */
     battle_end();
-    assert(W.record == -1 && D_801A7AD8[20].stat_modifier == 0 &&
-           (D_801A7AD8[20].flags & DUEL_CARD_FLAG_DEFENSE_POSITION) && applied_flags == 1);
+    assert(W.record == -1 && gDuel_aCardRecords[20].stat_modifier == 0 &&
+           (gDuel_aCardRecords[20].status.f.flags & DUEL_CARD_FLAG_DEFENSE_POSITION) && applied_flags == 1);
     drawn_count = 0;
     overlay();
     assert(drawn_count == 0);
@@ -152,7 +152,7 @@ int main(void)
     /* One brother alone, another monster attacked, the setting off: nothing. */
     put(22, 7, 0);
     battle_start(20);
-    assert(W.record == -1 && D_801A7AD8[20].stat_modifier == 0);
+    assert(W.record == -1 && gDuel_aCardRecords[20].stat_modifier == 0);
     battle_end();
     put(22, LAVA_BATTLEGUARD, 0);
     battle_start(22);
@@ -163,18 +163,18 @@ int main(void)
     battle_end();
     swamp_setting = 0;
     battle_start(20);
-    assert(W.record == -1 && (D_801A7AD8[20].stat_modifier == 0));
+    assert(W.record == -1 && (gDuel_aCardRecords[20].stat_modifier == 0));
     battle_end();
     swamp_setting = 1;
     /* The brother on the other side does not count. */
     put(22, 0, 0);
-    D_801A7AD8[22].flags = 0;
+    gDuel_aCardRecords[22].status.f.flags = 0;
     put(7, LAVA_BATTLEGUARD, 0);
     battle_start(20);
     assert(W.record == -1);
     battle_end();
     /* A direct attack: nothing. */
-    D_800E9EF0[1] = 0;
+    gDisplayObject_apWorkSlots.slots[1] = 0;
     gDuel_wSceneStateFlags = SCENE_BATTLE;
     battle();
     assert(W.record == -1);

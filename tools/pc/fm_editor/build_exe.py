@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the editor as a program of its own with PyInstaller.
 
-    python -m pip install pyinstaller
+    python -m pip install pyinstaller -r tools/pc/fm_editor/requirements-build.txt
     python tools/pc/fm_editor/build_exe.py [--dist tmp/pc/fm-editor] [--version v0.1.3]
 
 Writes <dist>/fm-editor, a program that needs no Python on the player's
@@ -26,6 +26,96 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+
+# The Pillow the editor ships (images.PILLOW): its wheels are for CPython 3.10+
+# on Windows, Linux and macOS arm64, and the release builds run Python 3.12
+# (requirements-build.txt has their sha256).
+PILLOW = "13.0.0"
+
+# What the editor imports through Pillow, and nothing else: format detection
+# (PngImagePlugin wrote the PNGs' chunks, and MpoImagePlugin is what a JPEG is
+# opened as) and the five formats images.read takes. PyInstaller's own
+# hooks/hook-PIL.Image.py would bring every plugin in (AVIF's 7 MB module,
+# TIFF, JPEG 2000...), so it is replaced (pillow_hook below).
+PILLOW_PLUGINS = ("PngImagePlugin", "JpegImagePlugin", "MpoImagePlugin", "BmpImagePlugin",
+                  "WebPImagePlugin", "GifImagePlugin")
+# Modules the plugins import by name that PyInstaller's analysis cannot see
+# (an import inside a function, or of a name only): a GIF needs these, and
+# without them Pillow opens it as "cannot identify image file".
+PILLOW_MODULES = ("GimpGradientFile", "GimpPaletteFile", "PaletteFile", "ImageChops", "ImageMath",
+                  "ImageOps", "ImagePalette", "ImageSequence")
+# What Pillow's modules carry that the editor never uses: the Tk bindings
+# (ImageTk), the Qt ones and the little CMS (each imported inside a function,
+# so leaving them out is safe). Nothing a kept plugin imports may be here:
+# GifImagePlugin imports ImageMath at its top, so it stays in.
+PILLOW_EXCLUDES = ("PIL.ImageTk", "PIL.ImageQt", "PIL.ImageCms")
+
+
+def pillow_hook(work: Path) -> Path:
+    """A hook folder of our own, put first in --additional-hooks-dir: it
+    replaces PyInstaller's PIL hooks with one that keeps the editor's formats
+    only."""
+    hooks = work / "hooks"
+    hooks.mkdir(parents=True, exist_ok=True)
+    plugins = repr(list(PILLOW_PLUGINS))
+    modules = repr(list(PILLOW_MODULES))
+    text = f"""# Written by build_exe.py (the FM Editor's Pillow).
+from PyInstaller.utils.hooks import collect_submodules
+
+hiddenimports = collect_submodules('PIL', lambda name: name.split('.')[-1] in {plugins})
+hiddenimports += ['PIL.' + name for name in {modules}]
+excludedimports = ['tkinter', 'PyQt5', 'PySide2', 'PyQt6', 'PySide6', 'IPython']
+"""
+    for name in ("hook-PIL.py", "hook-PIL.Image.py"):
+        (hooks / name).write_text(text, encoding="utf-8", newline="\n")
+    return hooks
+
+
+EDITOR_FORMATS = ("PNG", "JPEG", "BMP", "WebP", "GIF")     # images.py's, what PILLOW_PLUGINS reads
+
+
+def pillow_check():
+    """None when the installed Pillow is PILLOW and the formats the editor
+    packs (PILLOW_PLUGINS) decode, else what is wrong. The build's hook keeps
+    only those plugins, so a plugin missing here would be missing in the
+    editor."""
+    import importlib.metadata
+    import io
+    try:
+        version = importlib.metadata.version("pillow")
+    except importlib.metadata.PackageNotFoundError:
+        return "Pillow is not installed: python -m pip install pillow"
+    if version != PILLOW:
+        return f"Pillow {version} is installed, not {PILLOW}"
+    from PIL import Image
+    for plugin in PILLOW_PLUGINS:        # imported as the frozen editor imports them
+        __import__(f"PIL.{plugin}")
+    for fmt, mode, color in (("PNG", "RGBA", (1, 2, 3, 4)), ("JPEG", "RGB", (5, 6, 7)),
+                            ("BMP", "RGB", (8, 9, 10)), ("WEBP", "RGBA", (11, 12, 13, 14)),
+                            ("GIF", "P", 0)):
+        data = io.BytesIO()
+        Image.new(mode, (2, 2), color).save(data, fmt)
+        data.seek(0)
+        with Image.open(data) as picture:
+            picture.load()
+            picture.convert("RGBA")
+    return None
+
+
+def write_notices(dist: Path) -> Path:
+    """fm-editor-THIRD_PARTY_NOTICES.txt for the release archive: ours, then the
+    LICENSE the installed Pillow carries, which has its libraries' too."""
+    import importlib.metadata
+    text = (HERE / "THIRD_PARTY_NOTICES.txt").read_text(encoding="utf-8")
+    try:
+        package = importlib.metadata.distribution("pillow")
+        licence = next(file for file in package.files or () if file.name == "LICENSE").read_text(encoding="utf-8")
+        text += f"\n\nPillow {package.version}, with the libraries in its package\n{'-' * 50}\n\n{licence}"
+    except (importlib.metadata.PackageNotFoundError, StopIteration):
+        pass     # an editor built without Pillow reads PNG only and carries none of it
+    out = dist / "fm-editor-THIRD_PARTY_NOTICES.txt"
+    out.write_text(text, encoding="utf-8")
+    return out
 
 
 def version_info(label: str) -> str:
@@ -57,7 +147,16 @@ def main() -> int:
     parser.add_argument("--console", action="store_true", help="keep a console window (for the command line)")
     parser.add_argument("--version", default="", help="the release, vX.Y.Z[-PRE], for the version information")
     parser.add_argument("--commit", default=os.environ.get("GITHUB_SHA"), help="source commit (default: Git checkout)")
+    parser.add_argument("--pillow-check", action="store_true",
+                        help="check that the installed Pillow reads the editor's formats, as the build will pack it")
     arguments = parser.parse_args()
+    if arguments.pillow_check:
+        problem = pillow_check()
+        if problem:
+            print(problem)
+            return 1
+        print(f"Pillow {PILLOW} reads {', '.join(EDITOR_FORMATS)}")
+        return 0
     dist = arguments.dist.resolve()
     work = dist / "build"
     work.mkdir(parents=True, exist_ok=True)
@@ -66,8 +165,11 @@ def main() -> int:
     identity = work / "build-info.json"
     identity.write_text(json.dumps(source_info(arguments.version, arguments.commit)), encoding="utf-8")
     build = ["--noconfirm", "--clean", "--distpath", str(dist), "--workpath", str(work)]
+    hooks = pillow_hook(work)
     program = ["--name", "fm-editor", "--specpath", str(work), "--paths", str(HERE.parent),
                "--hidden-import", "text_listing", "--collect-submodules", "fm_editor",
+               "--additional-hooks-dir", str(hooks),
+               *[word for name in PILLOW_EXCLUDES for word in ("--exclude-module", name)],
                "--add-data", f"{identity}{os.pathsep}fm_editor"]
     if sys.platform == "win32":
         version_file = work / "version.txt"
@@ -115,7 +217,7 @@ def main() -> int:
             built = dist / "fm-editor.app"
         else:
             built = dist / "fm-editor"
-        print(f"built {built}")
+        print(f"built {built}; {write_notices(dist).name}")
     return result.returncode
 
 

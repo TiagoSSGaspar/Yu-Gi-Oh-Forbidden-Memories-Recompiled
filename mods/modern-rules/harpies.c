@@ -13,8 +13,25 @@
 #include "types.h"
 #include "game/duel_card.h"
 #include "game/duel_card_layout.h"
-#include "game/duel_deck_card.h"
-#include "unmatched.h"
+#include "game/duel_scene.h"
+#include "game/ai.h"
+#include "game/main.h"
+#include "game/file_transfer.h"
+#include "game/duel_effect_object_pool.h"
+#include "game/main_mode_state.h"
+#include "game/build_deck.h"
+#include "game/duel_effect_text.h"
+#include "game/text_stream_commands.h"
+#include "game/duel_session_controls.h"
+#include "game/game_over.h"
+#include "game/mem_card.h"
+#include "game/model.h"
+#include "game/movie_pipeline.h"
+#include "game/display_asset_banks.h"
+#include "game/paired_player_name_glyphs.h"
+#include "game/sound.h"
+#include "game/direct_polygon_renderers.h"
+#include "game/shared_primitive_renderers.h"
 #include "harpies.h"
 #include "state.h"
 #include <string.h>
@@ -46,8 +63,8 @@ static int harpies(int side)
 {
     int col, n = 0;
     for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++) {
-        DuelCardRecord *card = &D_801A7AD8[MONSTER_RECORD(side, col)];
-        if (!(card->flags & DUEL_CARD_FLAG_OCCUPIED)) continue;
+        DuelCardRecord *card = &gDuel_aCardRecords[MONSTER_RECORD(side, col)];
+        if (!(card->status.f.flags & DUEL_CARD_FLAG_OCCUPIED)) continue;
         if (card->card_id == HARPIE_LADY) n += 1;
         else if (card->card_id == HARPIE_SISTERS) n += 3;
     }
@@ -61,8 +78,8 @@ void Harpies_Update(void)
         int want = on() ? PET_BONUS * harpies(side) : 0;
         for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++) {
             int z = side * DUEL_FIELD_ROW_SIZE + col;
-            DuelCardRecord *card = &D_801A7AD8[MONSTER_RECORD(side, col)];
-            int here = (card->flags & DUEL_CARD_FLAG_OCCUPIED) && card->card_id == PET_DRAGON;
+            DuelCardRecord *card = &gDuel_aCardRecords[MONSTER_RECORD(side, col)];
+            int here = (card->status.f.flags & DUEL_CARD_FLAG_OCCUPIED) && card->card_id == PET_DRAGON;
             /* The dragon given the bonus is gone (destroyed, fused): the
              * bonus went with it. */
             if (H.bonus[z] && (!here || deck_of(card) != H.deck[z])) H.bonus[z] = 0;

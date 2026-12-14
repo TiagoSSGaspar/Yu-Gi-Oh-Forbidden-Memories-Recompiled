@@ -6,7 +6,7 @@ textures (board_model.py), from the duel's camera at first: the middle
 mouse button turns it round (Shift or Ctrl: moves it), the wheel brings it
 nearer, a double middle click or "Game's view" puts the duel's camera
 back. Clicking a part there or in the list chooses it. Beside them the
-chosen texture: replace it with a PNG, export the game's to paint over,
+chosen texture: replace it with a picture (kept as a PNG), export the game's to paint over,
 tint the game's, or put it back."""
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import tkinter as tk
 from collections import OrderedDict
 from tkinter import messagebox, ttk
 
-from . import board_art as ba, board_model as bm, file_dialogs, pngio
+from . import board_art as ba, board_model as bm, file_dialogs, images, pngio
 from .pngio import Image
 from .ui_tab import ColorButton
 from .widgets import px, ui_font
@@ -566,14 +566,14 @@ class BoardPage(ttk.Frame):
     def replace(self, path=None):
         if self.project is None:
             return
-        path = path or file_dialogs.askopenfilename(parent=self, title="Choose a PNG",
-                                                    filetypes=[("PNG pictures", "*.png"), ("All files", "*")])
+        path = path or file_dialogs.askopenfilename(parent=self, title="Choose a picture",
+                                                    filetypes=images.filetypes())
         if not path:
             return
         try:
-            image = pngio.read(path)
+            image = images.read(path)
         except (OSError, pngio.PngError) as problem:
-            messagebox.showerror("FM Editor", f"That PNG cannot be read: {problem}", parent=self)
+            messagebox.showerror("FM Editor", f"That picture cannot be read: {problem}", parent=self)
             return
         if self.chosen == FLOOR_ITEM:
             notes = ba.set_floor(self.project, self.terrains(), image)

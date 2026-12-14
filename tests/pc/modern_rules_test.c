@@ -71,25 +71,26 @@ int Equips_FreeZones(int side) { (void)side; return equips_free; }
 int Equips_InZone(int side, int col) { (void)side; return equips_on && col == equips_in_zone; }
 
 u16 gDuel_wSceneStateFlags;
-u8 D_8009B174;
-u8 D_8009B1D5;
-s8 D_8009B360[2];
-u8 D_800E9F10[DUEL_SELECTION_SIDE_SIZE * 2];
-DuelSideState D_800E9FF0[2];
-DuelHandSlot D_800EA030[HAND_SIZE];
-DuelCardRecord D_801A7AD8[DUEL_CARD_RECORD_COUNT];
-u8 D_800907CC[2 * HAND_SIZE + 2] = {0, 1, 2, 3, 4, 0x80, 0x81, 0x82, 0x83, 0x84};
-u8 D_801A8000[16], D_801A9800[16];
+u8 gDuel_bSceneSubStep;
+u8 gDuel_bActiveSide;
+s8 gDuel_bSide0ControllerSelector[2];
+DuelSelectionSide gDuel_abSelectionSides[2];
+DuelSideState gDuel_aSideStates[2];
+DuelHandSlot gDuelHand_aSlots[HAND_SIZE];
+DuelCardRecord gDuel_aCardRecords[DUEL_CARD_RECORD_COUNT];
+u8 gDuel_abHandCardRecordIndices[2 * HAND_SIZE + 2] = {0, 1, 2, 3, 4, 0x80, 0x81, 0x82, 0x83, 0x84};
+FileStagingBuffer gFile_StagingBuffer;
+u8 gAiScript_abFieldScript[16];
 AiScriptState gAiScript_State;
 u8 gDuel_bEffectState;
 u8 gDuel_bQuitDialogState;
-u16 gInput_wPad1Pressed, gInput_wPad1Repeat, gInput_wPad1Held;
-unsigned char D_800EAE88[12];
-DuelCardPickCursor *D_8009B1B4;
+volatile u16 gInput_awPadPressed[INPUT_PAD_COUNT], gInput_awPadRepeat[INPUT_PAD_COUNT], gInput_awPadHeld[INPUT_PAD_COUNT];
+AiSelection gAi_Selection;
+DuelSelectionRecord *gDuel_pActiveSelectionRecord;
 /* Side 0's grid: rows of five, the monsters (row 2) on records 5-9. */
-u8 D_800907D8[2 * DUEL_FIELD_SIDE_GRID_SLOT_COUNT] = {
-    20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14};
-static DuelCardPickCursor field_cursor;
+DuelFieldGrid gDuel_abFieldGridCardRecordIndices = {{
+    20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}};
+static DuelSelectionRecord field_cursor;
 
 static int sounds, seen_pressed, bonus_draws, bonus_calls, applied_flag = 1;
 static ExtraHandTurnDraws registered;
@@ -107,13 +108,13 @@ s32 Duel_CheckEquip(s32 equip, s32 monster)
     return equip == 6 && monster != 6 ? monster : 0;
 }
 void SD_SEPlayFull(u32 id) { (void)id; sounds++; }
-void DuelScene_UpdateHandActions(void) { seen_pressed = gInput_wPad1Pressed; }
-void DuelScene_UpdateFieldActions(void) { seen_pressed = gInput_wPad1Pressed; }
+void DuelScene_UpdateHandActions(void) { seen_pressed = gInput_awPadPressed[0]; }
+void DuelScene_UpdateFieldActions(void) { seen_pressed = gInput_awPadPressed[0]; }
 /* The CPU's hand decision the stand-in script makes: picks, then [6] the
  * zone (1-5 the monster zones), [8] face down. */
 static unsigned char ai_choice[12] = {13, 0, 0, 0, 0, 0, 2};
 static s32 ai_result = 1;   /* 1 a hand decision, 2 a field card used */
-s32 AiScript_Run(void) { memcpy(D_800EAE88, ai_choice, 12); return ai_result; }
+s32 AiScript_Run(void) { memcpy(gAi_Selection.bytes, ai_choice, 12); return ai_result; }
 AiActiveCard gDuel_aActiveCards[80];
 s32 gDuel_adwCardStats[900];
 static int passes, guard_setting = 1, optional_setting = 1;
@@ -133,20 +134,20 @@ static int hand_slots_api(void) { return slot_count; }
 static int hand_card_api(int slot)
 {
     if (slot >= HAND_SIZE) return extra_ids[slot - HAND_SIZE];
-    return D_800E9FF0[D_8009B1D5].hand[slot] >= 0 ? D_801A7AD8[slot].card_id : 0;
+    return gDuel_aSideStates[gDuel_bActiveSide].hand[slot] >= 0 ? gDuel_aCardRecords[slot].card_id : 0;
 }
-static int hand_mark_api(int slot) { return slot >= HAND_SIZE ? extra_marks[slot - HAND_SIZE] : D_800EA030[slot].active_09; }
+static int hand_mark_api(int slot) { return slot >= HAND_SIZE ? extra_marks[slot - HAND_SIZE] : gDuelHand_aSlots[slot].selection_order; }
 static ExtraHandPhases registered_phases;
 static void set_phases(ExtraHandPhases fn) { registered_phases = fn; }
 /* The test's hands fit on screen: the cursor's slot is its card. */
 static int hand_cursor_api(void)
 {
-    return (s8)((DuelSelectionRecord *)(D_800E9F10 + D_8009B1D5 * DUEL_SELECTION_SIDE_SIZE))->field_0E;
+    return (s8)((DuelSelectionRecord *)(gDuel_abSelectionSides + gDuel_bActiveSide * DUEL_SELECTION_SIDE_SIZE))->hand_cursor_slot;
 }
 static int menu_is_open;
 static int menu_open_api(void) { return menu_is_open; }
 /* The slots on screen: the five's own here. */
-static const void *screen_slot_api(int slot) { return slot >= 0 && slot < HAND_SIZE ? (const void *)&D_800EA030[slot] : 0; }
+static const void *screen_slot_api(int slot) { return slot >= 0 && slot < HAND_SIZE ? (const void *)&gDuelHand_aSlots[slot] : 0; }
 static const ExtraHandApi fake_api = {EXTRA_HAND_API_VERSION, set_turn_draws, bonus_hand, queued, set_optional_play,
                                       pass_hand, set_hand_limits, hand_slots_api, hand_card_api, hand_mark_api,
                                       set_phases, hand_cursor_api, menu_open_api, 0, screen_slot_api};
@@ -183,23 +184,23 @@ static void fake_log(const MemoriesModHost *h, const char *format, ...) { (void)
 /* The player's hand: card ids by slot, marks in pick order (0 unmarked). */
 static void deal(const int *ids, const int *marks)
 {
-    DuelSelectionRecord *side = (DuelSelectionRecord *)D_800E9F10;
+    DuelSelectionRecord *side = (DuelSelectionRecord *)gDuel_abSelectionSides;
     int i, marked = 0;
     for (i = 0; i < HAND_SIZE; i++) {
-        D_800E9FF0[0].hand[i] = ids[i] ? (s8)i : -1;
-        D_801A7AD8[i].card_id = (s16)ids[i];
-        D_800EA030[i].active_09 = (u8)marks[i];
+        gDuel_aSideStates[0].hand[i] = ids[i] ? (s8)i : -1;
+        gDuel_aCardRecords[i].card_id = (s16)ids[i];
+        gDuelHand_aSlots[i].selection_order = (u8)marks[i];
         marked += marks[i] != 0;
     }
-    side->field_15 = (u8)marked;
+    side->ordered_pick_count = (u8)marked;
 }
 static int confirm(void)
 {
-    gInput_wPad1Pressed = PAD_BUTTON_CROSS;
+    gInput_awPadPressed[0] = PAD_BUTTON_CROSS;
     seen_pressed = -1;
     sounds = 0;
     hand();
-    assert(gInput_wPad1Pressed == PAD_BUTTON_CROSS);
+    assert(gInput_awPadPressed[0] == PAD_BUTTON_CROSS);
     return seen_pressed == PAD_BUTTON_CROSS;
 }
 
@@ -211,7 +212,7 @@ int main(void)
     h.api = 4; h.setting = fake_setting; h.applied = fake_applied; h.card_id = fake_card_id;
     h.find = fake_find; h.subscribe = fake_subscribe; h.hook = fake_hook; h.log = fake_log;
     assert(MemoriesModInit(&h, &mod) && registered);
-    D_8009B1B4 = &field_cursor;              /* on the opponent's row: nothing to check */
+    gDuel_pActiveSelectionRecord = &field_cursor;              /* on the opponent's row: nothing to check */
 
     /* Playing a card is optional while the mod is applied. */
     assert(registered_optional && registered_optional());
@@ -235,10 +236,10 @@ int main(void)
      * draw and is not counted, so its next turn is still counted as 1; the
      * other side's opening is its five and its turn's card. */
     assert(registered(1, 1, 10) == 6);
-    D_800E9FF0[0].deck_draw_cursor = 5;
+    gDuel_aSideStates[0].deck_draw_cursor = 5;
     assert(registered(0, 1, 3) == 1);
-    D_800E9FF0[0].deck_draw_cursor = 6;
-    D_800E9FF0[1].deck_draw_cursor = 5;
+    gDuel_aSideStates[0].deck_draw_cursor = 6;
+    gDuel_aSideStates[1].deck_draw_cursor = 5;
     assert(registered(0, 2, 1) == 1 && registered(1, 9, 3) == 1);
     applied_flag = 0;
     assert(registered(0, 4, 2) == -1);
@@ -263,10 +264,10 @@ int main(void)
     }
 
     /* The player's confirm of marked cards. */
-    D_8009B1D5 = 0;
-    D_8009B360[0] = -1;
+    gDuel_bActiveSide = 0;
+    gDuel_bSide0ControllerSelector[0] = -1;
     gDuel_wSceneStateFlags = STATE_HAND | STATE_STARTED;
-    D_8009B174 = HAND_IDLE | HAND_STEP_DONE;
+    gDuel_bSceneSubStep = HAND_IDLE | HAND_STEP_DONE;
     {
         static const int fuse_twice[5] = {1, 2, 4, 9, 0}, fuse_marks[5] = {1, 2, 3, 0, 0};
         static const int equip_after[5] = {1, 2, 6, 0, 0}, equip_marks[5] = {1, 2, 3, 0, 0};
@@ -293,10 +294,10 @@ int main(void)
             slot_count = 8;
             extra_ids[0] = 2; extra_ids[1] = 1; extra_ids[2] = 4;
             extra_marks[1] = 1; extra_marks[0] = 2; extra_marks[2] = 3;  /* 1 + 2 -> 3, 3 + 4 -> 5 */
-            ((DuelSelectionRecord *)D_800E9F10)->field_15 = 3;
+            ((DuelSelectionRecord *)gDuel_abSelectionSides)->ordered_pick_count = 3;
             assert(confirm() && sounds == 0);
             extra_marks[2] = 0;
-            D_800EA030[4].active_09 = 3;                                 /* 3 + 9 throws one away */
+            gDuelHand_aSlots[4].selection_order = 3;                                 /* 3 + 9 throws one away */
             assert(!confirm() && sounds == 1);
             memset(extra_ids, 0, sizeof extra_ids);
             memset(extra_marks, 0, sizeof extra_marks);
@@ -304,12 +305,12 @@ int main(void)
         }
         /* Only the player's idle hand is guarded. */
         deal(broken, broken_marks);
-        D_8009B360[0] = 1;
+        gDuel_bSide0ControllerSelector[0] = 1;
         assert(confirm());
-        D_8009B360[0] = -1;
-        D_8009B174 = 4 | HAND_STEP_DONE;
+        gDuel_bSide0ControllerSelector[0] = -1;
+        gDuel_bSceneSubStep = 4 | HAND_STEP_DONE;
         assert(confirm());
-        D_8009B174 = HAND_IDLE | HAND_STEP_DONE;
+        gDuel_bSceneSubStep = HAND_IDLE | HAND_STEP_DONE;
     }
 
     /* Putting cards onto one of the player's monsters (a full monster row,
@@ -317,42 +318,42 @@ int main(void)
     {
         static const int hand_ids[5] = {2, 4, 9, 6, 0}, none[5] = {0, 0, 0, 0, 0};
         static const int two[5] = {0, 1, 0, 0, 0};
-        DuelSelectionRecord *side = (DuelSelectionRecord *)D_800E9F10;
-        D_8009B1B4 = &field_cursor;
-        D_8009B174 = HAND_PLACING | HAND_STEP_DONE;
-        D_801A7AD8[7].flags = DUEL_CARD_FLAG_OCCUPIED;
-        D_801A7AD8[7].card_id = 1;               /* monster 1 at row 2, column 2 */
+        DuelSelectionRecord *side = (DuelSelectionRecord *)gDuel_abSelectionSides;
+        gDuel_pActiveSelectionRecord = &field_cursor;
+        gDuel_bSceneSubStep = HAND_PLACING | HAND_STEP_DONE;
+        gDuel_aCardRecords[7].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
+        gDuel_aCardRecords[7].card_id = 1;               /* monster 1 at row 2, column 2 */
         field_cursor.row = MONSTER_ROW;
         field_cursor.col = 2;
         deal(hand_ids, none);
-        side->field_0E = 0;                      /* 2 onto 1: they fuse */
+        side->hand_cursor_slot = 0;                      /* 2 onto 1: they fuse */
         assert(confirm());
-        side->field_0E = 3;                      /* 6 equips onto 1 */
+        side->hand_cursor_slot = 3;                      /* 6 equips onto 1 */
         assert(confirm());
-        side->field_0E = 2;                      /* 9 would take 1's place */
+        side->hand_cursor_slot = 2;                      /* 9 would take 1's place */
         assert(!confirm() && sounds == 1);
         deal(hand_ids, two);                     /* 1 + 4 do not fuse */
-        side->field_15 = 2;
-        D_800EA030[1].active_09 = 1;
-        D_800EA030[0].active_09 = 2;             /* marked 4, then 2 */
+        side->ordered_pick_count = 2;
+        gDuelHand_aSlots[1].selection_order = 1;
+        gDuelHand_aSlots[0].selection_order = 2;             /* marked 4, then 2 */
         assert(!confirm());
-        D_800EA030[0].active_09 = 1;
-        D_800EA030[1].active_09 = 2;             /* 1 + 2 -> 3, 3 + 4 -> 5 */
+        gDuelHand_aSlots[0].selection_order = 1;
+        gDuelHand_aSlots[1].selection_order = 2;             /* 1 + 2 -> 3, 3 + 4 -> 5 */
         assert(confirm());
-        side->field_15 = 0;
-        side->field_0E = 2;
+        side->ordered_pick_count = 0;
+        side->hand_cursor_slot = 2;
         field_cursor.col = 3;                    /* an empty zone */
         assert(confirm());
         field_cursor.col = 2;
         field_cursor.row = 3;                    /* the spell row is not checked */
         assert(confirm());
         field_cursor.row = MONSTER_ROW;
-        D_8009B174 = HAND_PLACING | HAND_STEP_DONE | HAND_PLACING_MOVING;
+        gDuel_bSceneSubStep = HAND_PLACING | HAND_STEP_DONE | HAND_PLACING_MOVING;
         assert(confirm());                       /* the cursor is still moving */
         /* The equips that would stay on the field need free magic and trap
          * zones. */
-        D_8009B174 = HAND_PLACING | HAND_STEP_DONE;
-        side->field_0E = 3;                      /* 6 equips onto 1 */
+        gDuel_bSceneSubStep = HAND_PLACING | HAND_STEP_DONE;
+        side->hand_cursor_slot = 3;                      /* 6 equips onto 1 */
         equips_on = 1; equips_kept = 1; equips_free = 0;
         assert(!confirm() && sounds == 1);
         menu_is_open = 1;                        /* the phase menu's X is the menu's */
@@ -374,15 +375,15 @@ int main(void)
          * is played. */
         equips_on = 1; equips_kept = 0; equips_free = 4;
         field_cursor.row = 3;
-        D_801A7AD8[12].flags = DUEL_CARD_FLAG_OCCUPIED;   /* spell row, column 2 */
-        D_801A7AD8[12].card_id = 6;
+        gDuel_aCardRecords[12].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;   /* spell row, column 2 */
+        gDuel_aCardRecords[12].card_id = 6;
         assert(!confirm() && sounds == 1);
         field_cursor.col = 3;                    /* a free one */
         assert(confirm());
         equips_on = 0;                           /* equips gone: the disc's way */
         field_cursor.col = 2;
         assert(confirm());
-        D_801A7AD8[12].flags = 0;
+        gDuel_aCardRecords[12].status.f.flags = 0;
         /* A magic card raised face up is used straight from the hand (state
          * 3 to 5, no zone picked): with the row full it is refused too. */
         {
@@ -393,28 +394,28 @@ int main(void)
             gDuel_adwCardStats[12 - 1] = 0;                  /* a monster */
             deal(raised, none);
             equips_on = 1;
-            for (i = 10; i < 15; i++) D_801A7AD8[i].flags = DUEL_CARD_FLAG_OCCUPIED;
-            D_8009B174 = HAND_RAISED | HAND_STEP_DONE;
-            side->field_0E = 0;                      /* the magic card */
+            for (i = 10; i < 15; i++) gDuel_aCardRecords[i].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
+            gDuel_bSceneSubStep = HAND_RAISED | HAND_STEP_DONE;
+            side->hand_cursor_slot = 0;                      /* the magic card */
             assert(!confirm() && sounds == 1);
-            D_8009B174 = HAND_RAISED | HAND_STEP_DONE | 0x40;   /* still rising: not yet */
+            gDuel_bSceneSubStep = HAND_RAISED | HAND_STEP_DONE | 0x40;   /* still rising: not yet */
             assert(confirm());
-            D_8009B174 = HAND_RAISED | HAND_STEP_DONE;
-            side->field_0E = 1;                      /* an equip goes onto a monster */
+            gDuel_bSceneSubStep = HAND_RAISED | HAND_STEP_DONE;
+            side->hand_cursor_slot = 1;                      /* an equip goes onto a monster */
             assert(confirm());
-            side->field_0E = 2;                      /* a monster */
+            side->hand_cursor_slot = 2;                      /* a monster */
             assert(confirm());
-            side->field_0E = 0;
-            D_801A7AD8[13].flags = 0;                /* one zone free */
+            side->hand_cursor_slot = 0;
+            gDuel_aCardRecords[13].status.f.flags = 0;                /* one zone free */
             assert(confirm());
-            D_801A7AD8[13].flags = DUEL_CARD_FLAG_OCCUPIED;
+            gDuel_aCardRecords[13].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
             equips_on = 0;                           /* the disc's way */
             assert(confirm());
-            for (i = 10; i < 15; i++) D_801A7AD8[i].flags = 0;
+            for (i = 10; i < 15; i++) gDuel_aCardRecords[i].status.f.flags = 0;
             for (i = 10; i <= 12; i++) gDuel_adwCardStats[i - 1] = 0;
             deal(hand_ids, none);
-            side->field_0E = 3;
-            D_8009B174 = HAND_PLACING | HAND_STEP_DONE;
+            side->hand_cursor_slot = 3;
+            gDuel_bSceneSubStep = HAND_PLACING | HAND_STEP_DONE;
         }
         field_cursor.row = MONSTER_ROW;
         equips_kept = 0; equips_free = 5;
@@ -424,7 +425,7 @@ int main(void)
         assert(!confirm() && sounds == 1);
         multiply_up = 0;
         assert(confirm());
-        D_8009B174 = HAND_IDLE | HAND_STEP_DONE;
+        gDuel_bSceneSubStep = HAND_IDLE | HAND_STEP_DONE;
     }
 
     /* An equip used from the field (the field state's step 6, the monster it
@@ -432,52 +433,52 @@ int main(void)
      * throws it away otherwise. The field cursor is on the equip, in the
      * spell row; the target cursor on one of the player's monsters. */
     {
-        DuelSelectionRecord *spell = (DuelSelectionRecord *)D_800E9F10 + 2;
-        DuelSelectionRecord *target = (DuelSelectionRecord *)D_800E9F10 + 3;
+        DuelSelectionRecord *spell = (DuelSelectionRecord *)gDuel_abSelectionSides + 2;
+        DuelSelectionRecord *target = (DuelSelectionRecord *)gDuel_abSelectionSides + 3;
         int i;
-        for (i = 5; i < 15; i++) D_801A7AD8[i].flags = 0;
+        for (i = 5; i < 15; i++) gDuel_aCardRecords[i].status.f.flags = 0;
         gDuel_adwCardStats[8 - 1] = CARD_TYPE_EQUIP << CARD_STAT_TYPE_SHIFT;
-        D_801A7AD8[11].flags = DUEL_CARD_FLAG_OCCUPIED;   /* equip 8 at row 3, column 1 */
-        D_801A7AD8[11].card_id = 8;
-        D_801A7AD8[7].flags = DUEL_CARD_FLAG_OCCUPIED;    /* monster 1 at row 2, column 2 */
-        D_801A7AD8[7].card_id = 1;
-        D_801A7AD8[8].flags = DUEL_CARD_FLAG_OCCUPIED;    /* monster 9 at column 3 */
-        D_801A7AD8[8].card_id = 9;
+        gDuel_aCardRecords[11].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;   /* equip 8 at row 3, column 1 */
+        gDuel_aCardRecords[11].card_id = 8;
+        gDuel_aCardRecords[7].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;    /* monster 1 at row 2, column 2 */
+        gDuel_aCardRecords[7].card_id = 1;
+        gDuel_aCardRecords[8].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;    /* monster 9 at column 3 */
+        gDuel_aCardRecords[8].card_id = 9;
         spell->row = 3; spell->col = 1;
         target->row = MONSTER_ROW; target->col = 2;
-        D_8009B1D5 = 0;
-        D_8009B360[0] = -1;
+        gDuel_bActiveSide = 0;
+        gDuel_bSide0ControllerSelector[0] = -1;
         gDuel_wSceneStateFlags = STATE_FIELD | STATE_STARTED;
-        D_8009B174 = FIELD_TARGETING;
-        gInput_wPad1Pressed = PAD_BUTTON_CROSS;
+        gDuel_bSceneSubStep = FIELD_TARGETING;
+        gInput_awPadPressed[0] = PAD_BUTTON_CROSS;
         sounds = 0;
         field();
         assert(seen_pressed == PAD_BUTTON_CROSS && sounds == 0);            /* 8 equips 1 */
         target->col = 3;
         field();
-        assert(seen_pressed == 0 && sounds == 1 && gInput_wPad1Pressed == PAD_BUTTON_CROSS);  /* not 9 */
+        assert(seen_pressed == 0 && sounds == 1 && gInput_awPadPressed[0] == PAD_BUTTON_CROSS);  /* not 9 */
         guard_setting = 0;
         field();
         assert(seen_pressed == PAD_BUTTON_CROSS);
         guard_setting = 1;
-        D_8009B360[0] = 1;                                                  /* the CPU's own path */
+        gDuel_bSide0ControllerSelector[0] = 1;                                                  /* the CPU's own path */
         field();
         assert(seen_pressed == PAD_BUTTON_CROSS);
-        D_8009B360[0] = -1;
-        D_801A7AD8[11].card_id = 2;                                         /* not an equip */
+        gDuel_bSide0ControllerSelector[0] = -1;
+        gDuel_aCardRecords[11].card_id = 2;                                         /* not an equip */
         field();
         assert(seen_pressed == PAD_BUTTON_CROSS);
-        D_801A7AD8[11].card_id = 8;
-        D_8009B174 = FIELD_TARGETING | FIELD_TARGET_LEAVING;               /* going back */
+        gDuel_aCardRecords[11].card_id = 8;
+        gDuel_bSceneSubStep = FIELD_TARGETING | FIELD_TARGET_LEAVING;               /* going back */
         field();
         assert(seen_pressed == PAD_BUTTON_CROSS);
         /* An attack into the castle's darkness: refused; elsewhere not. */
-        D_8009B174 = FIELD_TARGETING;
+        gDuel_bSceneSubStep = FIELD_TARGETING;
         target->row = 1; target->col = 4;
         castle_dark_col = 4;
         sounds = 0;
         field();
-        assert(seen_pressed == 0 && sounds == 1 && gInput_wPad1Pressed == PAD_BUTTON_CROSS);
+        assert(seen_pressed == 0 && sounds == 1 && gInput_awPadPressed[0] == PAD_BUTTON_CROSS);
         castle_dark_col = 2;
         field();
         assert(seen_pressed == PAD_BUTTON_CROSS);
@@ -485,11 +486,11 @@ int main(void)
         target->row = MONSTER_ROW; target->col = 2;
         /* An equip in use is not used again: the player's confirm on it,
          * walking the field, is refused. */
-        D_8009B174 = FIELD_IDLE;
+        gDuel_bSceneSubStep = FIELD_IDLE;
         equips_on = 1; equips_in_zone = 1;
         sounds = 0;
         field();
-        assert(seen_pressed == 0 && sounds == 1 && gInput_wPad1Pressed == PAD_BUTTON_CROSS);
+        assert(seen_pressed == 0 && sounds == 1 && gInput_awPadPressed[0] == PAD_BUTTON_CROSS);
         menu_is_open = 1;                                                   /* the phase menu's X */
         field();
         assert(seen_pressed == PAD_BUTTON_CROSS);
@@ -498,10 +499,10 @@ int main(void)
         field();
         assert(seen_pressed == PAD_BUTTON_CROSS);
         equips_in_zone = 1;
-        D_8009B360[0] = 1;                                                  /* the CPU's own path */
+        gDuel_bSide0ControllerSelector[0] = 1;                                                  /* the CPU's own path */
         field();
         assert(seen_pressed == PAD_BUTTON_CROSS);
-        D_8009B360[0] = -1;
+        gDuel_bSide0ControllerSelector[0] = -1;
         equips_on = 0;
         field();
         assert(seen_pressed == PAD_BUTTON_CROSS);
@@ -510,42 +511,42 @@ int main(void)
          * on it is refused. A magic card set there is still used. */
         gDuel_adwCardStats[13 - 1] = CARD_TYPE_TRAP << CARD_STAT_TYPE_SHIFT;
         gDuel_adwCardStats[14 - 1] = CARD_TYPE_MAGIC << CARD_STAT_TYPE_SHIFT;
-        D_801A7AD8[11].flags = DUEL_CARD_FLAG_OCCUPIED | DUEL_CARD_FLAG_FACE_DOWN;
-        D_801A7AD8[11].card_id = 13;                                        /* column 1 */
+        gDuel_aCardRecords[11].status.f.flags = DUEL_CARD_FLAG_OCCUPIED | DUEL_CARD_FLAG_FACE_DOWN;
+        gDuel_aCardRecords[11].card_id = 13;                                        /* column 1 */
         sounds = 0;
         field();
-        assert(seen_pressed == 0 && sounds == 1 && gInput_wPad1Pressed == PAD_BUTTON_CROSS);
+        assert(seen_pressed == 0 && sounds == 1 && gInput_awPadPressed[0] == PAD_BUTTON_CROSS);
         menu_is_open = 1;                                                   /* the phase menu's X */
         field();
         assert(seen_pressed == PAD_BUTTON_CROSS);
         menu_is_open = 0;
-        D_801A7AD8[11].card_id = 14;                                        /* a magic card */
+        gDuel_aCardRecords[11].card_id = 14;                                        /* a magic card */
         field();
         assert(seen_pressed == PAD_BUTTON_CROSS);
         applied_flag = 0;                                                   /* the mod off: the disc's way */
-        D_801A7AD8[11].card_id = 13;
+        gDuel_aCardRecords[11].card_id = 13;
         field();
         assert(seen_pressed == PAD_BUTTON_CROSS);
         applied_flag = 1;
         gDuel_adwCardStats[13 - 1] = gDuel_adwCardStats[14 - 1] = 0;
-        D_801A7AD8[11].flags = 0;
-        D_8009B174 = HAND_IDLE | HAND_STEP_DONE;
+        gDuel_aCardRecords[11].status.f.flags = 0;
+        gDuel_bSceneSubStep = HAND_IDLE | HAND_STEP_DONE;
         gDuel_wSceneStateFlags = STATE_HAND | STATE_STARTED;
-        for (i = 5; i < 15; i++) D_801A7AD8[i].flags = 0;
+        for (i = 5; i < 15; i++) gDuel_aCardRecords[i].status.f.flags = 0;
     }
 
     /* The CPU's own decision stands when it keeps every card; the field
      * script is left alone. */
     {
         static const int without[5] = {1, 7, 2, 0, 0}, none[5] = {0, 0, 0, 0, 0};
-        D_8009B1D5 = 0;
-        gAiScript_State.script_base = D_801A8000;
+        gDuel_bActiveSide = 0;
+        gAiScript_State.script_base = gFile_StagingBuffer.bytes;
         gDuel_wSceneStateFlags = STATE_HAND | STATE_STARTED;
         deal(without, none);
-        assert(run() == 1 && D_800EAE88[0] == 13 && D_800EAE88[6] == 2);
+        assert(run() == 1 && gAi_Selection.bytes[0] == 13 && gAi_Selection.bytes[6] == 2);
         deal(without, none);
-        gAiScript_State.script_base = D_801A9800;
-        assert(run() == 1 && D_800EAE88[0] == 13);
+        gAiScript_State.script_base = gAiScript_abFieldScript;
+        assert(run() == 1 && gAi_Selection.bytes[0] == 13);
     }
 
     /* The CPU is held to the same rule as the player: cards it puts onto
@@ -556,53 +557,53 @@ int main(void)
         static const int field_ids[5] = {7, 7, 1, 7, 7};
         static const int hand_ids[5] = {1, 7, 2, 0, 0}, none[5] = {0, 0, 0, 0, 0};
         int i;
-        D_8009B1D5 = 0;
+        gDuel_bActiveSide = 0;
         deal(hand_ids, none);
-        gAiScript_State.script_base = D_801A8000;
+        gAiScript_State.script_base = gFile_StagingBuffer.bytes;
         gDuel_wSceneStateFlags = STATE_HAND | STATE_STARTED;
         gDuel_adwCardStats[6 - 1] = CARD_TYPE_EQUIP << CARD_STAT_TYPE_SHIFT;
-        for (i = 5; i < 10; i++) D_801A7AD8[i].flags = 0;
-        D_801A7AD8[7].flags = DUEL_CARD_FLAG_OCCUPIED;     /* monster 1, column 2 */
-        D_801A7AD8[7].card_id = 1;
+        for (i = 5; i < 10; i++) gDuel_aCardRecords[i].status.f.flags = 0;
+        gDuel_aCardRecords[7].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;     /* monster 1, column 2 */
+        gDuel_aCardRecords[7].card_id = 1;
         gDuel_aActiveCards[11].card_id = 9;
         gDuel_aActiveCards[12].card_id = 2;
         gDuel_aActiveCards[13].card_id = 6;
         gDuel_aActiveCards[16].card_id = 4;              /* a deck card the script may pick */
         memset(ai_choice, 0, sizeof ai_choice);
         ai_choice[0] = 11; ai_choice[6] = 3; ai_choice[8] = 1;
-        assert(run() == 1 && D_800EAE88[0] == 11 && D_800EAE88[6] == 1);   /* 9 onto 1: to column 0 */
+        assert(run() == 1 && gAi_Selection.bytes[0] == 11 && gAi_Selection.bytes[6] == 1);   /* 9 onto 1: to column 0 */
         ai_choice[0] = 12;
-        assert(run() == 1 && D_800EAE88[6] == 3);                          /* 2 onto 1 fuses: kept */
+        assert(run() == 1 && gAi_Selection.bytes[6] == 3);                          /* 2 onto 1 fuses: kept */
         ai_choice[0] = 12; ai_choice[1] = 16;
-        assert(run() == 1 && D_800EAE88[1] == 16 && D_800EAE88[6] == 3);   /* 1+2 -> 3, 3+4 -> 5 */
+        assert(run() == 1 && gAi_Selection.bytes[1] == 16 && gAi_Selection.bytes[6] == 3);   /* 1+2 -> 3, 3+4 -> 5 */
         ai_choice[0] = 12; ai_choice[1] = 11; ai_choice[6] = 1;
-        assert(run() == 1 && D_800EAE88[0] == 12 && D_800EAE88[1] == 0);   /* 2 + 9 break: 2 alone */
+        assert(run() == 1 && gAi_Selection.bytes[0] == 12 && gAi_Selection.bytes[1] == 0);   /* 2 + 9 break: 2 alone */
         ai_choice[0] = 13; ai_choice[1] = 0; ai_choice[6] = 1;
-        assert(run() == 1 && D_800EAE88[6] == 3);                          /* an equip needs a monster */
+        assert(run() == 1 && gAi_Selection.bytes[6] == 3);                          /* an equip needs a monster */
         for (i = 0; i < 5; i++) {                                          /* a full monster row */
-            D_801A7AD8[5 + i].flags = DUEL_CARD_FLAG_OCCUPIED;
-            D_801A7AD8[5 + i].card_id = (s16)field_ids[i];
+            gDuel_aCardRecords[5 + i].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
+            gDuel_aCardRecords[5 + i].card_id = (s16)field_ids[i];
         }
         ai_choice[0] = 12; ai_choice[6] = 1;
-        assert(run() == 1 && D_800EAE88[6] == 3);                          /* onto the 1 it fuses with */
+        assert(run() == 1 && gAi_Selection.bytes[6] == 3);                          /* onto the 1 it fuses with */
         ai_choice[0] = 11;
         passes = 0;
-        assert(run() == 1 && passes == 1 && D_800EAE88[0] == 0);           /* 9 fits nowhere: no card */
+        assert(run() == 1 && passes == 1 && gAi_Selection.bytes[0] == 0);           /* 9 fits nowhere: no card */
         optional_setting = 0;                                              /* a play is required */
-        assert(run() == 1 && passes == 1 && D_800EAE88[0] == 11 && D_800EAE88[6] == 1);
+        assert(run() == 1 && passes == 1 && gAi_Selection.bytes[0] == 11 && gAi_Selection.bytes[6] == 1);
         optional_setting = 1;
         guard_setting = 0;
-        assert(run() == 1 && passes == 1 && D_800EAE88[0] == 11 && D_800EAE88[6] == 1);
+        assert(run() == 1 && passes == 1 && gAi_Selection.bytes[0] == 11 && gAi_Selection.bytes[6] == 1);
         guard_setting = 1;
         ai_choice[0] = AI_ENEMY_SLOT_FIRST + 4;                            /* not its card: left alone */
-        assert(run() == 1 && D_800EAE88[0] == AI_ENEMY_SLOT_FIRST + 4 && D_800EAE88[6] == 1);
+        assert(run() == 1 && gAi_Selection.bytes[0] == AI_ENEMY_SLOT_FIRST + 4 && gAi_Selection.bytes[6] == 1);
         /* An equip with no free zone to stay in: the CPU plays it
          * elsewhere, or no card. */
         ai_choice[0] = 13; ai_choice[6] = 3;                              /* 6 onto 1 */
         equips_on = 1; equips_kept = 1; equips_free = 0; passes = 0;
-        assert(run() == 1 && passes == 1 && D_800EAE88[0] == 0);
+        assert(run() == 1 && passes == 1 && gAi_Selection.bytes[0] == 0);
         equips_free = 1;
-        assert(run() == 1 && D_800EAE88[0] == 13 && D_800EAE88[6] == 3);
+        assert(run() == 1 && gAi_Selection.bytes[0] == 13 && gAi_Selection.bytes[6] == 3);
         guard_setting = 0; equips_free = 0; passes = 0;                    /* without the fusion guard too */
         assert(run() == 1 && passes == 1);
         guard_setting = 1; equips_kept = 0; equips_free = 5;
@@ -612,28 +613,28 @@ int main(void)
         gDuel_aActiveCards[14].card_id = 8;
         memset(ai_choice, 0, sizeof ai_choice);
         ai_choice[0] = 14; ai_choice[6] = AI_SPELL_SLOT + 2; ai_choice[AI_FACE_DOWN] = 1;   /* set */
-        for (i = 10; i < 15; i++) D_801A7AD8[i].flags = DUEL_CARD_FLAG_OCCUPIED;
-        D_801A7AD8[13].flags = 0;                                          /* column 3 free */
-        assert(run() == 1 && D_800EAE88[0] == 14 && D_800EAE88[6] == AI_SPELL_SLOT + 3);
+        for (i = 10; i < 15; i++) gDuel_aCardRecords[i].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
+        gDuel_aCardRecords[13].status.f.flags = 0;                                          /* column 3 free */
+        assert(run() == 1 && gAi_Selection.bytes[0] == 14 && gAi_Selection.bytes[6] == AI_SPELL_SLOT + 3);
         ai_choice[6] = AI_SPELL_SLOT + 3;
-        assert(run() == 1 && D_800EAE88[6] == AI_SPELL_SLOT + 3);         /* its own pick free: kept */
+        assert(run() == 1 && gAi_Selection.bytes[6] == AI_SPELL_SLOT + 3);         /* its own pick free: kept */
         ai_choice[AI_FACE_DOWN] = 0;                                       /* used from the hand, */
-        assert(run() == 1 && D_800EAE88[0] == 14);                         /* a zone free: played */
-        D_801A7AD8[13].flags = DUEL_CARD_FLAG_OCCUPIED;                    /* the row full */
+        assert(run() == 1 && gAi_Selection.bytes[0] == 14);                         /* a zone free: played */
+        gDuel_aCardRecords[13].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;                    /* the row full */
         passes = 0;
-        assert(run() == 1 && passes == 1 && D_800EAE88[0] == 0);
+        assert(run() == 1 && passes == 1 && gAi_Selection.bytes[0] == 0);
         ai_choice[AI_FACE_DOWN] = 1; passes = 0;                           /* set: refused as well */
-        assert(run() == 1 && passes == 1 && D_800EAE88[0] == 0);
+        assert(run() == 1 && passes == 1 && gAi_Selection.bytes[0] == 0);
         equips_on = 0; passes = 0;                                         /* the disc's way */
-        assert(run() == 1 && passes == 0 && D_800EAE88[0] == 14);
+        assert(run() == 1 && passes == 0 && gAi_Selection.bytes[0] == 14);
         ai_choice[AI_FACE_DOWN] = 0;
-        assert(run() == 1 && passes == 0 && D_800EAE88[0] == 14);
+        assert(run() == 1 && passes == 0 && gAi_Selection.bytes[0] == 14);
         equips_on = 1;
-        for (i = 10; i < 15; i++) D_801A7AD8[i].flags = 0;
+        for (i = 10; i < 15; i++) gDuel_aCardRecords[i].status.f.flags = 0;
         memset(ai_choice, 0, sizeof ai_choice);
         ai_choice[0] = 13; ai_choice[6] = 3;
         /* Its field script picking an equip in use: its field turn ends. */
-        gAiScript_State.script_base = D_801A9800;
+        gAiScript_State.script_base = gAiScript_abFieldScript;
         gDuel_wSceneStateFlags = STATE_FIELD | STATE_STARTED;
         ai_result = 2; ai_choice[9] = AI_SPELL_SLOT + 1; equips_in_zone = 1;
         assert(run() == AI_END_FIELD);
@@ -642,9 +643,9 @@ int main(void)
         equips_on = 0; equips_in_zone = 1;
         assert(run() == 2);
         ai_result = 1; equips_in_zone = -1;
-        gAiScript_State.script_base = D_801A8000;
+        gAiScript_State.script_base = gFile_StagingBuffer.bytes;
         gDuel_wSceneStateFlags = STATE_HAND | STATE_STARTED;
-        for (i = 5; i < 10; i++) D_801A7AD8[i].flags = 0;
+        for (i = 5; i < 10; i++) gDuel_aCardRecords[i].status.f.flags = 0;
         memset(ai_choice, 0, sizeof ai_choice);
         ai_choice[0] = 13; ai_choice[6] = 2;
     }

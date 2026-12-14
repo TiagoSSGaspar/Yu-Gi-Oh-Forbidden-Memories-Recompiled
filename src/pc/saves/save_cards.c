@@ -15,9 +15,11 @@ static unsigned token_of(int slot) { return slot >= 0 ? SaveSlots_Token(slot) : 
 
 static void set_tokens(void)
 {
-    unsigned live[SAVE_SLOT_COUNT];
-    for (int slot = 0; slot < SAVE_SLOT_COUNT; slot++) live[slot] = SaveSlots_Token(slot);
-    Cards_SetSlotTokens(token_of(SaveMenu_CurrentSlot()), live, SAVE_SLOT_COUNT);
+    unsigned live[SAVE_SLOT_TOKENS];
+    int slot, kept;
+    for (slot = 0; slot < SAVE_SLOT_COUNT; slot++) live[slot] = SaveSlots_Token(slot);
+    kept = SaveSlots_KeptTokens(live + SAVE_SLOT_COUNT, SAVE_SLOT_DELETED_COUNT);   /* a deleted save's copy keeps its part */
+    Cards_SetSlotTokens(token_of(SaveMenu_CurrentSlot()), live, SAVE_SLOT_COUNT + (kept > 0 ? kept : 0));
 }
 
 /* A mod hears of it after the fact (mod_types.h, MEMORIES_EVENT_SLOT_*). */

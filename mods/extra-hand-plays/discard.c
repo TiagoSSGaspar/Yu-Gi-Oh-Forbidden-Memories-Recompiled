@@ -13,27 +13,32 @@
 #include "hand_internal.h"
 #include "game/card_constants.h"
 #include "game/display_object.h"
-#include "game/display_object_config.h"
-#include "game/display_object_core.h"
-#include "game/display_object_helpers.h"
+#include "game/display_object_system.h"
 #include "game/display_object_work_slots.h"
 #include "game/duel_card.h"
-#include "game/duel_card_display_state.h"
+#include "game/duel_scene.h"
 #include "game/duel_card_layout.h"
-#include "game/duel_card_pick_cursor.h"
-#include "game/duel_card_record_lifecycle.h"
-#include "game/duel_field_display_objects.h"
-#include "game/duel_hand.h"
-#include "game/duel_scene_hand_actions.h"
-#include "game/duel_scene_state.h"
 #define D_8009B360_AS_SIDE_ARRAY
-#include "game/duel_side_state.h"
-#include "game/func_80018004.h"
-#include "game/func_8001B780.h"
-#include "game/func_8001B7AC.h"
+#include "game/ai_script.h"
+#include "game/duel_session_controls.h"
 #include "game/input.h"
 #include "game/sound.h"
-#include "unmatched.h"
+#include "game/ai.h"
+#include "game/main.h"
+#include "game/file_transfer.h"
+#include "game/duel_effect_object_pool.h"
+#include "game/main_mode_state.h"
+#include "game/build_deck.h"
+#include "game/duel_effect_text.h"
+#include "game/text_stream_commands.h"
+#include "game/game_over.h"
+#include "game/mem_card.h"
+#include "game/model.h"
+#include "game/movie_pipeline.h"
+#include "game/display_asset_banks.h"
+#include "game/paired_player_name_glyphs.h"
+#include "game/direct_polygon_renderers.h"
+#include "game/shared_primitive_renderers.h"
 #include <string.h>
 
 void DuelScene_UpdateTurnSwitch(void);
@@ -49,14 +54,14 @@ enum { DISCARD_NONE, DISCARD_PANEL_IN, DISCARD_PICK, DISCARD_PANEL_OUT };
 
 static void *original_switch;
 
-static int human(void) { return D_8009B360[D_8009B1D5] < 0; }
+static int human(void) { return gDuel_bSide0ControllerSelector[gDuel_bActiveSide] < 0; }
 static DuelSelectionRecord *hand_record(void)
 {
-    return (DuelSelectionRecord *)(D_800E9F10 + D_8009B1D5 * DUEL_SELECTION_SIDE_SIZE);
+    return gDuel_abSelectionSides[gDuel_bActiveSide].records;
 }
 static int lp_left(void)
 {
-    return D_800E9FF0[0].life_points.signed_value && D_800E9FF0[1].life_points.signed_value;
+    return gDuel_aSideStates[0].life_points.signed_value && gDuel_aSideStates[1].life_points.signed_value;
 }
 
 static int value(int id)
@@ -99,16 +104,16 @@ static void spread(int side)
     for (slot = 0; slot < count; slot++) {
         card = Ehp_Record(side, slot);
         Ehp_SetupRecord(card, Ehp_Get(side, slot));
-        Ehp_Slot(slot)->object = (u8 *)func_80018004(&D_801A7AD8[card], Ehp_LayoutX(slot, HAND_SIZE), HIDDEN_Y);
+        Ehp_Slot(slot)->object = (DisplayObject *)Duel_CreateHandCardDisplayObject(&gDuel_aCardRecords[card], Ehp_LayoutX(slot, HAND_SIZE), HIDDEN_Y);
     }
-    record->hand = D_800EA030;
-    record->field_0E = 0;
-    record->field_15 = 0;
-    record->field_0C = PANEL_Y;
+    record->hand = gDuelHand_aSlots;
+    record->hand_cursor_slot = 0;
+    record->ordered_pick_count = 0;
+    record->panel_target_y = PANEL_Y;
     S.layout = (u8)count;
     S.focus = 0;
-    D_8009B1B4 = (DuelCardPickCursor *)record;
-    D_8009B162 = PANEL_IN;
+    gDuel_pActiveSelectionRecord = (DuelSelectionRecord *)record;
+    gDuel_wDisplayTransitionFlags = PANEL_IN;
 }
 
 /* The hand cursor, as the hand state's first frame makes it. */
@@ -120,16 +125,16 @@ static void make_cursor(DuelSelectionRecord *record, int side)
     DisplayObject_SelectOrderingTable1((DisplayObject *)obj);
     DisplayObject_SetDepthOffset((DisplayObject *)obj, 0xA);
     record->cursor_object = (struct DisplayObject *)obj;
-    func_8001B780((DuelHandStackState *)record);
-    func_80023144((DuelFieldDisplaySource *)record, Ehp_Record(side, 0));
+    DuelHand_PositionSelectionCursor((DuelSelectionRecord *)record);
+    DuelField_CreateCardInfoTextBox((DuelSelectionRecord *)record, Ehp_Record(side, 0));
 }
 
 static void pick(DuelSelectionRecord *record, int side)
 {
-    int at = (s8)record->field_0E, count = S.layout, value, n, v;
+    int at = (s8)record->hand_cursor_slot, count = S.layout, value, n, v;
     DuelHandSlot *hand = Ehp_Slot(at), *slot;
-    if (gInput_wPad1Repeat & 0xA000) {
-        value = at + (gInput_wPad1Repeat & 0x2000 ? 1 : -1);
+    if (gInput_awPadRepeat[0] & 0xA000) {
+        value = at + (gInput_awPadRepeat[0] & 0x2000 ? 1 : -1);
         /* Past either end of the window, the window moves one card. */
         if (value >= count) {
             if (S.view + count >= Ehp_Count(side)) return;
@@ -140,34 +145,34 @@ static void pick(DuelSelectionRecord *record, int side)
             Ehp_Show(S.view - 1);
             value = 0;
         }
-        record->field_0E = (u8)value;
-        func_8001B780((DuelHandStackState *)record);
-        func_80023144((DuelFieldDisplaySource *)record, Ehp_Record(side, value));
+        record->hand_cursor_slot = (u8)value;
+        DuelHand_PositionSelectionCursor((DuelSelectionRecord *)record);
+        DuelField_CreateCardInfoTextBox((DuelSelectionRecord *)record, Ehp_Record(side, value));
         SD_SEPlayFull(6);
         return;
     }
-    if ((gInput_wPad1Pressed & 0xFFFF) == 0x1000) {
-        if (hand->active_09 || record->field_15 >= S.discard_left) return;
-        if (record->field_15 < HAND_SIZE) {
-            func_8001B7AC((DuelHandStackState *)record);
+    if ((gInput_awPadPressed[0] & 0xFFFF) == 0x1000) {
+        if (hand->selection_order || record->ordered_pick_count >= S.discard_left) return;
+        if (record->ordered_pick_count < HAND_SIZE) {
+            DuelHand_CreateSelectionOrderMarker((DuelSelectionRecord *)record);
         } else {   /* past five there is no number: the card only goes up */
-            record->field_15++;
+            record->ordered_pick_count++;
             ((DuelCardDisplayObject *)hand->object)->out_y -= 4;
-            hand->active_09 = record->field_15;
+            hand->selection_order = record->ordered_pick_count;
             SD_SEPlayFull(0x2F);
         }
-        S.mark[S.view + at] = hand->active_09;
+        S.mark[S.view + at] = hand->selection_order;
         return;
     }
-    if ((gInput_wPad1Pressed & PAD_BUTTON_CIRCLE) || (gInput_wPad1Pressed & 0xFFFF) == 0x4000) {
-        if (!(value = hand->active_09)) return;
+    if ((gInput_awPadPressed[0] & PAD_BUTTON_CIRCLE) || (gInput_awPadPressed[0] & 0xFFFF) == 0x4000) {
+        if (!(value = hand->selection_order)) return;
         SD_SEPlayFull(0x2F);
-        hand->active_09 = 0;
+        hand->selection_order = 0;
         S.mark[S.view + at] = 0;
         ((HandCardObject *)hand->object)->pos.xy.y += 4;
-        DisplayObject_ReleaseIfPresent(hand->child);
-        hand->child = 0;
-        record->field_15--;
+        DisplayObject_ReleaseIfPresent(hand->order_marker);
+        hand->order_marker = 0;
+        record->ordered_pick_count--;
         /* The later marks one down, off the window too. A mark that comes
          * down to five has no number yet: it shows when the window comes
          * back to it. */
@@ -176,28 +181,28 @@ static void pick(DuelSelectionRecord *record, int side)
             S.mark[n] = (u8)(v - 1);
             if (n < S.view || n >= S.view + count) continue;
             slot = Ehp_Slot(n - S.view);
-            slot->active_09 = (u8)(v - 1);
-            if (slot->child) ((HandCardObject *)slot->child)->icon_state = (u8)((v - 2) * 0x10);
+            slot->selection_order = (u8)(v - 1);
+            if (slot->order_marker) ((HandCardObject *)slot->order_marker)->icon_state = (u8)((v - 2) * 0x10);
         }
         return;
     }
-    if (gInput_wPad1Pressed & PAD_BUTTON_CONFIRM_MASK) {
-        if (record->field_15 != S.discard_left) {
+    if (gInput_awPadPressed[0] & PAD_BUTTON_CONFIRM_MASK) {
+        if (record->ordered_pick_count != S.discard_left) {
             SD_SEPlayFull(8);
             return;
         }
         SD_SEPlayFull(7);
         for (n = 0; n < EHP_HAND; n++)
             if (S.mark[n]) Ehp_Set(side, n, -1);
-        D_8009B1B4 = (DuelCardPickCursor *)record;
-        D_8009B162 = PANEL_OUT;
+        gDuel_pActiveSelectionRecord = (DuelSelectionRecord *)record;
+        gDuel_wDisplayTransitionFlags = PANEL_OUT;
         S.discard = DISCARD_PANEL_OUT;
     }
 }
 
 int Ehp_Discard(void)
 {
-    int side = D_8009B1D5, keep, count;
+    int side = gDuel_bActiveSide, keep, count;
     DuelSelectionRecord *record = hand_record();
     switch (S.discard) {
     case DISCARD_NONE:
@@ -213,7 +218,7 @@ int Ehp_Discard(void)
         spread(side);
         return 1;
     case DISCARD_PANEL_IN:
-        if (D_8009B162) return 1;
+        if (gDuel_wDisplayTransitionFlags) return 1;
         make_cursor(record, side);
         S.discard = DISCARD_PICK;
         return 1;
@@ -221,7 +226,7 @@ int Ehp_Discard(void)
         pick(record, side);
         return 1;
     default:
-        if (D_8009B162) return 1;
+        if (gDuel_wDisplayTransitionFlags) return 1;
         Duel_ClearHandSlots();
         memset(S.xslot, 0, sizeof S.xslot);
         Ehp_Pack(side);
@@ -240,7 +245,7 @@ static void turn_switch(void)
     if (!(gDuel_wSceneStateFlags & STATE_STARTED)) {
         if (Ehp_MainTwo()) return;
         if (Ehp_Discard()) return;
-        Ehp_ClearBorrowed(D_8009B1D5);
+        Ehp_ClearBorrowed(gDuel_bActiveSide);
         S.layout = 0;
     }
     ((void (*)(void))original_switch)();

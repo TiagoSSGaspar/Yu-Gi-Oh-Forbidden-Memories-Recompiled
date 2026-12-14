@@ -17,7 +17,7 @@
  * on a side that has one cannot be played
  * (modern_rules.c).
  *
- * The new Kuriboh is made from the Kuriboh's deck card (func_80024D34, as
+ * The new Kuriboh is made from the Kuriboh's deck card (Duel_SetupFieldCardFromDeck, as
  * the moth's evolution remakes a record), while the hand or the field is
  * idle, as the equips are looked at (Multiply_Hold). */
 #include "types.h"
@@ -25,24 +25,33 @@
 #include "game/display_object_work_slots.h"
 #include "psyq/libgte.h"
 #include "game/duel_card.h"
-#include "game/duel_card_can_act_this_turn.h"
-#include "game/duel_card_object_helpers.h"
-#include "game/duel_scene_field_actions.h"
+#include "game/duel_scene.h"
 #include "game/ai.h"
-#include "game/ai_opponent_data.h"
+#include "game/ai_script.h"
 #include "game/duel_grid.h"
-#include "game/duel_apply_card_object_flags.h"
 #include "game/duel_card_layout.h"
-#include "game/duel_card_record_lifecycle.h"
-#include "game/duel_deck_card.h"
-#include "game/duel_effect_request.h"
-#include "game/duel_side_state.h"
+#include "game/duel_effect_object_pool.h"
+#include "game/duel_session_controls.h"
 #include "game/sound.h"
-#include "unmatched.h"
+#include "game/main.h"
+#include "game/file_transfer.h"
+#include "game/main_mode_state.h"
+#include "game/build_deck.h"
+#include "game/duel_effect_text.h"
+#include "game/text_stream_commands.h"
+#include "game/game_over.h"
+#include "game/mem_card.h"
+#include "game/model.h"
+#include "game/movie_pipeline.h"
+#include "game/display_asset_banks.h"
+#include "game/paired_player_name_glyphs.h"
+#include "game/direct_polygon_renderers.h"
+#include "game/shared_primitive_renderers.h"
 #include "multiply.h"
 #include "cpu.h"
 #include "../3d-monsters/monsters_3d.h"
 #include "state.h"
+#include "../extra-hand-plays/game_views.h"
 #include <string.h>
 
 #define K (gModernRules_State.multiply)
@@ -65,14 +74,14 @@ int Multiply_Is(int card)
     return multiply_id > 0 && card == multiply_id;
 }
 
-static int occupied(int r) { return (D_801A7AD8[r].flags & DUEL_CARD_FLAG_OCCUPIED) != 0; }
+static int occupied(int r) { return (gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) != 0; }
 
 /* The record of a Multiply of `side` on the field, or -1. */
 static int wall(int side)
 {
     int col;
     for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++)
-        if (occupied(SPELL_RECORD(side, col)) && Multiply_Is(D_801A7AD8[SPELL_RECORD(side, col)].card_id))
+        if (occupied(SPELL_RECORD(side, col)) && Multiply_Is(gDuel_aCardRecords[SPELL_RECORD(side, col)].card_id))
             return SPELL_RECORD(side, col);
     return -1;
 }
@@ -84,7 +93,7 @@ int Multiply_Up(int side) { return wall(side) >= 0; }
 int Multiply_Wall(int side)
 {
     int k = K.zone[side];
-    if (!on() || k < 0 || !occupied(k) || D_801A7AD8[k].card_id != KURIBOH || wall(side) < 0) return -1;
+    if (!on() || k < 0 || !occupied(k) || gDuel_aCardRecords[k].card_id != KURIBOH || wall(side) < 0) return -1;
     return k;
 }
 
@@ -136,7 +145,7 @@ static int model_copies(int record, int x, int z, Monsters3dCopy *copies, int ro
  * not attack. */
 static int can_act(DuelCardRecord *card)
 {
-    if (walled((int)(card - D_801A7AD8))) return 0;
+    if (walled((int)(card - gDuel_aCardRecords))) return 0;
     return ((int (*)(DuelCardRecord *))original_can_act)(card);
 }
 
@@ -163,7 +172,7 @@ void Multiply_Landed(int monster)
      * defense. */
     K.zone[side] = (s8)monster;
     K.learned[side ^ 1] = 0;   /* a new wall: the other side has to learn it */
-    if (D_801A7AD8[monster].data) K.deck[side] = ((DuelDeckCardRecord *)D_801A7AD8[monster].data)->deck_index;
+    if (gDuel_aCardRecords[monster].data) K.deck[side] = ((DuelDeckCardRecord *)gDuel_aCardRecords[monster].data)->deck_index;
     defend(monster);
     light();
 }
@@ -172,9 +181,9 @@ static void light(void)
 {
     DuelEffectRequest *request = DuelEffect_CreateRequest(RITUAL_LIGHT);
     if (request) {
-        request->field_00 = 0xA0;
-        request->field_02 = 0x78;
-        request->field_1A = 1;
+        request->x = 0xA0;
+        request->y = 0x78;
+        request->phase = 1;
     }
     SD_SEPlayFull(RITUAL_SOUND);
 }
@@ -182,11 +191,11 @@ static void light(void)
 /* The wall's Kuriboh `r` in defense, face up. */
 static void defend(int r)
 {
-    DuelCardRecord *card = &D_801A7AD8[r];
-    if ((card->flags & (DUEL_CARD_FLAG_DEFENSE_POSITION | DUEL_CARD_FLAG_FACE_DOWN)) == DUEL_CARD_FLAG_DEFENSE_POSITION)
+    DuelCardRecord *card = &gDuel_aCardRecords[r];
+    if ((card->status.f.flags & (DUEL_CARD_FLAG_DEFENSE_POSITION | DUEL_CARD_FLAG_FACE_DOWN)) == DUEL_CARD_FLAG_DEFENSE_POSITION)
         return;
-    card->flags = (u16)((card->flags | DUEL_CARD_FLAG_DEFENSE_POSITION) & ~DUEL_CARD_FLAG_FACE_DOWN);
-    if (card->object) Duel_ApplyCardObjectFlags((DuelCardDisplayObject *)card->object);
+    card->status.f.flags = (u16)((card->status.f.flags | DUEL_CARD_FLAG_DEFENSE_POSITION) & ~DUEL_CARD_FLAG_FACE_DOWN);
+    if (card->object) Duel_ApplyCardObjectFlags(card->object);
 }
 
 int Multiply_Hold(void)
@@ -197,8 +206,8 @@ int Multiply_Hold(void)
     for (side = 0; side < 2; side++) {
         int k = K.zone[side];
         if (k < 0 || wall(side) < 0) continue;
-        if (occupied(k) && D_801A7AD8[k].card_id == KURIBOH) {
-            if (D_801A7AD8[k].data) K.deck[side] = ((DuelDeckCardRecord *)D_801A7AD8[k].data)->deck_index;
+        if (occupied(k) && gDuel_aCardRecords[k].card_id == KURIBOH) {
+            if (gDuel_aCardRecords[k].data) K.deck[side] = ((DuelDeckCardRecord *)gDuel_aCardRecords[k].data)->deck_index;
             defend(k);
             continue;
         }
@@ -210,9 +219,9 @@ int Multiply_Hold(void)
                 if (!occupied(MONSTER_RECORD(side, col))) k = MONSTER_RECORD(side, col);
             if (k < 0) continue;
         }
-        func_80024D34(k, K.deck[side]);
-        D_801A7AD8[k].flags &= (u16)~DUEL_CARD_FLAG_USED_THIS_TURN;
-        D_801A7AD8[k].stat_modifier = D_801A7AD8[k].defense_modifier = 0;
+        Duel_SetupFieldCardFromDeck(k, K.deck[side]);
+        gDuel_aCardRecords[k].status.f.flags &= (u16)~DUEL_CARD_FLAG_USED_THIS_TURN;
+        gDuel_aCardRecords[k].stat_modifier = gDuel_aCardRecords[k].defense_modifier = 0;
         defend(k);
         K.zone[side] = (s8)k;
         light();
@@ -232,21 +241,21 @@ int Multiply_Hold(void)
 
 void Multiply_BattleBegan(void)
 {
-    DisplayObject *attacker = D_800E9EF0[0], *attacked = D_800E9EF0[1];
+    DisplayObject *attacker = gDisplayObject_apWorkSlots.slots[0], *attacked = gDisplayObject_apWorkSlots.slots[1];
     DuelCardRecord *kuriboh, *against;
     int r, a;
     K.guard = -1;
     if (!on() || !attacker || !attacked) return;
-    r = attacked->field_6A;
-    a = attacker->field_6A;
+    r = attacked->kind_index.card_record_index;
+    a = attacker->kind_index.card_record_index;
     /* The battle has lifted both off their records already (swamp.c): the
      * wall's Kuriboh by its zone and its card. */
     if (r < 0 || r >= DUEL_CARD_RECORD_COUNT || r != K.zone[r / DUEL_CARD_SIDE_RECORD_COUNT] ||
-        D_801A7AD8[r].card_id != KURIBOH || wall(r / DUEL_CARD_SIDE_RECORD_COUNT) < 0 || a < 0 ||
+        gDuel_aCardRecords[r].card_id != KURIBOH || wall(r / DUEL_CARD_SIDE_RECORD_COUNT) < 0 || a < 0 ||
         a >= DUEL_CARD_RECORD_COUNT)
         return;
-    kuriboh = &D_801A7AD8[r];
-    against = &D_801A7AD8[a];
+    kuriboh = &gDuel_aCardRecords[r];
+    against = &gDuel_aCardRecords[a];
     K.lift = (s16)(Duel_CalcBattleAttack(against, kuriboh) - Duel_CalcBattleDefense(kuriboh, against));
     kuriboh->defense_modifier = (s16)(kuriboh->defense_modifier + K.lift);
     gDuel_awSavedDefenseModifier[1] = (s16)(gDuel_awSavedDefenseModifier[1] + K.lift);
@@ -261,7 +270,7 @@ void Multiply_BattleOver(void)
     DisplayObject *object;
     int side;
     if (K.guard < 0) return;
-    kuriboh = &D_801A7AD8[(int)K.guard];
+    kuriboh = &gDuel_aCardRecords[(int)K.guard];
     side = K.guard / DUEL_CARD_SIDE_RECORD_COUNT;
     K.guard = -1;
     if (kuriboh->card_id != KURIBOH) return;
@@ -274,10 +283,10 @@ void Multiply_BattleOver(void)
     {
         DuelEffectRequest *request = DuelEffect_CreateRequest(DESTROY_EFFECT);
         if (request) {
-            request->field_00 = clone_x[(int)K.dead];
-            request->field_02 = (s16)object->field_30.h.field_32;
-            request->field_04 = clone_z_at(side, (s16)object->field_34.h.field_34, K.dead);
-            request->field_1A = (s16)Duel_GetCardEffectVariant((CardObject *)object);
+            request->x = clone_x[(int)K.dead];
+            request->y = (s16)object->xy.h.y;
+            request->z = clone_z_at(side, (s16)object->field_34.h.z, K.dead);
+            request->phase = (s16)Duel_GetCardEffectVariant((DisplayObject *)object);
         }
     }
     SD_SEPlayFull(DESTROY_SOUND);
@@ -294,7 +303,7 @@ int Multiply_Attacks(int side) { return K.learned[side & 1]; }
 
 int Multiply_CpuBreak(void)
 {
-    int side = D_8009B1D5 & 1, slot, col;
+    int side = gDuel_bActiveSide & 1, slot, col;
     if (!on() || Cpu_Level() != CPU_BOSS || wall(side ^ 1) < 0 || !(slot = Cpu_HandSlot(HARPIES_FEATHER_DUSTER)) ||
         (col = Cpu_FreeZone(1)) < 0)
         return 0;
@@ -307,14 +316,14 @@ int Multiply_CpuBreak(void)
  * first (the next hand play brings Multiply). */
 int Multiply_CpuRaise(void)
 {
-    int side = D_8009B1D5 & 1, level, multiply, col, kuriboh;
+    int side = gDuel_bActiveSide & 1, level, multiply, col, kuriboh;
     Multiply_Is(1);   /* the card's id, looked up once */
     if (!on() || wall(side) >= 0 || (level = Cpu_Level()) == CPU_BEGINNER || (level == CPU_MIDDLE && !Cpu_Behind()) ||
         !(multiply = Cpu_HandSlot(multiply_id)))
         return 0;
     for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++) {
-        int r = D_800907D8[2 * DUEL_FIELD_ROW_SIZE + col + side * DUEL_FIELD_SIDE_GRID_SLOT_COUNT];
-        if (occupied(r) && D_801A7AD8[r].card_id == KURIBOH && !(D_801A7AD8[r].flags & DUEL_CARD_FLAG_FACE_DOWN)) {
+        int r = gDuel_abFieldGridCardRecordIndices.flat[2 * DUEL_FIELD_ROW_SIZE + col + side * DUEL_FIELD_SIDE_GRID_SLOT_COUNT];
+        if (occupied(r) && gDuel_aCardRecords[r].card_id == KURIBOH && !(gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_FACE_DOWN)) {
             if (Cpu_FreeZone(1) < 0) return 0;
             Cpu_Play(multiply, col, 0);
             return 1;

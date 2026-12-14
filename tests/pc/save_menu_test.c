@@ -75,6 +75,12 @@ static void read_image(int slot, unsigned char *image)
     assert(fread(image, 1, SAVE_SLOT_FILE_SIZE, file) == SAVE_SLOT_FILE_SIZE);
     assert(!fclose(file));
 }
+static const char *path_for(int slot)
+{
+    static char path[1024];
+    assert(!SaveSlots_Path(slot, path, sizeof(path)));
+    return path;
+}
 
 int main(void)
 {
@@ -273,6 +279,100 @@ int main(void)
         assert(!SaveSlots_ReadState(1, right, sound) && right[0x50] == 4);
     }
 #endif
+
+    /* Deleting, from the Save game list: Triangle on a filled slot asks
+     * "Delete this save?" with No preselected; Yes deletes it (a copy is
+     * kept), No and Circle keep it, and the current slot and empty slots are
+     * not asked about. A load list ignores Triangle. */
+    {
+        SaveSlotInfo slots[SAVE_SLOT_COUNT];
+        unsigned token;
+        make_image(image, 5);
+        assert(!SaveSlots_WriteFile(3, image, sizeof(image)));
+        token = SaveSlots_Token(3);
+        /* Load list: Triangle does nothing (no confirm, no message). */
+        begin(SAVE_MENU_LOAD, left, NULL, sizeof(left), 0);
+        assert(!poll(SAVE_MENU_PAD_DOWN, 0) && !poll(SAVE_MENU_PAD_DOWN, 0) && !poll(SAVE_MENU_PAD_DOWN, 0));
+        assert(!poll(SAVE_MENU_PAD_TRIANGLE, 0));
+        assert(poll(SAVE_MENU_PAD_CANCEL, 0) == 3);
+        assert(!access(path_for(3), F_OK));
+        /* Save list, an empty slot: the buzzer, no question. */
+        begin(SAVE_MENU_SAVE, image + SAVE_SLOT_HEADER_SIZE, NULL, 2 * SAVE_SLOT_STATE_SIZE, 0);
+        {
+            int heard, at, current = SaveMenu_CurrentSlot(); /* where the cursor starts */
+            SaveSlots_Scan(slots, sound);
+            for (at = current; at < SAVE_SLOT_COUNT - 1 && slots[at].status != SAVE_SLOT_EMPTY; at++)
+                assert(!poll(SAVE_MENU_PAD_DOWN, 0));
+            assert(slots[at].status == SAVE_SLOT_EMPTY);
+            SaveMenu_Poll(SAVE_MENU_PAD_TRIANGLE, 0, &heard, sound);
+            assert(heard == SAVE_MENU_SOUND_BUZZER);
+            assert(poll(SAVE_MENU_PAD_CANCEL, 0) == 3);
+            /* The slot in play says it cannot be deleted... */
+            assert(current >= 0 && current != 3 && !SaveSlots_WriteFile(current, image, sizeof(image)));
+            begin(SAVE_MENU_SAVE, image + SAVE_SLOT_HEADER_SIZE, NULL, 2 * SAVE_SLOT_STATE_SIZE, 0);
+            SaveMenu_Poll(SAVE_MENU_PAD_TRIANGLE, 0, &heard, sound);
+            assert(heard == SAVE_MENU_SOUND_BUZZER);
+            assert(!poll(SAVE_MENU_PAD_LEFT, 0) && !poll(SAVE_MENU_PAD_CONFIRM, 0)); /* the message closes */
+            assert(poll(SAVE_MENU_PAD_CANCEL, 0) == 3 && !access(path_for(current), F_OK));
+            /* ...but not when another duelist's game is: a new game begun after it was loaded. */
+            make_image(image, 6);
+            begin(SAVE_MENU_SAVE, image + SAVE_SLOT_HEADER_SIZE, NULL, 2 * SAVE_SLOT_STATE_SIZE, 0);
+            SaveMenu_Poll(SAVE_MENU_PAD_TRIANGLE, 0, &heard, sound);
+            assert(heard == SAVE_MENU_SOUND_CONFIRM && !poll(SAVE_MENU_PAD_CANCEL, 0)); /* asked; kept */
+            /* Slot 4: the question, No the default: Cross keeps it. */
+            for (; current < 3; current++) assert(!poll(SAVE_MENU_PAD_DOWN, 0));
+            for (; current > 3; current--) assert(!poll(SAVE_MENU_PAD_UP, 0));
+        }
+        assert(!poll(SAVE_MENU_PAD_TRIANGLE, 0));
+        assert(!poll(SAVE_MENU_PAD_CONFIRM, 0)); /* the question: No, back to the list */
+        assert(!access(path_for(3), F_OK) && SaveSlots_Token(3) == token);
+        /* Circle in the question keeps it too. */
+        assert(!poll(SAVE_MENU_PAD_TRIANGLE, 0));
+        assert(!poll(SAVE_MENU_PAD_CANCEL, 0));
+        assert(!access(path_for(3), F_OK));
+        /* The mouse: a click on No (the second button) is No. */
+        {
+            static uint32_t pixels[1280 * 720];
+            MenuCanvas canvas = {pixels, 1280, 1280, 720, 1};
+            int bx, by, heard, x, y, w, h;
+            assert(!poll(SAVE_MENU_PAD_TRIANGLE, 0));
+            SaveMenu_Draw(&canvas, &x, &y, &w, &h);
+            /* As draw_confirm lays the wide box out: two 120-wide buttons,
+             * 16 apart, centred, 96 down from its top, which is the menu's
+             * middle less its half height (132). */
+            bx = x + 24 + (w - 48 - 2 * 120 - 16) / 2 + 120 + 16;
+            by = y + h / 2 - 132 / 2 + 96;
+            assert(SaveMenu_Pointer(bx + 60, by + 12, 1, 1, &heard) == SAVE_MENU_PAD_CONFIRM);
+            assert(!poll(SAVE_MENU_PAD_CONFIRM, 0)); /* No: back to the list */
+            assert(!access(path_for(3), F_OK));
+        }
+        /* Left then Cross turns No to Yes: deleted, and its copy kept. */
+        assert(!poll(SAVE_MENU_PAD_TRIANGLE, 0));
+        assert(!poll(SAVE_MENU_PAD_LEFT, 0));
+        assert(!poll(SAVE_MENU_PAD_CONFIRM, 0));
+        assert(!poll(SAVE_MENU_PAD_CONFIRM, 0)); /* the message closes */
+        assert(access(path_for(3), F_OK) != 0);
+        SaveSlots_Scan(slots, sound);
+        assert(slots[3].status == SAVE_SLOT_EMPTY);
+        assert(slots[0].status == SAVE_SLOT_USED); /* the others are as they were */
+        snprintf(path, sizeof(path), "%s/saves/deleted", directory);
+        {   DIR *folder = opendir(path); struct dirent *item; int copies = 0;
+            assert(folder);
+            while ((item = readdir(folder)) != NULL) copies += item->d_name[0] == 's';
+            closedir(folder);
+            assert(copies == 1);
+        }
+        /* A damaged save can go too: there is nothing else to do with it. */
+        memset(image, 0x5A, sizeof(image));
+        assert(!SaveSlots_WriteFile(3, image, sizeof(image)));
+        assert(!poll(SAVE_MENU_PAD_TRIANGLE, 0) && !poll(SAVE_MENU_PAD_LEFT, 0) && !poll(SAVE_MENU_PAD_CONFIRM, 0));
+        assert(!poll(SAVE_MENU_PAD_CONFIRM, 0)); /* the message closes */
+        assert(access(path_for(3), F_OK) != 0);
+        assert(poll(SAVE_MENU_PAD_CANCEL, 0) == 3);
+        /* The kept copy stays in saves/deleted: taken away, so the saves
+         * folder can go. */
+        scratch_remove(path, 0);
+    }
 
     /* Drawn: as wide as it always was in a window; between the touch
      * controls it keeps inside their span, its rows two lines. */

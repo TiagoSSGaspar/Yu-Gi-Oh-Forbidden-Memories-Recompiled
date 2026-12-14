@@ -676,6 +676,8 @@ static void draw_controls(void)
     XPutImage(display,controls_window,context,controls_image,0,0,0,0,(unsigned)controls_canvas.width,(unsigned)controls_canvas.height);
     XFlush(display);
 }
+/* The x11 backend has no touch pad (touch_pad.h): nothing to edit. */
+void Platform_EditTouchLayout(void) {}
 void Platform_OpenControls(void)
 {
     if(!display)return;

@@ -1,6 +1,6 @@
 /* View > Duel rank's numbers (rank.h): Duel_CalcRankScore's sum, read-only. */
 #include "rank.h"
-#include "game/duel_rank.h"
+#include "game/duel_scene.h"
 #include "tables.h"
 
 #define RANK_RULE_COUNT 10
@@ -12,6 +12,10 @@ static int change(int rule, int value, int *known)
 {
     const DuelRankScoreChangeEntry *entry = &gDuel_awRankScoreChange[rule][0];
     const DuelRankScoreChangeEntry *end = &gDuel_awRankScoreChange[RANK_RULE_COUNT - 1][DUEL_RANK_SCORE_THRESHOLD_COUNT];
+    /* Past every halfword threshold (life points past 32766 with a mod's
+     * "limits"), the game's lookup takes the rule's last row. */
+    if (value >= 0x7FFF)
+        return Duel_CalcRankScoreChange(rule, value);
     for (; entry < end; entry++)
         if (value < entry->threshold) return Duel_CalcRankScoreChange(rule, value);
     *known = 0;

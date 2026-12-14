@@ -27,7 +27,7 @@
 /* --- the game's bytes and the port's services, as tower.c reaches them --- */
 
 TowerState gTower;
-unsigned char D_8009B26C, D_8009B368, gDuel_bOpponentID;
+unsigned char gMain_bActiveModeState, gDuel_bPostDuelMainMode, gDuel_bOpponentID;
 unsigned short gDuel_awPlayerDeck[0x340];     /* the running save, SaveDataState */
 static unsigned char *save = (unsigned char *)gDuel_awPlayerDeck;
 
@@ -81,7 +81,13 @@ static int slot = 0;
 static unsigned tokens[SAVE_SLOT_COUNT] = {0x11111111, 0x22222222, 0x33333333};
 int SaveMenu_CurrentSlot(void) { return slot; }
 unsigned SaveSlots_Token(int at) { return at >= 0 && at < SAVE_SLOT_COUNT ? tokens[at] : 0; }
-int SaveSlots_ReadToken(int at, unsigned *token) { *token = SaveSlots_Token(at); return 0; }
+static unsigned kept_token;   /* a deleted save's, whose copy is still there */
+int SaveSlots_ProgressTokens(unsigned out[SAVE_SLOT_TOKENS])
+{
+    for (int at = 0; at < SAVE_SLOT_COUNT; at++) out[at] = tokens[at];
+    out[SAVE_SLOT_COUNT] = kept_token;
+    return SAVE_SLOT_COUNT + 1;
+}
 int Paths_User(char *out, size_t size, const char *relative)
 {
     return snprintf(out, size, "%s/%s", user, relative) >= (int)size;
@@ -166,8 +172,8 @@ static void rules(void)
     tower_of("{\"tower\": {\"floors\": [{\"duelist\": 1}, {\"duelist\": 2, \"no_fusions\": true, \"no_equips\": true,"
              " \"life_points\": {\"opponent\": 300}, \"deck\": {\"5\": 40}}]}}");
     memset(&gTower, 0, sizeof(gTower));
-    D_8009B26C = 3 | 0xC0;
-    D_8009B368 = TOWER_MODE;
+    gMain_bActiveModeState = 3 | 0xC0;
+    gDuel_bPostDuelMainMode = TOWER_MODE;
     /* Not armed: nothing. */
     assert(!Tower_DuelRules() && Tower_StartingLifePoints(1, 8000) == 8000 && !Tower_OpponentDeck(deck));
     gTower.armed = 2;
@@ -180,18 +186,18 @@ static void rules(void)
     assert(Tower_StartingLifePoints(0, 8000) == 8000 && Tower_StartingLifePoints(1, 8000) == 300);
     assert(Tower_OpponentDeck(deck) && deck[0] == 5 && deck[39] == 5);
     /* In its 3D battle (mode 1) too. */
-    D_8009B26C = 1 | 0xC0;
+    gMain_bActiveModeState = 1 | 0xC0;
     assert(Tower_DuelRules());
     /* A duel someone else armed (its own way back), or another screen: no
      * rule, though `armed` was left (a jump out of the tower's duel). */
-    D_8009B368 = 6;
+    gDuel_bPostDuelMainMode = 6;
     assert(!Tower_DuelRules() && !Tower_Refuses(TOWER_RULE_NO_FUSIONS, 1, 2, 3));
     assert(Tower_StartingLifePoints(1, 8000) == 8000 && !Tower_OpponentDeck(deck));
-    D_8009B368 = TOWER_MODE;
-    D_8009B26C = 6 | 0xC0;
+    gDuel_bPostDuelMainMode = TOWER_MODE;
+    gMain_bActiveModeState = 6 | 0xC0;
     assert(!Tower_DuelRules());
     /* Floor 1 has no rules, LP or deck of its own. */
-    D_8009B26C = 3 | 0xC0;
+    gMain_bActiveModeState = 3 | 0xC0;
     gTower.armed = 1;
     gDuel_bOpponentID = 1;
     gTower.rules = 0;
@@ -247,13 +253,13 @@ static void guards(void)
     /* The defaults: drops 1, states and cheats as the player has them. */
     tower_of("{\"tower\": {\"floors\": [{\"duelist\": 2}]}}");
     memset(&gTower, 0, sizeof(gTower));
-    D_8009B26C = TOWER_MODE | 0xC0;
-    D_8009B368 = 0;
+    gMain_bActiveModeState = TOWER_MODE | 0xC0;
+    gDuel_bPostDuelMainMode = 0;
     assert(Tower_Active() && !Tower_Guard(TOWER_GUARD_SAVE_STATE, 1, why, sizeof(why)) &&
            !Tower_Guard(TOWER_GUARD_CHEAT, 1, why, sizeof(why)) && !Tower_CheatsOff());
     assert(Tower_CardDrops(99) == 99);   /* the tower's screen is no duel */
-    D_8009B26C = 3 | 0xC0;
-    D_8009B368 = TOWER_MODE;
+    gMain_bActiveModeState = 3 | 0xC0;
+    gDuel_bPostDuelMainMode = TOWER_MODE;
     gTower.armed = 1;
     gDuel_bOpponentID = 2;
     assert(Tower_CardDrops(99) == 1);
@@ -271,10 +277,10 @@ static void guards(void)
     assert(Tower_Guard(TOWER_GUARD_CHEAT, 1, why, sizeof(why)) && Tower_CheatsOff());
     assert(Tower_Guard(TOWER_GUARD_JUMP, 1, why, sizeof(why)) && strstr(why, "jump or a restart") && notices == 3);
     gTower.armed = 0;
-    D_8009B26C = TOWER_MODE | 0xC0;   /* the tower's screen, its stories */
+    gMain_bActiveModeState = TOWER_MODE | 0xC0;   /* the tower's screen, its stories */
     assert(Tower_Guard(TOWER_GUARD_SAVE_STATE, 0, why, sizeof(why)) && Tower_CheatsOff());
     assert(!Tower_Guard(TOWER_GUARD_JUMP, 0, why, sizeof(why)));   /* a jump from the screen is banked as LEAVE is */
-    D_8009B26C = 8 | 0xC0;    /* the title's menus: none of it */
+    gMain_bActiveModeState = 8 | 0xC0;    /* the title's menus: none of it */
     assert(!Tower_Guard(TOWER_GUARD_SAVE_STATE, 1, why, sizeof(why)) && !Tower_Guard(TOWER_GUARD_JUMP, 1, why, sizeof(why)));
     assert(!Tower_Active() && !Tower_CheatsOff() && notices == 3);
     /* "save_states": false: a state loaded outside the tower brings no other
@@ -293,10 +299,10 @@ static void guards(void)
         assert(gTower.progress.floor == 2);
     }
     Tower_Reset();
-    D_8009B26C = TOWER_MODE | 0xC0;
+    gMain_bActiveModeState = TOWER_MODE | 0xC0;
     assert(!Tower_Active() && !Tower_Guard(TOWER_GUARD_SAVE_STATE, 1, why, sizeof(why)));   /* no tower: no mod */
-    D_8009B26C = 0;
-    D_8009B368 = 0;
+    gMain_bActiveModeState = 0;
+    gDuel_bPostDuelMainMode = 0;
     gDuel_bOpponentID = 0;
 }
 
@@ -424,6 +430,15 @@ static void beside_the_save(void)
     assert(gTower.progress.floor == 3);
     Tower_SaveLoaded(save);
     assert(gTower.progress.floor == 1 && gTower.progress.checkpoint == 1 && Tower_FloorCleared(&gTower.progress, 2));
+    /* The climb of a deleted save stays while its copy does (SaveSlots_Delete), and goes with it. */
+    kept_token = 0x88888888;
+    tokens[0] = 0x99999999;
+    Tower_SaveWritten(save);
+    assert(exists("tower/99999999.txt") && exists("tower/88888888.txt"));
+    kept_token = 0;
+    tokens[0] = 0xAAAAAAAA;
+    Tower_SaveWritten(save);
+    assert(exists("tower/AAAAAAAA.txt") && !exists("tower/99999999.txt") && !exists("tower/88888888.txt"));
 }
 
 int main(void)

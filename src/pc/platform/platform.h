@@ -79,6 +79,11 @@ int Platform_AskedModsFolderAccess(char *why, size_t why_size);
 struct HdNet;
 const struct HdNet *Platform_HdNet(void);
 void Platform_OpenControls(void);
+/* Starts editing the on-screen touch controls' layout over the game (View >
+ * Touch controls > Edit touch layout, touch_pad.h): the game pauses under
+ * it, and its Done or Cancel gives the clock back. Nothing where there is
+ * no touch pad (the x11 backend). */
+void Platform_EditTouchLayout(void);
 /* Show a folder in the system's file manager; 0 on success. */
 int Platform_OpenFolder(const char *path);
 /* Open a web address in the player's browser; 0 on success. */
@@ -147,6 +152,13 @@ float Android_Density(void);
  * thread's own stack only, as sdl.c's pump is); 1 when it changed since the
  * last read. */
 int Android_DensityChanged(void);
+/* The system bars' backgrounds made transparent (SystemBars.java). The status
+ * bar is hidden over the game, but the activity's old theme
+ * (Theme.NoTitleBar.Fullscreen) makes the window paint its inset black over
+ * the picture where a device keeps it (AYN Thor: the menu bar's top 55 px,
+ * issue #466). Once, after the window is made: SDL's window style changes
+ * leave the colours alone. */
+void Android_ClearSystemBars(void);
 #endif
 /* Save the source picture, or the composed window when `window_image` is set. */
 void Platform_Screenshot(int window_image);
@@ -330,6 +342,16 @@ void Platform_LimitVBlanks(int count);
  * on Windows sleeps between services and wakes in time for it. */
 void Platform_SetTickDue(uint64_t real_us);
 unsigned Platform_VBlankCount(void);
+/* Holds the clock while a mod is told of a loaded state (state.c): what it reads from the disc then, with the game's
+ * own loader, polls the clock, and each VBlank that took would be one the saved game never had. Held, no time passes, no
+ * tick runs and no VBlank comes; released, the counters are as they were. Code that waits for a VBlank ends the hold:
+ * it gets one, as it did before there was a hold. One at a time, on the game's thread. */
+typedef struct {
+    unsigned vblank, virtual_remainder;
+    uint64_t virtual_now, next_vblank;
+} PlatformClock;
+void Platform_ClockHold(PlatformClock *saved);
+void Platform_ClockRelease(const PlatformClock *saved);
 void Platform_SetClockRate(int percent);
 int Platform_ClockRate(void);
 /* A replay's seek runs to its target (recorder.c, Recorder_Seek): on, the audio device is given none of the frames
@@ -416,6 +438,14 @@ void Platform_SetSteppedAudio(int on);
  * file, -1 cancelled, -2 with why, 0 nothing (yet). Main thread. */
 void Platform_ChooseReplay(void);
 int Platform_ChosenReplay(char *path, size_t size, char *why, size_t why_size);
+/* File > Import saves... and Export saves... (save_transfer.h). Import: the system's dialog for a file, answered
+ * once by Platform_ChosenSavesImport, asked each frame: 1 with a path to read (on Android the document copied to
+ * imports/incoming.yfmsaves, on a thread), -2 with why, else 0 or -1. Export, on the desktop only (a phone's goes
+ * to the share sheet): where to write it. */
+void Platform_ChooseSavesImport(void);
+int Platform_ChosenSavesImport(char *path, size_t size, char *why, size_t why_size);
+void Platform_ChooseSavesExport(void);
+int Platform_ChosenSavesExport(char *path, size_t size, char *why, size_t why_size);
 /* While the stepped mixer's FIFO is on (a replay records or plays): 1, with
  * the frames queued (the latency), those dropped at a full ring, the
  * device's underruns and the frames it skipped (src/pc/audio/fifo.h); 0 and

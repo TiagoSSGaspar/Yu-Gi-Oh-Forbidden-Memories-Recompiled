@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch an old 32-bit Linux system to build the Linux executable against.
+"""Fetch an old Linux system to build the Linux executables against.
 
 A program built on this machine asks for this machine's glibc (2.43 on Arch
 in 2026), which most people's Linux does not have yet. Built against Debian
@@ -11,20 +11,32 @@ sums. It then lays them out so the host's gcc -m32 finds them with
 --sysroot, and builds SDL3 (the pinned release the Windows build ships as
 well) against them into tmp/pc/sdl-m32-portable.
 
+--arch amd64 is the same for the 64-bit game (build_game32.py --target
+linux-x64): tmp/pc/linux64-sysroot and tmp/pc/sdl-x64-portable.
+
 build_game32.py builds every Linux executable against the result, so the one
 a developer runs is the one that is shared. Debian's own 32-bit libgcc comes
 with it, so the host needs gcc and binutils but not their 32-bit (multilib)
 parts; CMake and Ninja come from tools/pc/fetch_tools.py when missing."""
-import hashlib, lzma, os, re, shlex, shutil, subprocess, sys, tarfile, urllib.request
+import argparse, collections, hashlib, lzma, os, re, shlex, shutil, subprocess, sys, tarfile, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SYSROOT = os.path.join(ROOT, "tmp", "pc", "linux-sysroot")
 DOWNLOADS = os.path.join(ROOT, "tmp", "pc", "linux-sysroot-downloads")
-SDL_BUILD = os.path.join(ROOT, "tmp", "pc", "sdl-m32-portable")
 SDL_SOURCE = os.path.join(ROOT, "tmp", "pc", "sdl-source", "SDL3-3.4.16")
 SDL_ARCHIVE = ("https://github.com/libsdl-org/SDL/releases/download/release-3.4.16/SDL3-3.4.16.tar.gz",
                "7322236cd12090c3eb40b9728be4d49c76f66ad17d04369584d4ecad5cf77c68")
-GCC_LIB = "usr/lib/gcc/i686-linux-gnu/10"   # crtbegin.o and libgcc.a, from libgcc-10-dev
+# What differs per architecture (Debian's name for it): its folders, Debian's
+# library directory name, where libgcc-10-dev puts crtbegin.o and libgcc.a,
+# gcc's width and what the programs' processor is called.
+Arch = collections.namedtuple("Arch", "name sysroot downloads sdl_build multiarch gcc_lib width processor")
+ARCHES = {arch.name: arch for arch in (
+    Arch("i386", os.path.join(ROOT, "tmp", "pc", "linux-sysroot"), DOWNLOADS,
+         os.path.join(ROOT, "tmp", "pc", "sdl-m32-portable"), "i386-linux-gnu", "usr/lib/gcc/i686-linux-gnu/10",
+         "-m32", "i686"),
+    Arch("amd64", os.path.join(ROOT, "tmp", "pc", "linux64-sysroot"),
+         os.path.join(ROOT, "tmp", "pc", "linux64-sysroot-downloads"),
+         os.path.join(ROOT, "tmp", "pc", "sdl-x64-portable"), "x86_64-linux-gnu", "usr/lib/gcc/x86_64-linux-gnu/10",
+         "-m64", "x86_64"))}
 MIRRORS = ["https://deb.debian.org/debian", "https://archive.debian.org/debian"]
 SUITE = "bullseye"
 # What the game links (libc, GL, FreeType, fontconfig, libpng) and the
@@ -63,11 +75,11 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def index():
-    """The suite's i386 package list, checked against its Release file."""
+def index(arch):
+    """The suite's package list, checked against its Release file."""
     for mirror in MIRRORS:
         try:
-            release = fetch(f"{mirror}/dists/{SUITE}/Release", os.path.join(DOWNLOADS, "Release"))
+            release = fetch(f"{mirror}/dists/{SUITE}/Release", os.path.join(arch.downloads, "Release"))
             break
         except OSError:
             continue
@@ -75,10 +87,10 @@ def index():
         sys.exit("build_linux_sysroot: no Debian mirror answered")
     with open(release) as handle:
         text = handle.read()
-    wanted = re.search(r"^ ([0-9a-f]{64})\s+\d+ main/binary-i386/Packages\.xz$", text, re.M)
+    wanted = re.search(rf"^ ([0-9a-f]{{64}})\s+\d+ main/binary-{arch.name}/Packages\.xz$", text, re.M)
     if not wanted:
-        sys.exit("build_linux_sysroot: the Release file lists no main/binary-i386/Packages.xz")
-    packages = fetch(f"{mirror}/dists/{SUITE}/main/binary-i386/Packages.xz", os.path.join(DOWNLOADS, "Packages.xz"))
+        sys.exit(f"build_linux_sysroot: the Release file lists no main/binary-{arch.name}/Packages.xz")
+    packages = fetch(f"{mirror}/dists/{SUITE}/main/binary-{arch.name}/Packages.xz", os.path.join(arch.downloads, "Packages.xz"))
     if sha256(packages) != wanted.group(1):
         os.remove(packages)
         sys.exit("build_linux_sysroot: Packages.xz does not match the Release file; run again")
@@ -131,51 +143,53 @@ def extract(deb, destination):
     shutil.rmtree(work)
 
 
-def lay_out():
-    """What Debian keeps under i386-linux-gnu, where Arch's gcc -m32 looks,
+def lay_out(arch):
+    """What Debian keeps under its own directory name, where Arch's gcc looks,
     and every absolute symbolic link pointed back inside the sysroot."""
-    for parent, _, files in os.walk(SYSROOT):
+    for parent, _, files in os.walk(arch.sysroot):
         for name in files:
             path = os.path.join(parent, name)
             if os.path.islink(path) and os.readlink(path).startswith("/"):
-                target = os.path.join(SYSROOT, os.readlink(path).lstrip("/"))
+                target = os.path.join(arch.sysroot, os.readlink(path).lstrip("/"))
                 os.remove(path)
                 os.symlink(os.path.relpath(target, parent), path)
-    for link, target in (("usr/lib32", "lib/i386-linux-gnu"), ("lib32", "lib/i386-linux-gnu")):
-        path = os.path.join(SYSROOT, link)
+    # amd64: only usr/lib64, its /lib64 being Debian's own, with the loader.
+    for link in ("usr/lib32", "lib32") if arch.name == "i386" else ("usr/lib64",):
+        target = "lib/" + arch.multiarch
+        path = os.path.join(arch.sysroot, link)
         if not os.path.lexists(path):
             os.symlink(target, path)
-    # Libraries Debian keeps in /lib/i386-linux-gnu are linked into
-    # /usr/lib/i386-linux-gnu, so one directory holds them all.
-    usr_lib, lib = os.path.join(SYSROOT, "usr/lib/i386-linux-gnu"), os.path.join(SYSROOT, "lib/i386-linux-gnu")
+    # Libraries Debian keeps in /lib/<multiarch> are linked into
+    # /usr/lib/<multiarch>, so one directory holds them all.
+    usr_lib, lib = os.path.join(arch.sysroot, "usr/lib", arch.multiarch), os.path.join(arch.sysroot, "lib", arch.multiarch)
     for name in os.listdir(lib) if os.path.isdir(lib) else []:
         if not os.path.lexists(os.path.join(usr_lib, name)):
             os.symlink(os.path.relpath(os.path.join(lib, name), usr_lib), os.path.join(usr_lib, name))
-    include, multiarch = os.path.join(SYSROOT, "usr/include"), os.path.join(SYSROOT, "usr/include/i386-linux-gnu")
+    include, multiarch = os.path.join(arch.sysroot, "usr/include"), os.path.join(arch.sysroot, "usr/include", arch.multiarch)
     for name in os.listdir(multiarch):
         if not os.path.lexists(os.path.join(include, name)):
-            os.symlink(os.path.join("i386-linux-gnu", name), os.path.join(include, name))
+            os.symlink(os.path.join(arch.multiarch, name), os.path.join(include, name))
 
 
-def flags():
+def flags(arch=ARCHES["i386"]):
     """Compiler and linker flags for building against the sysroot. The
     linker flags name the start-up objects themselves (-nostartfiles): gcc
     would otherwise look for 32-bit ones beside the host compiler, which a
     host without multilib does not have. Put startfiles() first in a link
     and endfiles() last."""
-    lib, gcc = os.path.join(SYSROOT, "usr/lib/i386-linux-gnu"), os.path.join(SYSROOT, GCC_LIB)
-    return (["--sysroot=" + SYSROOT, "-isystem", os.path.join(SYSROOT, "usr/include/i386-linux-gnu")],
-            ["--sysroot=" + SYSROOT, "-no-pie", "-nostartfiles", "-L" + gcc, "-L" + lib,
-             "-L" + os.path.join(SYSROOT, "lib/i386-linux-gnu"), "-Xlinker", "-rpath-link", "-Xlinker", lib, "-static-libgcc"])
+    lib, gcc = os.path.join(arch.sysroot, "usr/lib", arch.multiarch), os.path.join(arch.sysroot, arch.gcc_lib)
+    return (["--sysroot=" + arch.sysroot, "-isystem", os.path.join(arch.sysroot, "usr/include", arch.multiarch)],
+            ["--sysroot=" + arch.sysroot, "-no-pie", "-nostartfiles", "-L" + gcc, "-L" + lib,
+             "-L" + os.path.join(arch.sysroot, "lib", arch.multiarch), "-Xlinker", "-rpath-link", "-Xlinker", lib, "-static-libgcc"])
 
 
-def startfiles():
-    lib, gcc = os.path.join(SYSROOT, "usr/lib/i386-linux-gnu"), os.path.join(SYSROOT, GCC_LIB)
+def startfiles(arch=ARCHES["i386"]):
+    lib, gcc = os.path.join(arch.sysroot, "usr/lib", arch.multiarch), os.path.join(arch.sysroot, arch.gcc_lib)
     return [os.path.join(lib, "crt1.o"), os.path.join(lib, "crti.o"), os.path.join(gcc, "crtbegin.o")]
 
 
-def endfiles():
-    lib, gcc = os.path.join(SYSROOT, "usr/lib/i386-linux-gnu"), os.path.join(SYSROOT, GCC_LIB)
+def endfiles(arch=ARCHES["i386"]):
+    lib, gcc = os.path.join(arch.sysroot, "usr/lib", arch.multiarch), os.path.join(arch.sysroot, arch.gcc_lib)
     return [os.path.join(gcc, "crtend.o"), os.path.join(lib, "crtn.o")]
 
 
@@ -192,57 +206,57 @@ def fetch_sdl():
         bundle.extractall(os.path.dirname(SDL_SOURCE), **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
 
 
-def build_sdl(sysroot_stamp):
+def build_sdl(arch, sysroot_stamp):
     """SDL3 against the sysroot. Rebuilt when the SDL release or the sysroot
     changes; the source is fetched first either way, since the game's
     sdl.c compiles against its headers."""
     fetch_sdl()
-    stamp = os.path.join(SDL_BUILD, ".complete")
+    stamp = os.path.join(arch.sdl_build, ".complete")
     wanted = f"{SDL_ARCHIVE[0]}\n{sysroot_stamp}"
-    if os.path.exists(os.path.join(SDL_BUILD, "libSDL3.a")) and os.path.exists(stamp):
+    if os.path.exists(os.path.join(arch.sdl_build, "libSDL3.a")) and os.path.exists(stamp):
         with open(stamp) as handle:
             if handle.read() == wanted:
                 return
-    shutil.rmtree(SDL_BUILD, ignore_errors=True)
+    shutil.rmtree(arch.sdl_build, ignore_errors=True)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import fetch_tools
     fetch_tools.ensure("cmake")
     fetch_tools.ensure("ninja")
-    compile_flags, link_flags = flags()
-    pkgconfig = ":".join(os.path.join(SYSROOT, d) for d in ("usr/lib/i386-linux-gnu/pkgconfig", "usr/share/pkgconfig"))
-    environment = dict(os.environ, PKG_CONFIG_LIBDIR=pkgconfig, PKG_CONFIG_SYSROOT_DIR=SYSROOT,
+    compile_flags, link_flags = flags(arch)
+    pkgconfig = ":".join(os.path.join(arch.sysroot, d) for d in (f"usr/lib/{arch.multiarch}/pkgconfig", "usr/share/pkgconfig"))
+    environment = dict(os.environ, PKG_CONFIG_LIBDIR=pkgconfig, PKG_CONFIG_SYSROOT_DIR=arch.sysroot,
                        PKG_CONFIG_PATH="")
     # A toolchain file, because CMake reads it for its own test programs as
     # well: they link with the sysroot's start-up objects like everything else.
-    os.makedirs(SDL_BUILD, exist_ok=True)
-    toolchain = os.path.join(SDL_BUILD, "sysroot-toolchain.cmake")
+    os.makedirs(arch.sdl_build, exist_ok=True)
+    toolchain = os.path.join(arch.sdl_build, "sysroot-toolchain.cmake")
     # First quote for the shell that executes CMake's command; then use a
     # CMake bracket argument so $, quotes and backslashes stay literal.
     quote = shlex.join
     bracket = lambda text: "[====[" + text + "]====]"
     with open(toolchain, "w", encoding="utf-8") as handle:
         handle.write(f"""set(CMAKE_SYSTEM_NAME Linux)
-set(CMAKE_SYSTEM_PROCESSOR i686)
-set(CMAKE_SYSROOT {bracket(SYSROOT)})
-set(CMAKE_LIBRARY_ARCHITECTURE i386-linux-gnu)
+set(CMAKE_SYSTEM_PROCESSOR {arch.processor})
+set(CMAKE_SYSROOT {bracket(arch.sysroot)})
+set(CMAKE_LIBRARY_ARCHITECTURE {arch.multiarch})
 set(CMAKE_C_COMPILER gcc)
-set(CMAKE_C_FLAGS_INIT {bracket("-m32 " + quote(compile_flags))})
-set(CMAKE_ASM_FLAGS_INIT "-m32")
-set(CMAKE_EXE_LINKER_FLAGS_INIT {bracket("-m32 " + quote(link_flags))})
+set(CMAKE_C_FLAGS_INIT {bracket(arch.width + " " + quote(compile_flags))})
+set(CMAKE_ASM_FLAGS_INIT "{arch.width}")
+set(CMAKE_EXE_LINKER_FLAGS_INIT {bracket(arch.width + " " + quote(link_flags))})
 set(CMAKE_C_LINK_EXECUTABLE
-    {bracket("<CMAKE_C_COMPILER> <FLAGS> <CMAKE_C_LINK_FLAGS> <LINK_FLAGS> " + quote(startfiles()) + " <OBJECTS> -o <TARGET> <LINK_LIBRARIES> " + quote(endfiles()))})
+    {bracket("<CMAKE_C_COMPILER> <FLAGS> <CMAKE_C_LINK_FLAGS> <LINK_FLAGS> " + quote(startfiles(arch)) + " <OBJECTS> -o <TARGET> <LINK_LIBRARIES> " + quote(endfiles(arch)))})
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 """)
-    subprocess.run(["cmake", "-S", SDL_SOURCE, "-B", SDL_BUILD, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+    subprocess.run(["cmake", "-S", SDL_SOURCE, "-B", arch.sdl_build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
                     f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
                     "-DSDL_SHARED=OFF", "-DSDL_STATIC=ON", "-DSDL_TESTS=OFF", "-DSDL_TEST_LIBRARY=OFF",
                     "-DSDL_EXAMPLES=OFF", "-DSDL_INSTALL=OFF", "-DSDL_PIPEWIRE=OFF", "-DSDL_JACK=OFF",
                     "-DSDL_IBUS=OFF", "-DSDL_WAYLAND_LIBDECOR=OFF", "-DSDL_SNDIO=OFF"],
                    env=environment, check=True)
-    subprocess.run(["cmake", "--build", SDL_BUILD], env=environment, check=True)
+    subprocess.run(["cmake", "--build", arch.sdl_build], env=environment, check=True)
     with open(stamp, "w") as handle:
         handle.write(wanted)
 
@@ -254,31 +268,38 @@ def sysroot_stamp():
     return f"{SUITE} {' '.join(SEEDS)}\n"
 
 
-def main():
-    stamp = os.path.join(SYSROOT, ".complete")
+def prepare(arch):
+    """The sysroot and SDL3 for `arch`, made when they are not there."""
+    stamp = os.path.join(arch.sysroot, ".complete")
     wanted = sysroot_stamp()
     current = None
     if os.path.exists(stamp):
         with open(stamp) as handle:
             current = handle.readline()
     if current != wanted:
-        mirror, found = index()
+        mirror, found = index(arch)
         chosen = resolve(found)
-        shutil.rmtree(SYSROOT, ignore_errors=True)
-        os.makedirs(SYSROOT)
+        shutil.rmtree(arch.sysroot, ignore_errors=True)
+        os.makedirs(arch.sysroot)
         for name, fields in sorted(chosen.items()):
-            deb = fetch(f"{mirror}/{fields['Filename']}", os.path.join(DOWNLOADS, os.path.basename(fields["Filename"])))
+            deb = fetch(f"{mirror}/{fields['Filename']}", os.path.join(arch.downloads, os.path.basename(fields["Filename"])))
             if sha256(deb) != fields["SHA256"]:
                 os.remove(deb)
                 sys.exit(f"build_linux_sysroot: {deb} does not match the package list; run again")
-            extract(deb, SYSROOT)
-        lay_out()
+            extract(deb, arch.sysroot)
+        lay_out(arch)
         with open(stamp, "w") as handle:
             handle.write(wanted)
             handle.writelines(f"{name} {fields['Version']}\n" for name, fields in sorted(chosen.items()))
-        print(f"{SYSROOT}: {len(chosen)} packages from Debian {SUITE}")
-    build_sdl(wanted)
-    print(f"{SDL_BUILD}/libSDL3.a")
+        print(f"{arch.sysroot}: {len(chosen)} packages from Debian {SUITE}")
+    build_sdl(arch, wanted)
+    print(f"{arch.sdl_build}/libSDL3.a")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--arch", choices=list(ARCHES), default="i386")
+    prepare(ARCHES[parser.parse_args().arch])
 
 
 if __name__ == "__main__":

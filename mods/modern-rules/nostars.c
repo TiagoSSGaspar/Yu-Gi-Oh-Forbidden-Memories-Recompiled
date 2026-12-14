@@ -6,21 +6,21 @@
  *   CPU's scripts (ai_script_find_killer.c, ai_script_find_best_attack.c)
  *   call it;
  * - the player is never asked for a star. The placement's box
- *   (func_8001B170) is position.c's, which owns that step; the ritual's
+ *   (DuelScene_UpdateCardMove) is position.c's, which owns that step; the ritual's
  *   (DuelEffect_ApplyRitual) is here: as its box's step begins (0x84, the
  *   card rising to it, the box not up yet) the card is put down with its
  *   first star, as the disc does for a card with one star (step 5). */
 #include "types.h"
 #include "game/display_object.h"
-#include "game/display_object_core.h"
+#include "game/display_object_system.h"
 #include "game/display_object_work_slots.h"
-#include "game/duel_action_lock.h"
-#include "game/duel_calc_guardian_star_matchup.h"
+#include "game/duel_scene.h"
+#include "game/duel_card_stat_rules.h"
 #include "game/duel_card.h"
 #include "game/duel_card_layout.h"
-#include "game/duel_ritual_effect.h"
 #define D_8009B360_AS_SIDE_ARRAY
-#include "game/duel_side_state.h"
+#include "game/ai_script.h"
+#include "game/duel_session_controls.h"
 #include "nostars.h"
 
 #define RITUAL_BOX 0x84    /* DuelEffect_ApplyRitual's step 4, entered: the card rising to the box */
@@ -44,11 +44,11 @@ static void ritual(void)
 {
     DisplayObject *object;
     ((void (*)(void))original_ritual)();
-    if (!NoStars_On() || D_8009B360[D_8009B1D5] >= 0 || D_8009B210 != RITUAL_BOX) return;
-    object = D_800E9EF0[1];
-    D_801A7AD8[object->field_6A].flags &= ~DUEL_CARD_FLAG_USE_GUARDIAN_STAR_2;
+    if (!NoStars_On() || gDuel_bSide0ControllerSelector[gDuel_bActiveSide] >= 0 || gDuel_wTrapPresentationMode != RITUAL_BOX) return;
+    object = gDisplayObject_apWorkSlots.slots[1];
+    gDuel_aCardRecords[object->kind_index.card_record_index].status.f.flags &= ~DUEL_CARD_FLAG_USE_GUARDIAN_STAR_2;
     DisplayObject_ReleaseIfPresent(object);
-    D_8009B210 = RITUAL_DOWN;
+    gDuel_wTrapPresentationMode = RITUAL_DOWN;
 }
 
 int NoStars_Install(const MemoriesModHost *from)

@@ -16,14 +16,27 @@
 #include "game/display_object.h"
 #include "game/duel_card.h"
 #include "game/duel_card_layout.h"
-#include "game/duel_card_object_helpers.h"
-#include "game/duel_card_record_lifecycle.h"
-#include "game/duel_effect_request.h"
-#include "game/duel_side_state.h"
-#include "game/duel_trap_resolution.h"
+#include "game/duel_scene.h"
+#include "game/duel_effect_object_pool.h"
+#include "game/ai_script.h"
+#include "game/duel_session_controls.h"
 #include "game/sound.h"
 #include "pc/mods/mods.h"
-#include "unmatched.h"
+#include "game/ai.h"
+#include "game/main.h"
+#include "game/file_transfer.h"
+#include "game/main_mode_state.h"
+#include "game/build_deck.h"
+#include "game/duel_effect_text.h"
+#include "game/text_stream_commands.h"
+#include "game/game_over.h"
+#include "game/mem_card.h"
+#include "game/model.h"
+#include "game/movie_pipeline.h"
+#include "game/display_asset_banks.h"
+#include "game/paired_player_name_glyphs.h"
+#include "game/direct_polygon_renderers.h"
+#include "game/shared_primitive_renderers.h"
 #include "mirror.h"
 #include "state.h"
 #include <string.h>
@@ -51,14 +64,14 @@ static int is_mirror(int id)
 static s32 select_trap(u8 *attacker)
 {
     s32 sprang = ((s32 (*)(u8 *))original_select)(attacker);
-    int r = attacker ? ((DisplayObject *)attacker)->field_6A : -1;
-    if (sprang && on() && D_8009B22A == WIDESPREAD_RUIN && D_8009B1B8 < DUEL_CARD_RECORD_COUNT &&
-        is_mirror(D_801A7AD8[D_8009B1B8].card_id)) {
-        M.side = (s8)(D_8009B1D5 & 1);
+    int r = attacker ? ((DisplayObject *)attacker)->kind_index.card_record_index : -1;
+    if (sprang && on() && gDuel_wSelectedTrapCardId == WIDESPREAD_RUIN && gDuel_bSelectedTrapSlot < DUEL_CARD_RECORD_COUNT &&
+        is_mirror(gDuel_aCardRecords[gDuel_bSelectedTrapSlot].card_id)) {
+        M.side = (s8)(gDuel_bActiveSide & 1);
         M.cooldown = DESTROY_GAP;   /* after the trap's own explosion */
         if (M.burned[M.side] < 255) M.burned[M.side]++;   /* the CPU learns (cpu.c) */
         /* The attack turned back: the attacker's ATK, as it attacked. */
-        M.reflect = (u16)(r >= 0 && r < DUEL_CARD_RECORD_COUNT ? Duel_CalcCardStats(&D_801A7AD8[r]) & 0xFFFF : 0);
+        M.reflect = (u16)(r >= 0 && r < DUEL_CARD_RECORD_COUNT ? Duel_CalcCardStats(&gDuel_aCardRecords[r]) & 0xFFFF : 0);
     }
     return sprang;
 }
@@ -68,10 +81,10 @@ static void destroy(DuelCardRecord *card)
     DisplayObject *object = (DisplayObject *)card->object;
     DuelEffectRequest *request = object ? DuelEffect_CreateRequest(DESTROY_EFFECT) : 0;
     if (request) {
-        request->field_00 = (s16)object->field_30.h.field_30;
-        request->field_02 = (s16)object->field_30.h.field_32;
-        request->field_04 = object->field_34.h.field_34;
-        request->field_1A = (s16)Duel_GetCardEffectVariant((CardObject *)object);
+        request->x = (s16)object->xy.h.x;
+        request->y = (s16)object->xy.h.y;
+        request->z = object->field_34.h.z;
+        request->phase = (s16)Duel_GetCardEffectVariant((DisplayObject *)object);
     }
     DuelCard_RemoveFromField(card);
     SD_SEPlayFull(DESTROY_SOUND);
@@ -86,11 +99,11 @@ int Mirror_Hold(void)
         return 1;
     }
     for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++) {
-        DuelCardRecord *card = &D_801A7AD8[MONSTER_RECORD(M.side, col)];
-        if ((card->flags & DUEL_CARD_FLAG_OCCUPIED) && !(card->flags & DUEL_CARD_FLAG_DEFENSE_POSITION)) {
+        DuelCardRecord *card = &gDuel_aCardRecords[MONSTER_RECORD(M.side, col)];
+        if ((card->status.f.flags & DUEL_CARD_FLAG_OCCUPIED) && !(card->status.f.flags & DUEL_CARD_FLAG_DEFENSE_POSITION)) {
             int over = (int)M.reflect - (Duel_CalcCardStats(card) & 0xFFFF);
             if (over > 0) {
-                DuelSideState *owner = &D_800E9FF0[(int)M.side];
+                DuelSideState *owner = &gDuel_aSideStates[(int)M.side];
                 int life = Mods_DamageLife(M.side, owner->life_points.unsigned_value, over, 0);
                 owner->life_points.unsigned_value = (u16)(life < 0 ? 0 : life);
             }
@@ -106,8 +119,8 @@ int Mirror_Hold(void)
 void Mirror_TurnStarts(void)
 {
     /* A new duel: nothing learnt yet. */
-    if (!D_800E9FF0[0].rank.turns_taken && !D_800E9FF0[1].rank.turns_taken && !D_800E9FF0[0].deck_draw_cursor &&
-        !D_800E9FF0[1].deck_draw_cursor) {
+    if (!gDuel_aSideStates[0].rank.turns_taken && !gDuel_aSideStates[1].rank.turns_taken && !gDuel_aSideStates[0].deck_draw_cursor &&
+        !gDuel_aSideStates[1].deck_draw_cursor) {
         M.burned[0] = M.burned[1] = 0;
         M.wary_turn[0] = M.wary_turn[1] = 0;
     }

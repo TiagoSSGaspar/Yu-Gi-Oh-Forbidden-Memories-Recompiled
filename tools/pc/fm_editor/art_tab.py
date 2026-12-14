@@ -7,7 +7,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from . import art, file_dialogs, pngio, settings
+from . import art, file_dialogs, images, pngio, settings
 from .tabs import Tab, type_label
 from .widgets import card_matches, px, scrolled_tree, ui_font
 
@@ -119,8 +119,8 @@ class ArtTab(Tab):
             buttons = ttk.Frame(side)
             buttons.pack(anchor="w", pady=(6, 0))
             side.buttons = buttons
-            ttk.Button(buttons, text="Import PNG...", command=lambda p=part: self.import_png(p)).grid(
-                row=0, column=0, sticky="we")
+            ttk.Button(buttons, text="Import image...",
+                       command=lambda p=part: self.import_png(p)).grid(row=0, column=0, sticky="we")
             revert = ttk.Button(buttons, text="Revert to disc", command=lambda p=part: self.revert(p))
             revert.grid(row=0, column=1, sticky="we", padx=(4, 0))
             ttk.Button(buttons, text="Export disc's...", command=lambda p=part: self.export_png(p, False)).grid(
@@ -131,7 +131,7 @@ class ArtTab(Tab):
                                "export": export_mod, "revert": revert, "views": views, "side": side,
                                "box": box}
         self.arrange(False)
-        self.tip = ttk.Label(right, style="Hint.TLabel", text="Double-click a picture to import a PNG for it.")
+        self.tip = ttk.Label(right, style="Hint.TLabel", text="Double-click a picture to import a picture for it.")
         self.tip.pack(anchor="w", pady=(2, 0))
         self.status = ttk.Label(right, style="Warning.TLabel", wraplength=px(right, 720), justify="left")
         self.status.pack(anchor="w", pady=4)
@@ -436,7 +436,7 @@ class ArtTab(Tab):
         if cid is None:
             return
         path = file_dialogs.askopenfilename(parent=self, title=f"{art.LABELS[part]} for {self.project.card_label(cid)}",
-                                            filetypes=[("PNG images", "*.png"), ("All files", "*.*")])
+                                            filetypes=images.filetypes())
         if not path:
             return
         self.use_file(part, path)
@@ -446,7 +446,7 @@ class ArtTab(Tab):
         tests)."""
         cid = self.current
         try:
-            image = pngio.read(path)
+            image = images.read(path)
             before = image.size
             notes = art.set_image(self.project, cid, part, image)
         except (OSError, pngio.PngError, ValueError) as problem:

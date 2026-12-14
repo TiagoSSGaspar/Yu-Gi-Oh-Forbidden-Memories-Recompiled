@@ -459,7 +459,7 @@ static void the_knobs(void)
 {
     ReplaySeek_Configure(NULL, NULL);
     assert(ReplaySeek_Every() == REPLAY_SEEK_EVERY_DEFAULT && ReplaySeek_Due(0) == (REPLAY_SEEK_EVERY_DEFAULT != 0));
-#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+#if defined(_WIN32) || defined(__linux__) || defined(__ANDROID__)
     assert(REPLAY_SEEK_EVERY_DEFAULT == 600);
 #else
     assert(REPLAY_SEEK_EVERY_DEFAULT == 0);

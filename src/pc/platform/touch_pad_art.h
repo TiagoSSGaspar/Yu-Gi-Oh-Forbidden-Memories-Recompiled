@@ -27,5 +27,10 @@ void TouchPadArt_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h);
 void TouchPadArt_Reset(void);
 /* TouchPadArt_Draw for Simple. */
 void TouchPadArt_DrawSimple(MenuCanvas *canvas, int *x, int *y, int *w, int *h);
+/* Editing the layout (touch_pad.h, TouchPad_Editing): a frame round each
+ * piece, thicker round the selected one, then the edit's controls and its
+ * hint line over everything, so no button hides them. Bounds as Draw's;
+ * nothing when no edit is on. */
+void TouchPadArt_DrawEdit(MenuCanvas *canvas, int *x, int *y, int *w, int *h);
 
 #endif

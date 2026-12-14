@@ -12,6 +12,7 @@
 #include "mods_test.c"
 #undef main
 #include "pc/mods/events.h"
+#include "pc/mods/object_loader.h"
 #include "pc/platform/menu.h"
 #include "mod_fixtures/overlay_scene.h"
 #include <png.h>
@@ -259,7 +260,8 @@ int main(int argc, char **argv)
     assert(scratch_dir(root, sizeof(root), "memories-overlay"));
     make_dir("mods");
     make_dir("mods/overlay");
-    install(argv[1], "mods/overlay/overlay.o");
+    /* The name of this game's object: the 64-bit Windows one has its own. */
+    install(argv[1], sizeof(void *) == 8 ? "mods/overlay/overlay." OBJECT_LOADER_TARGET ".o" : "mods/overlay/overlay.o");
     write_text("mods/overlay/mod.json", "{\"id\":\"overlay\",\"library\":\"overlay\",\"enabled\":true}");
     snprintf(path, sizeof(path), "%s/mods", root);
     setenv("MEMORIES_MODS_DIR", path, 1);

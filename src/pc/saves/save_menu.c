@@ -11,6 +11,11 @@
 
 enum { VIEW_CLOSED, VIEW_LIST, VIEW_CONFIRM, VIEW_MESSAGE };
 enum { CHOICE_OVERWRITE, CHOICE_KEEP };
+/* The confirm box asks one of two things: an overwrite (the cursor's slot) or
+ * a delete (the same). No field for it: the delete is asked only from the
+ * save list, and CHOICE_DELETE_YES/NO are the choices past the overwrite's,
+ * so `menu` keeps its layout for save states. */
+enum { CHOICE_DELETE_YES = 2, CHOICE_DELETE_NO };
 #define BACK_TO_LIST -1
 #define MESSAGE_FRAMES 75 /* how long a success message stays without a button */
 
@@ -217,6 +222,33 @@ static void save(int slot)
     show_message(1, 0, "Saved to slot %d.", slot);
 }
 
+/* Whether a slot holds the game in play: the slot loaded or saved last, and
+ * still that duelist's (a new game, or a save state, leaves current_slot on a
+ * slot of somebody else's). */
+static int in_play(int slot)
+{
+    return slot == menu.current_slot && menu.slots[slot].status == SAVE_SLOT_USED &&
+           menu.slots[slot].duelist_code == state_code(menu.buffer);
+}
+
+/* The player said Yes to "Delete this save?": the slot goes (SaveSlots_Delete
+ * keeps a copy of it beside the saves), and the list is read again. A failed
+ * delete says where and why, as a failed save does, and changes nothing. */
+static void delete_slot(int slot)
+{
+    if (SaveSlots_Delete(slot)) {
+        const char *why = SaveSlots_LastError();
+        show_message(BACK_TO_LIST, 1, "Could not delete slot %d.", slot);
+        snprintf(detail, sizeof(detail), "%s", why);
+        menu.choice = CHOICE_KEEP;
+        return;
+    }
+    /* The game in play was not deleted (it cannot be), so current_slot stays. */
+    SaveSlots_Scan(menu.slots, check);
+    menu.choice = CHOICE_KEEP;
+    show_message(BACK_TO_LIST, 1, "Deleted slot %d.", slot);
+}
+
 int SaveMenu_Begin(int step, unsigned char *buffer, unsigned char *second, int size, const char *name,
                    SaveSlotCheck validity)
 {
@@ -271,25 +303,33 @@ int SaveMenu_Poll(unsigned pressed, int channel, int *sound, SaveSlotCheck valid
         changed();
         return 0;
     case VIEW_CONFIRM:
-        if (pressed & (SAVE_MENU_PAD_LEFT | SAVE_MENU_PAD_RIGHT)) {
-            menu.choice ^= 1;
-            *sound = SAVE_MENU_SOUND_MOVE;
-            changed();
-        } else if (pressed & SAVE_MENU_PAD_CANCEL) {
-            *sound = SAVE_MENU_SOUND_CANCEL;
-            menu.view = VIEW_LIST;
-            changed();
-        } else if (pressed & (SAVE_MENU_PAD_CONFIRM | SAVE_MENU_PAD_START)) {
-            if (menu.choice == CHOICE_OVERWRITE) {
-                *sound = SAVE_MENU_SOUND_CONFIRM;
-                save(menu.cursor);
-            } else {
+        {
+            int deleting = menu.choice >= CHOICE_DELETE_YES;
+            int yes = menu.choice == CHOICE_OVERWRITE || menu.choice == CHOICE_DELETE_YES;
+            if (pressed & (SAVE_MENU_PAD_LEFT | SAVE_MENU_PAD_RIGHT)) {
+                menu.choice = deleting ? (menu.choice == CHOICE_DELETE_YES ? CHOICE_DELETE_NO : CHOICE_DELETE_YES)
+                                       : menu.choice ^ 1;
+                *sound = SAVE_MENU_SOUND_MOVE;
+                changed();
+            } else if (pressed & SAVE_MENU_PAD_CANCEL) {
                 *sound = SAVE_MENU_SOUND_CANCEL;
                 menu.view = VIEW_LIST;
+                menu.choice = CHOICE_KEEP;
                 changed();
+            } else if (pressed & (SAVE_MENU_PAD_CONFIRM | SAVE_MENU_PAD_START)) {
+                if (yes) {
+                    *sound = SAVE_MENU_SOUND_CONFIRM;
+                    if (deleting) delete_slot(menu.cursor);
+                    else save(menu.cursor);
+                } else {
+                    *sound = SAVE_MENU_SOUND_CANCEL;
+                    menu.view = VIEW_LIST;
+                    menu.choice = CHOICE_KEEP;
+                    changed();
+                }
             }
+            return 0;
         }
-        return 0;
     default:
         break;
     }
@@ -303,6 +343,26 @@ int SaveMenu_Poll(unsigned pressed, int channel, int *sound, SaveSlotCheck valid
     if (pressed & SAVE_MENU_PAD_CANCEL) {
         *sound = SAVE_MENU_SOUND_CANCEL;
         return close_with(3);
+    }
+    if (pressed & SAVE_MENU_PAD_TRIANGLE) {
+        /* Only the Save game list: a load list has nothing to delete. The
+         * files, not the list as it was drawn, as a pick does below. */
+        if (menu.step != SAVE_MENU_SAVE) return 0;
+        SaveSlots_Scan(menu.slots, check);
+        changed();
+        if (menu.slots[menu.cursor].status != SAVE_SLOT_USED && menu.slots[menu.cursor].status != SAVE_SLOT_DAMAGED) {
+            *sound = SAVE_MENU_SOUND_BUZZER;
+        } else if (in_play(menu.cursor)) {
+            /* Saving elsewhere first is the way. Said as a message, not asked. */
+            *sound = SAVE_MENU_SOUND_BUZZER;
+            show_message(BACK_TO_LIST, 1, "Slot %d is the game in play: it cannot be deleted.", menu.cursor);
+        } else {
+            *sound = SAVE_MENU_SOUND_CONFIRM;
+            menu.choice = CHOICE_DELETE_NO; /* No: a save is not lost by a slip */
+            menu.view = VIEW_CONFIRM;
+            changed();
+        }
+        return 0;
     }
     if (!(pressed & (SAVE_MENU_PAD_CONFIRM | SAVE_MENU_PAD_START))) return 0;
     slot = menu.cursor;
@@ -345,9 +405,11 @@ unsigned SaveMenu_Pointer(int x, int y, int moved, int clicked, int *sound)
     if (menu.view == VIEW_CONFIRM) {
         for (i = 0; i < 2; i++) {
             const int *b = hit.button[i];
+            /* The delete's Yes and No are the two buttons past the overwrite's. */
+            int choice = menu.choice >= CHOICE_DELETE_YES ? CHOICE_DELETE_YES + i : i;
             if (x < b[0] || x >= b[0] + b[2] || y < b[1] || y >= b[1] + b[3]) continue;
-            if ((moved || clicked) && menu.choice != i) {
-                menu.choice = i;
+            if ((moved || clicked) && menu.choice != choice) {
+                menu.choice = choice;
                 *sound = SAVE_MENU_SOUND_MOVE;
                 changed();
             }
@@ -502,9 +564,12 @@ static const char *slot_text(int slot, char *line, size_t size, char *details, s
  * (button_layout.h) exchanges its buttons too. */
 static const char *hints(void)
 {
+    /* The delete is the Save game list's only (Triangle, as the deck slots'). */
+    if (menu.step != SAVE_MENU_SAVE)
+        return Settings_Get(SET_JP_BUTTONS) ? UI("Circle: load    Cross: back") : UI("Cross: load    Circle: back");
     if (Settings_Get(SET_JP_BUTTONS))
-        return menu.step == SAVE_MENU_SAVE ? UI("Circle: save here    Cross: back") : UI("Circle: load    Cross: back");
-    return menu.step == SAVE_MENU_SAVE ? UI("Cross: save here    Circle: back") : UI("Cross: load    Circle: back");
+        return UI("Circle: save here   Triangle: delete   Cross: back");
+    return UI("Cross: save here   Triangle: delete   Circle: back");
 }
 
 /* How the list is set at scale `s` in a box `pw` wide: 0 each slot on one
@@ -540,13 +605,20 @@ static void draw_confirm(MenuCanvas *canvas, int px, int pw, int cy, int s)
     const SaveSlotInfo *info = &menu.slots[menu.cursor];
     char line[160], details[128], first[64];
     int w = pw - 48 * s, h = 132 * s, x = px + 24 * s, y = cy - h / 2, bx, bw = 120 * s;
-    const char *labels[2] = {UI("Overwrite"), UI("Cancel")}, *warning = NULL;
+    /* Two questions in the one box: overwrite (Cross on a used slot) and
+     * delete (Triangle, in the save list). */
+    const int deleting = menu.choice >= CHOICE_DELETE_YES;
+    const char *labels[2] = {deleting ? UI("Yes") : UI("Overwrite"), deleting ? UI("No") : UI("Cancel")}, *warning = NULL;
+    const char *question = deleting ? UI("Delete this save?") : UI("Overwrite it?");
     int i;
-    snprintf(first, sizeof(first), UI("Slot %d already has a save."), menu.cursor + 1);
+    snprintf(first, sizeof(first), deleting ? UI("Slot %d has this save.") : UI("Slot %d already has a save."), menu.cursor + 1);
     if (info->status == SAVE_SLOT_USED) {
         describe(info, details, sizeof(details));
         snprintf(line, sizeof(line), "%s   %s", info->name[0] ? info->name : UI("(no name)"), details);
-        if (info->duelist_code != state_code(menu.buffer)) {
+        if (deleting) {
+            /* A copy is kept: the player can put it back by hand. */
+            warning = UI("A copy is kept in saves/deleted.");
+        } else if (info->duelist_code != state_code(menu.buffer)) {
             warning = UI("It belongs to a different duelist.");
         } else if (!same_game(info)) {
             warning = info->sequence + 1 > state_sequence(menu.buffer) ? UI("It is further along than the game you are saving.")
@@ -556,6 +628,8 @@ static void draw_confirm(MenuCanvas *canvas, int px, int pw, int cy, int s)
         line[0] = '\0';
         warning = UI("The save in it is damaged.");
     }
+    /* The chosen button is CHOICE_OVERWRITE or CHOICE_KEEP for an overwrite,
+     * CHOICE_DELETE_YES or CHOICE_DELETE_NO for a delete: 0 and 1 of the two. */
     if (2 * bw + 16 * s > w || text_width(first) > w || text_width(line) > w || (warning && text_width(warning) > w)) {
         /* Narrow: the box takes the menu's width, the text wraps and the
          * buttons share what is left. */
@@ -566,7 +640,7 @@ static void draw_confirm(MenuCanvas *canvas, int px, int pw, int cy, int s)
         n = wrapped(NULL, x + 12 * s, inner, 0, line_h, first, COLOR_TEXT) +
             (line[0] ? wrapped(NULL, x + 12 * s, inner, 0, line_h, line, COLOR_DIM) : 0) +
             (warning ? wrapped(NULL, x + 12 * s, inner, 0, line_h, warning, COLOR_WARN) : 0) +
-            wrapped(NULL, x + 12 * s, inner, 0, line_h, UI("Overwrite it?"), COLOR_TEXT);
+            wrapped(NULL, x + 12 * s, inner, 0, line_h, question, COLOR_TEXT);
         h = 18 * s + n * line_h + 8 * s + 24 * s + 12 * s;
         y = cy - h / 2;
         frame(canvas, x, y, w, h, s);
@@ -574,11 +648,11 @@ static void draw_confirm(MenuCanvas *canvas, int px, int pw, int cy, int s)
         top += wrapped(canvas, x + 12 * s, inner, top, line_h, first, COLOR_TEXT) * line_h;
         if (line[0]) top += wrapped(canvas, x + 12 * s, inner, top, line_h, line, COLOR_DIM) * line_h;
         if (warning) top += wrapped(canvas, x + 12 * s, inner, top, line_h, warning, COLOR_WARN) * line_h;
-        top += wrapped(canvas, x + 12 * s, inner, top, line_h, UI("Overwrite it?"), COLOR_TEXT) * line_h;
+        top += wrapped(canvas, x + 12 * s, inner, top, line_h, question, COLOR_TEXT) * line_h;
         if (2 * bw + 16 * s > inner) bw = (inner - 16 * s) / 2;
         bx = x + (w - 2 * bw - 16 * s) / 2;
         for (i = 0; i < 2; i++) {
-            int chosen = i == menu.choice, left = bx + i * (bw + 16 * s);
+            int chosen = i == (menu.choice & 1), left = bx + i * (bw + 16 * s);
             fill(canvas, left, top - line_h / 2 + 8 * s, bw, 24 * s, chosen ? 0x3a5aa8u : 0x22263au, 255);
             hit.button[i][0] = left, hit.button[i][1] = top - line_h / 2 + 8 * s, hit.button[i][2] = bw, hit.button[i][3] = 24 * s;
             centred(canvas, left, bw, top - line_h / 2 + 20 * s, labels[i], chosen ? COLOR_TEXT : COLOR_DIM);
@@ -589,10 +663,10 @@ static void draw_confirm(MenuCanvas *canvas, int px, int pw, int cy, int s)
     centred(canvas, x, w, y + 18 * s, first, COLOR_TEXT);
     if (line[0]) centred(canvas, x, w, y + 38 * s, line, COLOR_DIM);
     if (warning) centred(canvas, x, w, y + (line[0] ? 58 : 38) * s, warning, COLOR_WARN);
-    centred(canvas, x, w, y + 80 * s, UI("Overwrite it?"), COLOR_TEXT);
+    centred(canvas, x, w, y + 80 * s, question, COLOR_TEXT);
     bx = x + (w - 2 * bw - 16 * s) / 2;
     for (i = 0; i < 2; i++) {
-        int chosen = i == menu.choice;
+        int chosen = i == (menu.choice & 1);
         int left = bx + i * (bw + 16 * s);
         fill(canvas, left, y + 96 * s, bw, 24 * s, chosen ? 0x3a5aa8u : 0x22263au, 255);
         hit.button[i][0] = left, hit.button[i][1] = y + 96 * s, hit.button[i][2] = bw, hit.button[i][3] = 24 * s;
@@ -678,7 +752,7 @@ void SaveMenu_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
     if (menu.view == VIEW_CONFIRM) {
         draw_confirm(canvas, px, pw, py + ph / 2, s);
     } else if (menu.view == VIEW_MESSAGE && detail[0]) {
-        /* A failed save: the message, then where and why, wrapped. */
+        /* A failed save or delete: the message, then where and why, wrapped. */
         int mw = pw - 32 * s, mx = px + 16 * s, line_h = 18 * s;
         int head = text_width(menu.message) > mw - 16 * s
                        ? wrapped(NULL, mx + 12 * s, mw - 24 * s, 0, line_h, menu.message, COLOR_TEXT) - 1 : 0;
@@ -723,7 +797,7 @@ void SaveMenu_State(MemoriesState *state)
          * to the list so the next pick reads disk and asks afresh, using
          * the validity callback supplied by the current caller. */
         menu.view = VIEW_LIST;
-        menu.choice = CHOICE_KEEP;
+        menu.choice = CHOICE_KEEP; /* the delete's Yes or No too: the next ask sets its own */
         changed();
     }
 }

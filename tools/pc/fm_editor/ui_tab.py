@@ -16,7 +16,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import colorchooser, messagebox, ttk
 
-from . import board_art, file_dialogs, pngio, theme, ui_assets
+from . import board_art, file_dialogs, images, pngio, theme, ui_assets
 from .tabs import Tab
 from .widgets import px, ui_font
 
@@ -133,13 +133,14 @@ def sized(image: pngio.Image, width: int, height: int) -> pngio.Image:
 
 
 def add_image_file(project, path, stem: str, directory: str = IMAGE_DIR) -> str:
-    """The PNG at `path` put in the mod as ui/<stem>.png (another name when
-    that holds another picture); its name. ValueError when it is no PNG."""
-    data = Path(path).read_bytes()
+    """The picture at `path` put in the mod as ui/<stem>.png (another name
+    when that holds another picture); its name. A JPEG, BMP, WebP or GIF is
+    made a PNG first (images.read_png). ValueError when the editor cannot
+    read it."""
     try:
-        pngio.decode(data)
+        data = images.read_png(path)
     except (pngio.PngError, ValueError) as problem:
-        raise ValueError(f"{Path(path).name} is not a PNG the editor can read: {problem}")
+        raise ValueError(f"{Path(path).name} is not a picture the editor can read: {problem}")
     name, n = f"{directory}/{stem}.png", 2
     while (name in project.files and project.files[name] != data) or \
             (name not in project.files and image_bytes(project, name) not in (None, data)):
@@ -150,9 +151,10 @@ def add_image_file(project, path, stem: str, directory: str = IMAGE_DIR) -> str:
 
 
 def import_image(widget, project, stem: str, directory: str = IMAGE_DIR):
-    """A PNG the user chooses, put in the mod (add_image_file); its name or None."""
-    path = file_dialogs.askopenfilename(parent=widget, title="Choose a PNG",
-                                        filetypes=[("PNG pictures", "*.png"), ("All files", "*")])
+    """A picture the user chooses, put in the mod as a PNG (add_image_file);
+    its name or None."""
+    path = file_dialogs.askopenfilename(parent=widget, title="Choose a picture",
+                                        filetypes=images.filetypes())
     if not path:
         return None
     try:

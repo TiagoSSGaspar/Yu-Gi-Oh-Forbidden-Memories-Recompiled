@@ -7,26 +7,41 @@
  *
  * The battle (DuelScene_UpdateBattle) lifts both monsters off their records
  * as it starts, keeping the attacked one's stat_modifier and flags
- * (D_8009B170[1], D_8009B178[1]), and puts them back from those before it
+ * (gDuel_awSavedStatModifiers[1], gDuel_awSavedRecordFlags[1]), and puts them back from those before it
  * works out the battle a second time for the models. So the brother's ATK
  * goes into the record and into the kept values alike, and defense comes off
  * both; once the battle is over, a battleguard still there gets its own ATK
  * and position back. */
 #include "types.h"
-#include "game/duel_apply_card_object_flags.h"
+#include "game/duel_scene.h"
 #include "game/duel_card.h"
 #include "game/duel_card_layout.h"
 #include "game/display_object.h"
 #include "game/display_object_work_slots.h"
-#include "game/duel_scene_battle.h"
-#include "game/duel_scene_state.h"
 #define D_8009B170_AS_SIDE_ARRAY
 #define D_8009B178_AS_SIDE_ARRAY
-#include "game/duel_scene_field_actions.h"
-#include "unmatched.h"
+#include "game/ai.h"
+#include "game/main.h"
+#include "game/file_transfer.h"
+#include "game/duel_effect_object_pool.h"
+#include "game/main_mode_state.h"
+#include "game/build_deck.h"
+#include "game/duel_effect_text.h"
+#include "game/text_stream_commands.h"
+#include "game/duel_session_controls.h"
+#include "game/game_over.h"
+#include "game/mem_card.h"
+#include "game/model.h"
+#include "game/movie_pipeline.h"
+#include "game/display_asset_banks.h"
+#include "game/paired_player_name_glyphs.h"
+#include "game/sound.h"
+#include "game/direct_polygon_renderers.h"
+#include "game/shared_primitive_renderers.h"
 #include "swamp.h"
 #include "multiply.h"
 #include "state.h"
+#include "../extra-hand-plays/game_views.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -54,12 +69,12 @@ static int brother_of(int id)
 int Swamp_Together(int r)
 {
     int side, col, brother;
-    if (!on() || r < 0 || r >= DUEL_CARD_RECORD_COUNT || !(brother = brother_of(D_801A7AD8[r].card_id))) return 0;
+    if (!on() || r < 0 || r >= DUEL_CARD_RECORD_COUNT || !(brother = brother_of(gDuel_aCardRecords[r].card_id))) return 0;
     side = r / DUEL_CARD_SIDE_RECORD_COUNT;
     for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++) {
-        DuelCardRecord *other = &D_801A7AD8[MONSTER_RECORD(side, col)];
-        if (MONSTER_RECORD(side, col) != r && (other->flags & DUEL_CARD_FLAG_OCCUPIED) && other->card_id == brother)
-            return (Duel_CalcCardStats(&D_801A7AD8[r]) & 0xFFFF) + (Duel_CalcCardStats(other) & 0xFFFF);
+        DuelCardRecord *other = &gDuel_aCardRecords[MONSTER_RECORD(side, col)];
+        if (MONSTER_RECORD(side, col) != r && (other->status.f.flags & DUEL_CARD_FLAG_OCCUPIED) && other->card_id == brother)
+            return (Duel_CalcCardStats(&gDuel_aCardRecords[r]) & 0xFFFF) + (Duel_CalcCardStats(other) & 0xFFFF);
     }
     return 0;
 }
@@ -70,28 +85,28 @@ int Swamp_Brother(int id) { return on() ? brother_of(id) : 0; }
 /* The battle has begun: the attacked battleguard takes its brother's ATK. */
 static void join(void)
 {
-    DisplayObject *attacked = D_800E9EF0[1];
+    DisplayObject *attacked = gDisplayObject_apWorkSlots.slots[1];
     DuelCardRecord *card;
     int r, side, col, brother;
     W.record = -1;
     if (!attacked || !on()) return;
-    r = attacked->field_6A;
+    r = attacked->kind_index.card_record_index;
     if (r < 0 || r >= DUEL_CARD_RECORD_COUNT) return;
-    card = &D_801A7AD8[r];
+    card = &gDuel_aCardRecords[r];
     if (!(brother = brother_of(card->card_id))) return;
     side = r / DUEL_CARD_SIDE_RECORD_COUNT;
     for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++) {
-        DuelCardRecord *other = &D_801A7AD8[MONSTER_RECORD(side, col)];
-        if (MONSTER_RECORD(side, col) == r || !(other->flags & DUEL_CARD_FLAG_OCCUPIED) || other->card_id != brother)
+        DuelCardRecord *other = &gDuel_aCardRecords[MONSTER_RECORD(side, col)];
+        if (MONSTER_RECORD(side, col) == r || !(other->status.f.flags & DUEL_CARD_FLAG_OCCUPIED) || other->card_id != brother)
             continue;
         W.record = (s8)r;
         W.card = card->card_id;
         W.boost = (s16)(Duel_CalcCardStats(other) & 0xFFFF);
-        W.was_defense = (card->flags & DUEL_CARD_FLAG_DEFENSE_POSITION) != 0;
+        W.was_defense = (card->status.f.flags & DUEL_CARD_FLAG_DEFENSE_POSITION) != 0;
         card->stat_modifier = (s16)(card->stat_modifier + W.boost);
-        D_8009B170[1] = (u16)(D_8009B170[1] + W.boost);
-        card->flags &= (u16)~DUEL_CARD_FLAG_DEFENSE_POSITION;
-        D_8009B178[1] &= (u16)~DUEL_CARD_FLAG_DEFENSE_POSITION;
+        gDuel_awSavedStatModifiers[1] = (u16)(gDuel_awSavedStatModifiers[1] + W.boost);
+        card->status.f.flags &= (u16)~DUEL_CARD_FLAG_DEFENSE_POSITION;
+        gDuel_awSavedRecordFlags[1] &= (u16)~DUEL_CARD_FLAG_DEFENSE_POSITION;
         W.total = (s16)(Duel_CalcCardStats(card) & 0xFFFF);
         return;
     }
@@ -100,11 +115,11 @@ static void join(void)
 /* The battle is over: a battleguard still there gets its own back. */
 static void part(void)
 {
-    DuelCardRecord *card = &D_801A7AD8[(int)W.record];
-    if ((card->flags & DUEL_CARD_FLAG_OCCUPIED) && card->card_id == W.card) {
+    DuelCardRecord *card = &gDuel_aCardRecords[(int)W.record];
+    if ((card->status.f.flags & DUEL_CARD_FLAG_OCCUPIED) && card->card_id == W.card) {
         card->stat_modifier = (s16)(card->stat_modifier - W.boost);
-        if (W.was_defense) card->flags |= DUEL_CARD_FLAG_DEFENSE_POSITION;
-        if (card->object) Duel_ApplyCardObjectFlags((DuelCardDisplayObject *)card->object);
+        if (W.was_defense) card->status.f.flags |= DUEL_CARD_FLAG_DEFENSE_POSITION;
+        if (card->object) Duel_ApplyCardObjectFlags(card->object);
     }
     W.record = -1;
 }
@@ -124,7 +139,7 @@ static void battle(void)
 }
 
 /* The line while the brothers fight together. */
-static const char *T(const char *english) { return host->api >= 31 ? host->text(host, english) : english; }
+static const char *T(const char *english) { return host->api >= 36 ? host->text(host, english) : english; }
 static int shown(void) { return W.record >= 0 && (gDuel_wSceneStateFlags & SCENE_MASK) == SCENE_BATTLE; }
 static void overlay(void)
 {
@@ -135,7 +150,7 @@ static void overlay(void)
     snprintf(text, sizeof text, T("The swamp brothers join: %d"), W.total);
     host->overlay_size(host, &width, &height, &scale);
     if (scale < 1) scale = 1;
-    if (host->api >= 31) {
+    if (host->api >= 36) {
         host->picture_point(host, 160, 34, &cx, &cy);
     } else {
         cx = width / 2;

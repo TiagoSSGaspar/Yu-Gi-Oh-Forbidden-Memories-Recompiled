@@ -540,7 +540,7 @@ class BackgroundForm(ttk.Frame):
         ttk.Label(self, text="Picture").grid(row=3, column=0, sticky="w", pady=2)
         buttons = ttk.Frame(self)
         buttons.grid(row=3, column=1, sticky="w")
-        ttk.Button(buttons, text="Choose PNG...", command=self.choose).pack(side="left")
+        ttk.Button(buttons, text="Choose image...", command=self.choose).pack(side="left")
         ttk.Button(buttons, text="None", command=lambda: self.set("image", None)).pack(side="left", padx=(4, 0))
         self.image = ttk.Label(self, style="Hint.TLabel")
         self.image.grid(row=4, column=1, sticky="w")
@@ -689,7 +689,7 @@ class TitlePage(ttk.Frame):
         self.show_box.bind("<<ComboboxSelected>>", lambda e: self.set_layer(
             "show", SHOW[self.show_box.current()], "always"))
         buttons = ttk.Frame(frame)
-        ttk.Button(buttons, text="Choose PNG...", command=self.layer_image).pack(side="left")
+        ttk.Button(buttons, text="Choose image...", command=self.layer_image).pack(side="left")
         ttk.Button(buttons, text="Game's", command=lambda: self.set_layer("image", None)).pack(side="left", padx=(4, 0))
         line("Picture", buttons)
         self.layer_image_name = line("", ttk.Label(frame, style="Hint.TLabel"))
@@ -723,7 +723,7 @@ class TitlePage(ttk.Frame):
         self.picture_show.bind("<<ComboboxSelected>>", lambda e: self.set_picture(
             "show", SHOW[self.picture_show.current()], "always"))
         buttons = ttk.Frame(frame)
-        ttk.Button(buttons, text="Another PNG...", command=self.replace_picture).pack(side="left")
+        ttk.Button(buttons, text="Another image...", command=self.replace_picture).pack(side="left")
         ttk.Button(buttons, text="Remove", command=self.remove_picture).pack(side="left", padx=(4, 0))
         line("", buttons, pady=(10, 0))
         return frame
@@ -1234,7 +1234,7 @@ class MenuPage(ttk.Frame):
         self.item_tint = line("Color", ColorButton(frame, lambda v: self.set_item(
             "tint", color_text(v) if v is not None else None, "#FFFFFF"), multiplies=True))
         pictures = ttk.Frame(frame)
-        ttk.Button(pictures, text="PNG...", command=lambda: self.item_image("image")).pack(side="left")
+        ttk.Button(pictures, text="Image...", command=lambda: self.item_image("image")).pack(side="left")
         ttk.Button(pictures, text="With cursor...", command=lambda: self.item_image("selected_image")).pack(
             side="left", padx=(4, 0))
         ttk.Button(pictures, text="None", command=self.clear_images).pack(side="left", padx=(4, 0))

@@ -48,7 +48,7 @@ typedef struct {
      * up, as START does for the player: the hand slides away, the field
      * starts and no other hand follows this turn. For the CPU, called from
      * inside its hand script (AiScript_Run) with its decision emptied
-     * (D_800EAE88 all zero). Does nothing outside a hand. */
+     * (gAi_Selection all zero). Does nothing outside a hand. */
     void (*pass_hand)(void);
     /* Version 4: the hand limits, or NULL for the disc's. One mod sets it.
      * Past five cards the hand is laid out overlapped, ten at most on
@@ -87,7 +87,7 @@ typedef struct {
     void (*take_hand)(const int *cards, int count);
     /* Version 9: the hand slot on screen at `slot` (0 up, as the hand's
      * selection record's cursor byte counts them), a DuelHandSlot, for the
-     * side whose turn it is: the five's own (D_800EA030), then those past
+     * side whose turn it is: the five's own (gDuelHand_aSlots), then those past
      * them. NULL past the last. */
     const void *(*screen_slot)(int slot);
 } ExtraHandApi;

@@ -3,6 +3,8 @@
 #include "fusion_helper.h"
 #include "fusion.h"
 #include "cards.h"
+#include "fields.h"
+#include "pc/tower/tower.h"
 #include "rules.h"
 #include "tables.h"
 #include "pc/platform/settings.h"
@@ -11,21 +13,17 @@
 #include "pc/mods/hooks.h"
 #include "pc/text/overlay_text.h"
 #include "game/duel_card.h"
-#include "game/duel_hand.h"
-#include "game/duel_scene_state.h"
-#include "game/duel_card_checks.h"
-#include "game/duel_scene_card_placement.h"
-#include "game/duel_terrain_boost.h"
+#include "game/ai_script.h"
+#include "game/duel_scene.h"
 #include "game/display_object.h"
-#include "game/duel_effect.h"
-#include "game/duel_action_lock.h"
-#include "game/duel_check_quit_input.h"
+#include "game/duel_effect_states.h"
 #define D_8009B360_AS_SIDE_ARRAY
-#include "game/duel_side_state.h"
 #include <stdio.h>
 #include <string.h>
 
-extern unsigned char D_8009B26C, D_8009B26E, D_8009B174;
+extern unsigned char gMain_bActiveModeState, gMain_bModeRunnerStep, gDuel_bSceneSubStep;
+/* The card types a terrain bonus can be for: retail's and a mod's (tables.c). */
+#define FUSION_HELPER_TYPES 256
 static struct { int x, y, w, h; } viewport;
 static struct {
     int visible, unsupported, picked, status;
@@ -34,11 +32,12 @@ static struct {
     char name[256], current_name[256];
 } view;
 /* What the plan in `view` was made from: a ten-card hand's search is long,
- * so it is made again only when the hand, the picks or the caps change. */
+ * so it is made again only when what it reads changes (update). */
 static struct {
     int made;
     FusionCard hand[FUSION_HAND];
-    int prefix[FUSION_CHAIN], picked, caps[2], status;
+    int prefix[FUSION_CHAIN], picked, caps[2], status, field, tower, boosts[FUSION_HELPER_TYPES];
+    unsigned tables;
 } planned;
 static const void *(*hand_slot)(int index);
 
@@ -46,7 +45,7 @@ void FusionHelper_SetHand(const void *(*slot)(int index)) { hand_slot = slot; }
 static const DuelHandSlot *hand_at(int slot)
 {
     if (hand_slot) return (const DuelHandSlot *)hand_slot(slot);
-    return slot < HAND_SIZE ? &D_800EA030[slot] : NULL;
+    return slot < HAND_SIZE ? &gDuelHand_aSlots[slot] : NULL;
 }
 
 void FusionHelper_Viewport(int x, int y, int w, int h)
@@ -88,7 +87,7 @@ static FusionCard card(int id)
     return result;
 }
 
-/* Not the duel's own `D_801D5800 & 0xFFFF0000` bank arithmetic: clang can
+/* Not the duel's own `gText_GlobalStringOffsets & 0xFFFF0000` bank arithmetic: clang can
  * fold that to 0 for the pinned symbol (it did in the Windows build, leaving
  * a blank name). Cards_NameUtf8 uses the bank's address. */
 static void name(int id, char out[256])
@@ -105,14 +104,14 @@ static void bonuses(int equipment, int monster, int modifier, int defense_modifi
     int value, guard, had;
     int room = 2 * Tables_StatCapEither();
     Tables_EquipBoost(equipment, monster, &value, &guard);
-    if (room > TABLES_LIMIT_STAT_MAX) room = TABLES_LIMIT_STAT_MAX;
+    if (room > TABLES_LIMIT_BONUS_MAX) room = TABLES_LIMIT_BONUS_MAX;
     if (modifier + value > room) value = room - modifier;
     if (modifier + value < -room) value = -room - modifier;
     had = modifier + defense_modifier;
     if (had + guard > room) guard = room - had;
     if (had + guard < -room) guard = -room - had;
-    if (defense_modifier + guard - value > TABLES_LIMIT_STAT_MAX) guard = TABLES_LIMIT_STAT_MAX - defense_modifier + value;
-    if (defense_modifier + guard - value < -TABLES_LIMIT_STAT_MAX) guard = -TABLES_LIMIT_STAT_MAX - defense_modifier + value;
+    if (defense_modifier + guard - value > TABLES_LIMIT_BONUS_MAX) guard = TABLES_LIMIT_BONUS_MAX - defense_modifier + value;
+    if (defense_modifier + guard - value < -TABLES_LIMIT_BONUS_MAX) guard = -TABLES_LIMIT_BONUS_MAX - defense_modifier + value;
     *attack = value;
     *defense = guard;
 }
@@ -122,14 +121,14 @@ static void update(void)
     static const FusionRules rules = {card, fusion_rule, equip_rule, NULL, bonuses};
     FusionCard hand[FUSION_HAND] = {{0}};
     int prefix[FUSION_CHAIN] = {-1, -1, -1, -1, -1};
-    int slot, picked = 0, count = 0, side = D_8009B1D5, made = planned.made;
+    int slot, picked = 0, count = 0, side = gDuel_bActiveSide, made = planned.made;
     view.visible = view.unsupported = view.picked = view.status = 0;
     memset(view.card_x, 0, sizeof(view.card_x));
     memset(view.card_y, 0, sizeof(view.card_y));
     planned.made = 0;
-    if (!Settings_Get(SET_FUSION_HELPER) || (D_8009B26C & 31) != 3 || D_8009B26E != 0x81 ||
+    if (!Settings_Get(SET_FUSION_HELPER) || (gMain_bActiveModeState & 31) != 3 || gMain_bModeRunnerStep != 0x81 ||
         (gDuel_wSceneStateFlags & DUEL_SCENE_PHASE_MASK) != 4 ||
-        (D_8009B174 & 15) != 1 || side > 1 || D_8009B360[side] >= 0 || gDuel_bEffectState ||
+        (gDuel_bSceneSubStep & 15) != 1 || side > 1 || gDuel_bSide0ControllerSelector[side] >= 0 || gDuel_bEffectState ||
         gDuel_wCardEffectFlags || gDuel_bQuitDialogState) return;
     for (slot = 0; slot < FUSION_HAND; slot++) {
         const DuelHandSlot *pick = hand_at(slot);
@@ -140,18 +139,18 @@ static void update(void)
         object = (const DisplayObject *)pick->object;
         if (!object) continue;
         /* The object's actual record also works for side 2 and moved hands. */
-        index = object->field_6A;
+        index = object->kind_index.card_record_index;
         if (index < 0 || index >= DUEL_CARD_RECORD_COUNT) return;
-        record = &D_801A7AD8[index];
-        if (!Cards_Valid(record->card_id) || !(record->flags & DUEL_CARD_FLAG_OCCUPIED)) return;
+        record = &gDuel_aCardRecords[index];
+        if (!Cards_Valid(record->card_id) || !(record->status.f.flags & DUEL_CARD_FLAG_OCCUPIED)) return;
         hand[slot] = (FusionCard){record->card_id, Cards_Type(record->card_id),
-            record->attack, record->defense, record->stat_modifier, record->terrain_modifier,
+            record->attack, record->defense, record->stat_modifier, record->status.f.terrain_modifier,
             record->defense_modifier};
-        view.card_x[slot] = (short)object->field_30.h.field_30;
-        view.card_y[slot] = (short)object->field_30.h.field_32;
+        view.card_x[slot] = (short)object->xy.h.x;
+        view.card_y[slot] = (short)object->xy.h.y;
         count++;
-        if (pick->child) {
-            int order = pick->active_09;
+        if (pick->order_marker) {
+            int order = pick->selection_order;
             if (order < 1 || order > FUSION_CHAIN || prefix[order - 1] >= 0) return;
             prefix[order - 1] = slot;
             picked++;
@@ -169,22 +168,38 @@ static void update(void)
         Hooks_IsHooked((const void *)Duel_CalcCardStats);
     if (view.unsupported) return;
     view.picked = picked;
-    planned.made = 1;
-    if (made && planned.picked == picked && planned.caps[0] == Tables_StatCap(0) &&
-        planned.caps[1] == Tables_StatCap(1) && !memcmp(planned.hand, hand, sizeof(hand)) &&
-        !memcmp(planned.prefix, prefix, sizeof(prefix))) {
-        view.status = planned.status;
-        return;
+    {
+        /* The search is asked for at every frame shown (Signature, then
+         * Draw), and with a ten-card hand or a mod's thousands of rules it
+         * costs milliseconds on a phone: its answer is kept while what it
+         * reads is the same. That is the hand and the picks, the caps, the
+         * field (a fused card's terrain bonus, for every type a mod may add),
+         * the tower floor's rules and the mods' tables. */
+        int type, boosts[FUSION_HELPER_TYPES], field = Fields_Active(), tower = Tower_DuelRules();
+        unsigned tables = Tables_Generation();
+        for (type = 0; type < FUSION_HELPER_TYPES; type++) boosts[type] = Duel_GetTerrainBoost(type);
+        Fusion_SetCaps(Tables_StatCap(0), Tables_StatCap(1)); /* Draw's describe reads them too */
+        planned.made = 1;
+        if (made && planned.picked == picked && planned.caps[0] == Tables_StatCap(0) &&
+            planned.caps[1] == Tables_StatCap(1) && planned.field == field && planned.tower == tower &&
+            planned.tables == tables && !memcmp(planned.hand, hand, sizeof(hand)) &&
+            !memcmp(planned.prefix, prefix, sizeof(prefix)) && !memcmp(planned.boosts, boosts, sizeof(boosts))) {
+            view.status = planned.status;
+            return;
+        }
+        memcpy(planned.hand, hand, sizeof(hand));
+        memcpy(planned.prefix, prefix, sizeof(prefix));
+        memcpy(planned.boosts, boosts, sizeof(boosts));
+        planned.picked = picked;
+        planned.caps[0] = Tables_StatCap(0);
+        planned.caps[1] = Tables_StatCap(1);
+        planned.field = field;
+        planned.tower = tower;
+        planned.tables = tables;
     }
-    memcpy(planned.hand, hand, sizeof(hand));
-    memcpy(planned.prefix, prefix, sizeof(prefix));
-    planned.picked = picked;
-    planned.caps[0] = Tables_StatCap(0);
-    planned.caps[1] = Tables_StatCap(1);
     memset(memo, 0, sizeof(memo));
     {
         FusionLine none, ahead;
-        Fusion_SetCaps(planned.caps[0], planned.caps[1]);
         Fusion_Plan(&rules, hand, NULL, 0, 0, &none, &view.target);
         Fusion_Plan(&rules, hand, prefix, picked, 0, &view.current, &ahead);
     }

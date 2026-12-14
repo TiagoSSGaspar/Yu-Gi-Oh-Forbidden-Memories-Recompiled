@@ -1,0 +1,10 @@
+{
+    "id": "lua-hello",
+    "name": "Lua hello (example)",
+    "version": "1.0",
+    "author": "DecompRecomp",
+    "description": "A script-mod example: a line of text on the overlay, and a frame counter in the log.",
+    "min_api": 35,
+    "script": "main.lua",
+    "enabled": false
+}

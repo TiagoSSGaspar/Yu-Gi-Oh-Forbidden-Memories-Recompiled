@@ -253,7 +253,7 @@ void TouchPadArt_DrawSimple(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
     /* The D-pad's ring, under its arrows: all it takes a touch in. */
     TouchPad_Centre(0, &cx, &cy);
     {
-        int r = TouchPad_RingRadius();
+        int r = TouchPad_RingRadius(0);
         begin(cx - r - 2, cy - r - 2, cx + r + 2, cy + r + 2);
         shape(&into, 1, (float)(cx - r), (float)(cy - r), (float)(2 * r), (float)(2 * r), 0,
               s / 24.0f > 1.5f ? s / 24.0f : 1.5f, 0, EDGE);

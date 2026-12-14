@@ -93,6 +93,10 @@ int CardLayout_StarsCentered(void);
  * entry. Unlike CardLayout_Get this is a pure lookup: render replay can ask
  * it after the game has moved on to another card without changing state. */
 int CardLayout_TitleStyled(int card_id);
+/* The font file the card's style sets its name in ("title" "font"), "" for
+ * none; its height in *size and the mod whose it is in *mod (title_font.h). */
+#define CARD_LAYOUT_TITLE_FONT_SIZE 13   /* the retail plates' */
+const char *CardLayout_TitleFont(int card_id, int *size, int *mod);
 /* True when the current style's frame/title plate is hidden: the one thing that tells a
  * call site "there's no plate behind what I'm about to draw anymore"
  * without it having to infer that from an unrelated element. False with no
@@ -215,7 +219,7 @@ int CardLayout_StyleOf(int card_id, CardLayoutStyle *style);
  * flat hand/field-card frame; "" leaves the retail sprite in place. */
 const char *CardLayout_HandFramePath(int card_id);
 /* A style's optional "field_image", for the 3D duel-field card quad
- * (func_80015EF4's POLY_GT4, upright on the battlefield -- distinct from
+ * (Duel_RenderFieldCard3D's POLY_GT4, upright on the battlefield -- distinct from
  * the flat hand sprite above). There is deliberately no fallback to
  * "hand_image": a hand-only style leaves the 3D field card entirely retail.
  * "" leaves retail's Cards_FrameColor palette-row recolor in place. */

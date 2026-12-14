@@ -43,6 +43,15 @@ The header holds the build id, the OS, the settings and the mods the run had
                                              --check, like smoke.py: a local gate
                                              (CI has no disc)
 
+--executable names the game (default: YFM_EXECUTABLE, else the 32-bit Linux
+one), e.g. --executable tmp/pc/win64/memories-pc.exe. A 64-bit Windows game
+runs under Wine off Windows, as smoke.py runs it. On it, `run` skips, with
+its reason, a replay that starts from a save state (a state loads only in
+the game of its own width) and one recorded with a code mod that has no
+x86_64-windows object (a mod's object is per target; the game compares its
+fingerprint only on its own target). Replays recorded from boot, without a
+code mod, play on both (notes/replays.md).
+
 play and run take --env KEY=VALUE for the game (the play's own MEMORIES_*
 variables replace the caller's, which a game here never sees).
 """
@@ -85,13 +94,23 @@ GUEST_RAM, RAM_SIZE, SCRATCHPAD = 0x80000000, 0x200000, 0x1F800000
 class Replay:
     def __init__(self, path: Path):
         self.path = Path(path)
-        self.folder = self.path if self.path.is_dir() else Path(tempfile.mkdtemp(prefix="replay-"))
+        # A zip is unpacked into a folder of its own, removed when this is: at exit
+        # of a run, or a check's look at a replay it then plays another way.
+        self.scratch = None if self.path.is_dir() else tempfile.TemporaryDirectory(prefix="replay-")
+        self.folder = self.path if self.path.is_dir() else Path(self.scratch.name)
         if not self.path.is_dir():
             with zipfile.ZipFile(self.path) as archive:
                 archive.extractall(self.folder)
         self.meta = json.loads((self.folder / "replay.json").read_text(encoding="utf-8"), object_pairs_hook=first_wins)
         if self.meta.get("format") != 1 or self.meta.get("kind") not in ("recorded", "scripted"):
             raise SystemExit(f"{path}: not a replay this tool reads")
+
+    def __enter__(self) -> "Replay":
+        return self
+
+    def __exit__(self, *exception) -> None:
+        if self.scratch:
+            self.scratch.cleanup()
 
     @property
     def name(self) -> str:
@@ -526,6 +545,48 @@ def play_scripted(replay: Replay, executable: Path, out: Path, more_env: dict[st
     return True
 
 
+def wide_executable(executable: Path) -> bool:
+    """Whether the executable is the 64-bit Windows game (a PE for x86-64), whose
+    code mods are x86_64-windows objects and whose save states do not cross from
+    the 32-bit game's."""
+    try:
+        head = executable.read_bytes()[:4096]
+        at = int.from_bytes(head[0x3C:0x40], "little")
+        return head[at:at + 4] == b"PE" + bytes(2) and int.from_bytes(head[at + 4:at + 6], "little") == 0x8664
+    except (OSError, ValueError):
+        return False
+
+
+def not_this_game(path: Path, executable: Path) -> str | None:
+    """Why a replay of `path` cannot be played on `executable`, or None: the
+    widths share no save state (a from-here replay starts from one), and a code
+    mod's object is per target, so one built for another target cannot load
+    here (notes/replays.md). Read from the file alone, before the game starts."""
+    if not wide_executable(executable):
+        return None
+    with Replay(path) as replay:
+        if replay.meta.get("start", {}).get("kind") == "state":
+            return ("it starts from a save state, and a save state loads only in the game of its own width "
+                    "(play it with the one that saved it)")
+        header = replay.meta.get("header") or {}
+        # `mod-set` names each mod's kind and, for a code mod, its target. A
+        # replay from before it has only `mods`, the ids (every checked-in one
+        # has no mod-set), and the settings say which of them have code: a code
+        # mod's settings are its own (mod.<id>.<option>), as settings_text
+        # turns it on.
+        if "mod_set" in header:
+            code = [mod for mod, detail in (header.get("mod_set") or {}).items()
+                    if "code/" in detail and ":" in detail and "x86_64-windows:" not in detail]
+        else:
+            settings = header.get("settings") or {}
+            code = [mod for mod in header.get("mods") or []
+                    if any(key == f"mod.{mod}" or key.startswith(f"mod.{mod}.") for key in settings)]
+    if code:
+        return (f"its code mods ({', '.join(code)}) have no x86_64-windows object: they were built for "
+                "another target, so the 64-bit game refuses them")
+    return None
+
+
 def play(path: Path, executable: Path, do_check: bool, update: bool, timeout: float,
          more_env: dict[str, str] | None = None, keep: bool = False) -> bool:
     """Play a replay in a folder of its own under tmp/pc/replays, removed when
@@ -677,9 +738,19 @@ def main() -> int:
                          more_env, arguments.keep) else 1
     replays = sorted(path for path in arguments.folder.iterdir()
                      if (path / "replay.json").exists() or path.suffix == ".yfmreplay")
+    # Skipped, not failed: a replay of the other width or target is not this
+    # game's to pass (skipped keeps their order, for the summary).
+    skipped = {}
+    for path in replays:
+        why = not_this_game(path, executable)
+        if why:
+            skipped[path.name] = why
+            report(f"replay: {path.name}: skipped: {why}")
+    replays = [path for path in replays if path.name not in skipped]
     failed = [path.name for path in replays if not play(path, executable, True, False, arguments.timeout, more_env)]
     report(f"replay: {len(replays) - len(failed)} of {len(replays)} passed" + (f"; failed: {', '.join(failed)}"
-                                                                               if failed else ""))
+                                                                               if failed else "") +
+           (f"; skipped: {', '.join(skipped)}" if skipped else ""))
     return 1 if failed else 0
 
 

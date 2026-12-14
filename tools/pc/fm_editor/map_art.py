@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import campaign_map as cm
-from . import map_view, pngio
+from . import images, map_view, pngio
 from .pngio import Image
 
 SECTOR = 2048
@@ -509,24 +509,34 @@ def export_textures(project, package: str, folder) -> list:
     return written
 
 
+def _read_import(path: Path):
+    """A picture a folder import found (images.read), a problem naming it."""
+    try:
+        return images.read(path)
+    except pngio.PngError as problem:
+        raise images.ImageFileError(f"{path.name}: {problem}") from None
+
+
 def import_sprites(project, folder) -> list:
-    """sprites-p0.png ... sprites-p3.png from a folder, those that are there."""
+    """sprites-p0.png ... sprites-p3.png from a folder, those that are there
+    (a .jpg or another picture of the same name too: images.find)."""
     notes = []
     for palette in STRIP_PALETTES:
-        path = Path(folder) / f"sprites-p{palette}.png"
-        if path.is_file():
-            notes += [f"{path.name}: {n}" for n in set_strip(project, palette, pngio.read(path))]
+        path = images.find(folder, f"sprites-p{palette}.png")
+        if path is not None:
+            notes += [f"{path.name}: {n}" for n in set_strip(project, palette, _read_import(path))]
             notes.append(f"{path.name}: the sprites through palette {palette}")
     return notes
 
 
 def import_textures(project, package: str, folder) -> list:
     """The textures of a package from a folder, named as export_textures
-    names them; those that are not there stay as they are."""
+    names them (or another picture of the same name: images.find); those
+    that are not there stay as they are."""
     notes = []
     for texture in package_textures(_data(project), package):
-        path = Path(folder) / Path(texture.name).name
-        if path.is_file():
-            notes += [f"{path.name}: {n}" for n in set_texture(project, texture, pngio.read(path))]
+        path = images.find(folder, Path(texture.name).name)
+        if path is not None:
+            notes += [f"{path.name}: {n}" for n in set_texture(project, texture, _read_import(path))]
             notes.append(f"{path.name}: texture {texture.block}")
     return notes

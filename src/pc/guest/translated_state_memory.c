@@ -27,10 +27,11 @@ struct MemoriesNativeMemoryState {
     SavedRegion *saved;
     uintptr_t *current;
     const uint8_t **payload;
-    uint8_t *created;
+    uint8_t *created; /* MADE for the load, or BACK: live here at another token */
     int applied;
     RelocationRegion *relocations;
 };
+enum { MADE = 1, BACK = 2 };
 static int compare_host(const void *left, const void *right)
 {
     const RelocationRegion *a = left, *b = right;
@@ -65,6 +66,20 @@ static const GuestRuntimeRegion *find_identity(uint64_t identity, uint64_t lengt
         if (region->identity == identity && region->length == length && region->flags == flags) return region;
     }
     return NULL;
+}
+/* Whether a saved region before `index` has been given the live block at `host`. */
+static int given(const MemoriesNativeMemoryState *pending, unsigned index, uintptr_t host)
+{
+    for (unsigned i = 0; i < index; ++i)
+        if (pending->current[i] == host) return 1;
+    return 0;
+}
+/* Whether the state has the allocation itself, at whatever token. */
+static int has_allocation(const MemoriesNativeMemoryState *pending, uint64_t identity)
+{
+    for (unsigned i = 0; i < pending->count; ++i)
+        if ((pending->saved[i].flags & MEMORIES_REGION_HEAP) && pending->saved[i].identity == identity) return 1;
+    return 0;
 }
 /* "saved region N (guest 0x..+0x.., flags 0x.., identity ..)" */
 static int describe_saved(char *out, size_t size, unsigned index, const SavedRegion *saved)
@@ -102,7 +117,7 @@ void Memories_NativeMemoryFree(MemoriesNativeMemoryState *pending)
     if (!pending) return;
     if (!pending->applied && pending->created && pending->current)
         for (unsigned i = 0; i < pending->count; ++i)
-            if (pending->created[i]) release((void *)pending->current[i], pending->saved[i].length, pending->saved[i].flags);
+            if (pending->created[i] == MADE) release((void *)pending->current[i], pending->saved[i].length, pending->saved[i].flags);
     free(pending->relocations);
     free(pending->saved); free(pending->current); free(pending->payload); free(pending->created); free(pending);
 }
@@ -137,7 +152,7 @@ MemoriesNativeMemoryState *Memories_NativeMemoryPrepare(MemoriesState *state, ch
     }
     for (unsigned i = 0; i < count; ++i) {
         const SavedRegion *saved = &pending->saved[i];
-        const GuestRuntimeRegion *now = find_region(saved->guest);
+        const GuestRuntimeRegion *now = find_region(saved->guest), *moved;
         if (i + 1 == count && saved->host > UINT32_MAX && saved->length <= UINT64_MAX - saved->host &&
             saved->guest == 0x80000000u && saved->length == sizeof(MemoriesMemory) && !saved->flags) {
             pending->current[i] = (uintptr_t)GuestRuntime_Memory();
@@ -189,12 +204,24 @@ MemoriesNativeMemoryState *Memories_NativeMemoryPrepare(MemoriesState *state, ch
                 goto invalid;
             }
             pending->current[i] = now->host;
-        } else if (now && now->flags == saved->flags && now->length == saved->length) pending->current[i] = now->host;
+        } else if (now && now->flags == saved->flags && now->length == saved->length &&
+                   (!(saved->flags & MEMORIES_REGION_HEAP) ||
+                    (saved->identity == now->identity && !given(pending, i, now->host))))
+            pending->current[i] = now->host;
         else if (now && !owned(now->flags)) {
             describe_live(live, sizeof(live), "the variable registered here at", now);
             snprintf(detail + used, sizeof(detail) - used, ": its token holds %s", live);
             goto invalid;
-        }
+        } else if ((saved->flags & MEMORIES_REGION_HEAP) &&
+                   (moved = find_identity(saved->identity, saved->length, saved->flags)) &&
+                   !given(pending, i, moved->host)) {
+            /* An earlier load moved it out of another state's way. */
+            pending->current[i] = moved->host;
+            pending->created[i] = BACK;
+        } else if (now && now->flags == saved->flags && now->length == saved->length &&
+                   GuestRuntime_SameAllocation(saved->identity, now->identity) &&
+                   !has_allocation(pending, now->identity) && !given(pending, i, now->host))
+            pending->current[i] = now->host; /* another session's, as a block every session makes */
         if (stored(saved->flags)) {
             if (saved->length > length - at) {
                 snprintf(detail + used, sizeof(detail) - used, ": its bytes are past the table's end");
@@ -222,7 +249,7 @@ MemoriesNativeMemoryState *Memories_NativeMemoryPrepare(MemoriesState *state, ch
                 goto invalid;
             }
             pending->current[i] = (uintptr_t)host;
-            pending->created[i] = 1;
+            pending->created[i] = MADE;
         }
     }
     /* Saved regions are non-overlapping, but registry order follows guest
@@ -240,12 +267,53 @@ invalid:
     Memories_NativeMemoryFree(pending);
     return NULL;
 }
+/* A live region in a saved one's way. A heap block may be held by a static,
+ * of src/pc or of a code mod, which a state does not have and a load leaves
+ * as it was: freed, the static went on using it (a fight's sound, which 3D
+ * Monsters frees when it is told of the load: twice freed, the next malloc
+ * crashed; issue #590). So it only leaves its token here, and takes another
+ * once the saved blocks have theirs: its holder has its host address. It
+ * stays the allocation it was, so a state that has it finds it there and takes
+ * it back to its token: states loaded in turn do not pile copies up. A
+ * mapping's address is fixed: that one is given back. */
+typedef struct Displaced {
+    struct { void *host; size_t length; uint64_t identity; } *blocks;
+    unsigned count, capacity, lost, unmapped;
+    unsigned long long bytes;
+    uint32_t lowest;
+} Displaced;
+static void displace(Displaced *out, const GuestRuntimeRegion *region)
+{
+    void *old = (void *)region->host;
+    size_t length = region->length;
+    uint64_t identity = region->identity;
+    unsigned flags = region->flags;
+    if (!out->bytes || region->guest < out->lowest) out->lowest = region->guest;
+    out->bytes += length;
+    GuestRuntime_UnregisterData(old);
+    if (flags & MEMORIES_REGION_MAPPING) {
+        release(old, length, flags);
+        ++out->unmapped;
+        return;
+    }
+    if (out->count == out->capacity) {
+        unsigned capacity = out->capacity ? out->capacity * 2 : 64;
+        void *grown = realloc(out->blocks, capacity * sizeof(*out->blocks));
+        if (!grown) { ++out->lost; return; } /* without a token, and still its holder's */
+        out->blocks = grown;
+        out->capacity = capacity;
+    }
+    out->blocks[out->count].host = old;
+    out->blocks[out->count].identity = identity;
+    out->blocks[out->count++].length = length;
+}
 int Memories_NativeMemoryApply(MemoriesNativeMemoryState *pending)
 {
     /* Preflight reserved all replacements and registry capacity. */
-    unsigned kept = 0, placed = 0, freed = 0;
-    unsigned long long freed_bytes = 0;
-    uint32_t lowest = 0;
+    unsigned kept = 0, placed = 0;
+    Displaced displaced = {0};
+    for (unsigned i = 0; i < pending->count; ++i)
+        if (pending->created[i] == BACK) GuestRuntime_UnregisterData((void *)pending->current[i]);
     for (unsigned j = 0; j < GuestRuntime_RegionCount();) {
         const GuestRuntimeRegion *region = GuestRuntime_Region(j);
         int remove = 0;
@@ -255,15 +323,8 @@ int Memories_NativeMemoryApply(MemoriesNativeMemoryState *pending)
                 saved->guest < region->guest + region->length && region->guest < saved->guest + saved->length &&
                 region->host != pending->current[i]) { remove = 1; break; }
         }
-        if (remove) {
-            void *old = (void *)region->host;
-            size_t length = region->length;
-            unsigned flags = region->flags;
-            if (!freed++ || region->guest < lowest) lowest = region->guest;
-            freed_bytes += length;
-            GuestRuntime_UnregisterData(old);
-            release(old, length, flags);
-        } else ++j;
+        if (remove) displace(&displaced, region);
+        else ++j;
     }
     for (unsigned i = 0; i < pending->count; ++i) {
         const SavedRegion *saved = &pending->saved[i];
@@ -272,29 +333,28 @@ int Memories_NativeMemoryApply(MemoriesNativeMemoryState *pending)
             kept += owned(saved->flags) != 0;
             continue;
         }
-        if (now) {
-            void *old = (void *)now->host;
-            size_t length = now->length;
-            unsigned flags = now->flags;
-            if (!freed++ || now->guest < lowest) lowest = now->guest;
-            freed_bytes += length;
-            GuestRuntime_UnregisterData(old);
-            release(old, length, flags);
-        }
+        if (now) displace(&displaced, now);
         int failed = saved->flags & MEMORIES_REGION_MAPPING
             ? GuestRuntime_RegisterMapping((void *)pending->current[i], saved->length, saved->guest)
-            : GuestRuntime_RegisterAllocationAt((void *)pending->current[i], saved->length, saved->guest);
-        if (failed) return -1;
+            : GuestRuntime_RegisterAllocationAt((void *)pending->current[i], saved->length, saved->guest,
+                                                saved->identity);
+        if (failed) { free(displaced.blocks); return -1; }
+        /* A mapping this process had not made: its maker asks again
+         * (GuestRuntime_OfferMapping, issue #567). */
+        if (pending->created[i] == MADE && (saved->flags & MEMORIES_REGION_MAPPING))
+            GuestRuntime_OfferMapping(saved->guest, saved->length);
         ++placed;
     }
-    /* Each block freed here was this process's own, which src/pc statics
-     * may still point at (translated_state_memory.h): a load that frees
-     * any did not start from the heap its state was saved over. Said only
-     * then: a load in the same session (a replay's jumps) frees none. */
-    if (freed)
+    for (unsigned i = 0; i < displaced.count; ++i)
+        if (GuestRuntime_RegisterMoved(displaced.blocks[i].host, displaced.blocks[i].length,
+                                       displaced.blocks[i].identity)) ++displaced.lost;
+    free(displaced.blocks);
+    GuestRuntime_StateLoaded();
+    if (displaced.bytes)
         fprintf(stderr, "memories-pc: ARM64 state: heap: %u saved blocks kept in place, %u put back; %u live blocks "
-                "(%llu bytes) freed for them, the lowest at 0x%08x\n", kept, placed, freed,
-                (unsigned long long)freed_bytes, lowest);
+                "moved out of their way and %u mappings unmapped (%llu bytes in all, the lowest at 0x%08x)%s\n", kept,
+                placed, displaced.count, displaced.unmapped, displaced.bytes, displaced.lowest,
+                displaced.lost ? "; some have no token now" : "");
     pending->applied = 1;
     return 0;
 }

@@ -14,7 +14,7 @@
  *                  Harpie's Feather Duster, always sees the brothers, and
  *                  plays every combo as soon as it can.
  *
- * The CPU's decisions are the bytes at D_800EAE88 its scripts leave
+ * The CPU's decisions are the bytes at gAi_Selection its scripts leave
  * (ai.h): for the hand, the cards at 0-4 (snapshot slots: 11-15 its hand),
  * the zone at 6 (1-5 its monster row's columns, 6-10 its magic and trap
  * row's) and face down at 8; for the field, the attacker at 9 (1-5) and the
@@ -22,24 +22,39 @@
  * row), 10 and 11 both 0 being no action. */
 #include "types.h"
 #include "game/ai.h"
-#include "game/ai_opponent_data.h"
+#include "game/ai_script.h"
 #include "game/duel_card.h"
 #include "game/duel_card_layout.h"
 #include "game/duel_grid.h"
 #define D_8009B360_AS_SIDE_ARRAY
-#include "game/duel_side_state.h"
-#include "unmatched.h"
+#include "game/duel_scene.h"
+#include "game/duel_session_controls.h"
+#include "game/main.h"
+#include "game/file_transfer.h"
+#include "game/duel_effect_object_pool.h"
+#include "game/main_mode_state.h"
+#include "game/build_deck.h"
+#include "game/duel_effect_text.h"
+#include "game/text_stream_commands.h"
+#include "game/game_over.h"
+#include "game/mem_card.h"
+#include "game/model.h"
+#include "game/movie_pipeline.h"
+#include "game/display_asset_banks.h"
+#include "game/paired_player_name_glyphs.h"
+#include "game/sound.h"
+#include "game/direct_polygon_renderers.h"
+#include "game/shared_primitive_renderers.h"
 #include "cpu.h"
 #include "castle.h"
 #include "equips.h"
 #include "mirror.h"
 #include "state.h"
-#include "game/duel_apply_card_object_flags.h"
+#include "../extra-hand-plays/game_views.h"
 #include "multiply.h"
 #include "swamp.h"
 #include <string.h>
 
-extern unsigned char D_800EAE88[];
 #define AI_SELECTION_SIZE 12
 #define AI_ZONE 6
 #define AI_FACE_DOWN 8
@@ -51,7 +66,7 @@ extern unsigned char D_800EAE88[];
 #define AI_HAND_FIRST 11
 #define AI_SPELL_ZONE 6
 #define DUSTER_WILL 7
-#define GRID(side, row, col) D_800907D8[(row) * DUEL_FIELD_ROW_SIZE + (col) + (side) * DUEL_FIELD_SIDE_GRID_SLOT_COUNT]
+#define GRID(side, row, col) gDuel_abFieldGridCardRecordIndices.flat[(row) * DUEL_FIELD_ROW_SIZE + (col) + (side) * DUEL_FIELD_SIDE_GRID_SLOT_COUNT]
 #define THEIR_SPELLS 0
 #define THEIR_MONSTERS 1
 #define MY_MONSTERS 2
@@ -82,17 +97,17 @@ int Cpu_Level(void)
     return will >= 75 ? CPU_BOSS : will >= 50 ? CPU_MIDDLE : CPU_BEGINNER;
 }
 
-static int cpu_occupied(int r) { return (D_801A7AD8[r].flags & DUEL_CARD_FLAG_OCCUPIED) != 0; }
+static int cpu_occupied(int r) { return (gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_OCCUPIED) != 0; }
 static int cpu_face_up(int r)
 {
-    return (D_801A7AD8[r].flags & (DUEL_CARD_FLAG_OCCUPIED | DUEL_CARD_FLAG_FACE_DOWN)) == DUEL_CARD_FLAG_OCCUPIED;
+    return (gDuel_aCardRecords[r].status.f.flags & (DUEL_CARD_FLAG_OCCUPIED | DUEL_CARD_FLAG_FACE_DOWN)) == DUEL_CARD_FLAG_OCCUPIED;
 }
-static int cpu_attack(int r) { return Duel_CalcCardStats(&D_801A7AD8[r]) & 0xFFFF; }
-static int cpu_defense(int r) { return (Duel_CalcCardStats(&D_801A7AD8[r]) >> 16) & 0xFFFF; }
+static int cpu_attack(int r) { return Duel_CalcCardStats(&gDuel_aCardRecords[r]) & 0xFFFF; }
+static int cpu_defense(int r) { return (Duel_CalcCardStats(&gDuel_aCardRecords[r]) >> 16) & 0xFFFF; }
 
 int Cpu_Behind(void)
 {
-    int side = D_8009B1D5 & 1, col, theirs = -1, mine = -1;
+    int side = gDuel_bActiveSide & 1, col, theirs = -1, mine = -1;
     for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++) {
         int t = GRID(side, THEIR_MONSTERS, col), m = GRID(side, MY_MONSTERS, col);
         if (cpu_face_up(t) && cpu_attack(t) > theirs) theirs = cpu_attack(t);
@@ -120,7 +135,7 @@ static int sees_brothers(int level)
 
 static void aim(void)
 {
-    int side = D_8009B1D5 & 1, from = D_800EAE88[AI_ATTACKER], to = D_800EAE88[AI_TARGET], level, attack, col,
+    int side = gDuel_bActiveSide & 1, from = gAi_Selection.bytes[AI_ATTACKER], to = gAi_Selection.bytes[AI_TARGET], level, attack, col,
         best = -1, margin = 0, wall, brothers, target;
     if (from < 1 || from > DUEL_FIELD_ROW_SIZE || to < AI_TARGET_ROW || to > AI_TARGET_BASE) return;
     level = Cpu_Level();
@@ -137,16 +152,16 @@ static void aim(void)
         int r = GRID(side, THEIR_MONSTERS, col), value;
         if (!cpu_occupied(r) || Castle_Hides(r) || (wall && Multiply_Walled(r))) continue;
         value = brothers && Swamp_Together(r) ? Swamp_Together(r) :
-                D_801A7AD8[r].flags & DUEL_CARD_FLAG_DEFENSE_POSITION ? cpu_defense(r) : cpu_attack(r);
+                gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_DEFENSE_POSITION ? cpu_defense(r) : cpu_attack(r);
         if (attack - value > margin) {
             margin = attack - value;
             best = col;
         }
     }
     if (best >= 0) {
-        D_800EAE88[AI_TARGET] = (u8)(AI_TARGET_BASE - best);
+        gAi_Selection.bytes[AI_TARGET] = (u8)(AI_TARGET_BASE - best);
     } else {
-        D_800EAE88[AI_TARGET] = D_800EAE88[AI_TARGET_FLAG] = 0;
+        gAi_Selection.bytes[AI_TARGET] = gAi_Selection.bytes[AI_TARGET_FLAG] = 0;
     }
 }
 
@@ -165,7 +180,7 @@ static int their_set_card(int side)
     int col;
     for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++) {
         int r = GRID(side, THEIR_SPELLS, col);
-        if (cpu_occupied(r) && (D_801A7AD8[r].flags & DUEL_CARD_FLAG_FACE_DOWN)) return 1;
+        if (cpu_occupied(r) && (gDuel_aCardRecords[r].status.f.flags & DUEL_CARD_FLAG_FACE_DOWN)) return 1;
     }
     return 0;
 }
@@ -175,47 +190,47 @@ static int their_set_card(int side)
  * reach. */
 static void careful(int side)
 {
-    int from = D_800EAE88[AI_ATTACKER], turn, col;
-    if (from < 1 || from > DUEL_FIELD_ROW_SIZE || (!D_800EAE88[AI_TARGET] && !D_800EAE88[AI_TARGET_FLAG])) return;
+    int from = gAi_Selection.bytes[AI_ATTACKER], turn, col;
+    if (from < 1 || from > DUEL_FIELD_ROW_SIZE || (!gAi_Selection.bytes[AI_TARGET] && !gAi_Selection.bytes[AI_TARGET_FLAG])) return;
     if (!wary(side, Cpu_Level()) || !their_set_card(side)) return;
-    turn = D_800E9FF0[side].rank.turns_taken + 1;
+    turn = gDuel_aSideStates[side].rank.turns_taken + 1;
     if (W.wary_turn[side] == turn) {
-        D_800EAE88[AI_TARGET] = D_800EAE88[AI_TARGET_FLAG] = 0;   /* its one attack is spent */
+        gAi_Selection.bytes[AI_TARGET] = gAi_Selection.bytes[AI_TARGET_FLAG] = 0;   /* its one attack is spent */
         return;
     }
     W.wary_turn[side] = (u8)turn;
     for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++) {
-        DuelCardRecord *card = &D_801A7AD8[GRID(side, MY_MONSTERS, col)];
-        if (col == from - 1 || !(card->flags & DUEL_CARD_FLAG_OCCUPIED) || (card->flags & DUEL_CARD_FLAG_DEFENSE_POSITION))
+        DuelCardRecord *card = &gDuel_aCardRecords[GRID(side, MY_MONSTERS, col)];
+        if (col == from - 1 || !(card->status.f.flags & DUEL_CARD_FLAG_OCCUPIED) || (card->status.f.flags & DUEL_CARD_FLAG_DEFENSE_POSITION))
             continue;
-        card->flags |= DUEL_CARD_FLAG_DEFENSE_POSITION;
-        if (card->object) Duel_ApplyCardObjectFlags((DuelCardDisplayObject *)card->object);
+        card->status.f.flags |= DUEL_CARD_FLAG_DEFENSE_POSITION;
+        if (card->object) Duel_ApplyCardObjectFlags(card->object);
     }
 }
 
 void Cpu_Attack(void)
 {
     aim();
-    careful(D_8009B1D5 & 1);
+    careful(gDuel_bActiveSide & 1);
 }
 
 void Cpu_Play(int slot, int col, int spell)
 {
-    memset(D_800EAE88, 0, AI_SELECTION_SIZE);
-    D_800EAE88[0] = (u8)slot;
-    D_800EAE88[AI_ZONE] = (u8)(spell ? AI_SPELL_ZONE + col : col + 1);
-    D_800EAE88[AI_FACE_DOWN] = 0;
+    memset(gAi_Selection.bytes, 0, AI_SELECTION_SIZE);
+    gAi_Selection.bytes[0] = (u8)slot;
+    gAi_Selection.bytes[AI_ZONE] = (u8)(spell ? AI_SPELL_ZONE + col : col + 1);
+    gAi_Selection.bytes[AI_FACE_DOWN] = 0;
 }
 
 /* The end of the CPU's hand in its snapshot. The snapshot lists the hand
- * packed, then the upcoming deck right after it (func_80027DF8), so with
+ * packed, then the upcoming deck right after it (Ai_ExportSideSnapshot), so with
  * fewer than five cards the last of slots 11-15 are deck cards; the disc
  * takes a pick there as a hand slot, an empty one, whose card record still
  * holds an old card -- a card the CPU does not hold, played over and over. */
 static int hand_end(void)
 {
-    int side = D_8009B1D5 & 1, slot, held = 0;
-    for (slot = 0; slot < DUEL_FIELD_ROW_SIZE; slot++) held += D_800E9FF0[side].hand[slot] >= 0;
+    int side = gDuel_bActiveSide & 1, slot, held = 0;
+    for (slot = 0; slot < DUEL_FIELD_ROW_SIZE; slot++) held += gDuel_aSideStates[side].hand[slot] >= 0;
     return AI_HAND_FIRST + held;
 }
 
@@ -230,7 +245,7 @@ int Cpu_HandSlot(int card)
 
 int Cpu_FreeZone(int spell)
 {
-    int side = D_8009B1D5 & 1, col;
+    int side = gDuel_bActiveSide & 1, col;
     for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++)
         if (!cpu_occupied(GRID(side, spell ? MY_SPELLS : MY_MONSTERS, col))) return col;
     return -1;
@@ -241,11 +256,11 @@ int Cpu_FreeZone(int spell)
  * one of the two when both are in its hand. 1 when it played one. */
 int Cpu_Brothers(void)
 {
-    int side = D_8009B1D5 & 1, level = Cpu_Level(), col, slot, free = Cpu_FreeZone(0);
+    int side = gDuel_bActiveSide & 1, level = Cpu_Level(), col, slot, free = Cpu_FreeZone(0);
     if (level == CPU_BEGINNER || (level == CPU_MIDDLE && !Cpu_Behind()) || free < 0) return 0;
     for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++) {
         int r = GRID(side, MY_MONSTERS, col), brother;
-        if (!cpu_face_up(r) || !(brother = Swamp_Brother(D_801A7AD8[r].card_id))) continue;
+        if (!cpu_face_up(r) || !(brother = Swamp_Brother(gDuel_aCardRecords[r].card_id))) continue;
         if (Swamp_Together(r)) return 0;   /* together already */
         if ((slot = Cpu_HandSlot(brother))) {
             Cpu_Play(slot, free, 0);
@@ -268,7 +283,7 @@ int Cpu_Brothers(void)
  * beginner never. 1 when it played one. */
 int Cpu_LightCastle(void)
 {
-    int side = D_8009B1D5 & 1, level = Cpu_Level(), col, hides = 0, mine = 0, slot, free;
+    int side = gDuel_bActiveSide & 1, level = Cpu_Level(), col, hides = 0, mine = 0, slot, free;
     if (level == CPU_BEGINNER) return 0;
     for (col = 0; col < DUEL_FIELD_ROW_SIZE; col++) {
         if (Castle_Hides(GRID(side, THEIR_MONSTERS, col))) hides = 1;
