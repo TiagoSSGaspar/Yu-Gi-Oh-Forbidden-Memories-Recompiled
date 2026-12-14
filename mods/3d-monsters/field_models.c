@@ -234,12 +234,19 @@ static ViewState fight_view;
  * read again at that frame, which took it a VBlank each, and a replay parted
  * there from its recording (notes/replays.md). A fight is not in it: a load
  * into one drops it, as reset does. No pointers, and the same layout in every
- * build: a state's bytes are the file's. */
-#define SAVED_VERSION 1
+ * build: a state's bytes are the file's.
+ *
+ * And where each monster's animation was (restore_animation): read again,
+ * a model starts its animation over, and one drawn on through the load (on
+ * the overhead field, with `board`) showed another frame of it from there. */
+#define SAVED_VERSION 2
 typedef struct {
     s32 card, position;          /* 0 for a free entry */
     u32 used, packet_bytes;
     s32 scale, natural, raw[3], body[3];
+    u16 animation_position, animation_sound_position;
+    u8 animation_row, queued_row, queued_latch, playback_state;
+    u8 playback_speed, command_row, reset_pending, tint_flag;
 } SavedMonster;
 typedef struct {
     u32 made;                    /* 1 once a save filled it */
@@ -248,7 +255,7 @@ typedef struct {
     struct { s32 card, landed, y; u32 settled, elapsed; } summons[SUMMON_ZONES];
 } Saved;
 static Saved saved;
-_Static_assert(sizeof(Saved) == 12 + CACHE * 48 + SUMMON_ZONES * 20, "the saved state has padding");
+_Static_assert(sizeof(Saved) == 12 + CACHE * 60 + SUMMON_ZONES * 20, "the saved state has padding");
 
 static void reset(void)
 {
@@ -3356,6 +3363,16 @@ static void keep(void)
         to->natural = monster->natural;
         to->raw[0] = monster->raw_x, to->raw[1] = monster->raw_y, to->raw[2] = monster->raw_z;
         to->body[0] = monster->body_x, to->body[1] = monster->body_y, to->body[2] = monster->body_z;
+        to->animation_position = monster->slot.animation_position;
+        to->animation_sound_position = monster->slot.animation_sound_position;
+        to->animation_row = monster->slot.current_animation_row;
+        to->queued_row = monster->slot.queued_animation_row;
+        to->queued_latch = monster->slot.queued_animation_row_latch;
+        to->playback_state = monster->slot.playback_state;
+        to->playback_speed = monster->slot.playback_speed;
+        to->command_row = monster->slot.active_animation_command_row;
+        to->reset_pending = monster->slot.part_command_reset_pending;
+        to->tint_flag = monster->slot.tint.bytes[7];
     }
     for (i = 0; i < SUMMON_ZONES; i++) {
         saved.summons[i].card = summons[i].card;
@@ -3364,6 +3381,32 @@ static void keep(void)
         saved.summons[i].settled = summons[i].settled;
         saved.summons[i].elapsed = summons[i].elapsed;
     }
+}
+
+/* The monster's animation as it was saved, in slot 0 (which restore
+ * borrows): its row, then every part sought to the position, which is all a
+ * part's sequence is worked out from (Model_SeekSlotPartAnimation). */
+static void restore_animation(Monster *monster, const SavedMonster *from)
+{
+    ModelSlot *slot = &gModel_aSlots[0];
+    int part;
+    *slot = monster->slot;
+    if (from->animation_row && from->animation_row != slot->current_animation_row) {
+        Model_SeekSlotAnimation(0, from->animation_row, 0);
+    }
+    slot->animation_position = from->animation_position;
+    slot->animation_sound_position = from->animation_sound_position;
+    slot->queued_animation_row = from->queued_row;
+    slot->queued_animation_row_latch = from->queued_latch;
+    slot->playback_state = from->playback_state;
+    slot->playback_speed = from->playback_speed;
+    slot->active_animation_command_row = from->command_row;
+    slot->part_command_reset_pending = from->reset_pending;
+    slot->tint.bytes[7] = from->tint_flag;
+    for (part = 0; part < slot->animation_sequence_count; part++) {
+        Model_SeekSlotPartAnimation(slot, part, slot->current_animation_row, slot->animation_position);
+    }
+    monster->slot = *slot;
 }
 
 /* After reset, which emptied the cache. The host holds the clock meanwhile
@@ -3392,6 +3435,7 @@ static void restore(void)
         monster->natural = from->natural;
         monster->raw_x = from->raw[0], monster->raw_y = from->raw[1], monster->raw_z = from->raw[2];
         monster->body_x = from->body[0], monster->body_y = from->body[1], monster->body_z = from->body[2];
+        restore_animation(monster, from);
     }
     gModel_aSlots[0] = borrowed;
     for (i = 0; i < SUMMON_ZONES; i++) {
