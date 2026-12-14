@@ -112,22 +112,35 @@ static const Scenery SCENERIES[] = {
 #define RING_MAX_PIXELS 480     /* a ring piece drawn bigger than this runs past the camera: left out */
 
 static const MemoriesModHost *host;
-static TerrainQuad storage[1024];
-static TerrainMesh mesh;
+#define SCENERY_QUADS 1024
+
+/* A mesh drawn with the board, with what drawing it needs: the field's
+ * scenery, and (arena_dk.c) the Duelist Kingdom arena. */
+typedef struct {
+    TerrainMesh mesh;
+    /* Each quad's turn, the normal of the triangle the screen test reads (p0
+     * p1 p2, or p1 p3 p2 for a cone's side), against which side it faces. */
+    int (*facing)[3];
+    unsigned char tall[TERRAIN_MAX_OBJECTS + 1];
+    unsigned char in_sight[TERRAIN_MAX_OBJECTS + 1]; /* this frame's fade for standing in the way */
+    unsigned char seen[TERRAIN_MAX_OBJECTS + 1];     /* this frame: the object may show */
+    short bound_x[TERRAIN_MAX_OBJECTS + 1], bound_y[TERRAIN_MAX_OBJECTS + 1], bound_z[TERRAIN_MAX_OBJECTS + 1];
+    int bound_r[TERRAIN_MAX_OBJECTS + 1];            /* each object's bounding sphere, rising from y 0 included */
+    int page;    /* the atlas page its pictures are on */
+    int whole;   /* 1: always standing and lit; 0: rises and sinks with `level` */
+    int rank;    /* where its ground is drawn: a higher rank over a lower one */
+} Layer;
+
+static TerrainQuad scenery_quads[SCENERY_QUADS];
+static int scenery_facing[SCENERY_QUADS][3];
+static Layer scenery = {.facing = scenery_facing};
+
 static int built = -1;           /* the scenery, seed and ground the mesh was built for, -1 none */
 static int shown = -1;           /* the scenery drawn (SCENERIES), -1 none */
 static unsigned clock_frames;    /* Terrain_Tick's count */
 static unsigned last_drawn;      /* the count at the last Terrain_Draw */
 static int drawn_before;
 static int level;                /* 0..FULL */
-static unsigned char tall[TERRAIN_MAX_OBJECTS + 1];
-static unsigned char in_sight[TERRAIN_MAX_OBJECTS + 1]; /* this frame's fade for standing in the way */
-static short bound_x[TERRAIN_MAX_OBJECTS + 1], bound_y[TERRAIN_MAX_OBJECTS + 1], bound_z[TERRAIN_MAX_OBJECTS + 1];
-static int bound_r[TERRAIN_MAX_OBJECTS + 1];       /* each object's bounding sphere, rising from y 0 included */
-static unsigned char seen[TERRAIN_MAX_OBJECTS + 1]; /* this frame: the object may show */
-/* Each quad's turn, the normal of the triangle the screen test reads (p0 p1
- * p2, or p1 p3 p2 for a cone's side), against which side it faces. */
-static int facing[sizeof(storage) / sizeof(storage[0])][3];
 static struct {
     const char *name;            /* the atlas read into it, NULL none yet */
     u16 *texels;
@@ -195,44 +208,38 @@ static int fog(int x, int z)
     return FULL - (d - FOG_NEAR) * FULL / FOG_SPAN;
 }
 
-static int build(void)
+/* What every mesh needs once built: its tall objects, its shades darkened
+ * toward the horizon, each quad's turn and each object's bounding sphere. */
+static void finish_layer(Layer *layer)
 {
-    int seed = tunable("seed", 1), ground = tunable("ground_y", GROUND_Y);
-    int key = (shown & 0xF) << 24 ^ (seed & 0xFFF) << 12 ^ (ground & 0xFFF);
-    int i, j, turned = 0;
-    if (built == key) return mesh.count > 0;
-    TerrainMesh_Init(&mesh, storage, (int)(sizeof(storage) / sizeof(storage[0])));
-    if (!SCENERIES[shown].build(&mesh, (unsigned)seed, ground)) {
-        say("the %s does not fit\n", SCENERIES[shown].name);
-    } else {
-        turned = TerrainMesh_TurnAround(&mesh, TURN_FROM_Z, TURN_SHIFT, TURN_ROOM);
-    }
-    memset(tall, 0, sizeof(tall));
-    for (i = 0; i < mesh.count; i++) {
+    TerrainMesh *mesh = &layer->mesh;
+    int i, j;
+    memset(layer->tall, 0, sizeof(layer->tall));
+    for (i = 0; i < mesh->count; i++) {
         for (j = 0; j < 4; j++) {
-            if (mesh.quads[i].p[j].y < TALL) tall[mesh.quads[i].object] = 1;
-            mesh.quads[i].shade[j] = (unsigned char)(mesh.quads[i].shade[j] * fog(mesh.quads[i].p[j].x,
-                                                                                   mesh.quads[i].p[j].z) / FULL);
+            if (mesh->quads[i].p[j].y < TALL) layer->tall[mesh->quads[i].object] = 1;
+            mesh->quads[i].shade[j] = (unsigned char)(mesh->quads[i].shade[j] * fog(mesh->quads[i].p[j].x,
+                                                                                     mesh->quads[i].p[j].z) / FULL);
         }
     }
-    for (i = 0; i < mesh.count; i++) {
-        const TerrainPoint *a = &mesh.quads[i].p[0], *b = &mesh.quads[i].p[1], *c = &mesh.quads[i].p[2];
+    for (i = 0; i < mesh->count; i++) {
+        const TerrainPoint *a = &mesh->quads[i].p[0], *b = &mesh->quads[i].p[1], *c = &mesh->quads[i].p[2];
         int ux, uy, uz, wx, wy, wz;
         if (a->x == b->x && a->y == b->y && a->z == b->z) {
-            a = &mesh.quads[i].p[1];
-            b = &mesh.quads[i].p[3];
-            c = &mesh.quads[i].p[2];
+            a = &mesh->quads[i].p[1];
+            b = &mesh->quads[i].p[3];
+            c = &mesh->quads[i].p[2];
         }
         ux = b->x - a->x, uy = b->y - a->y, uz = b->z - a->z;
         wx = c->x - a->x, wy = c->y - a->y, wz = c->z - a->z;
-        facing[i][0] = (uy * wz - uz * wy) >> 4;
-        facing[i][1] = (uz * wx - ux * wz) >> 4;
-        facing[i][2] = (ux * wy - uy * wx) >> 4;
+        layer->facing[i][0] = (uy * wz - uz * wy) >> 4;
+        layer->facing[i][1] = (uz * wx - ux * wz) >> 4;
+        layer->facing[i][2] = (ux * wy - uy * wx) >> 4;
     }
-    for (i = 1; i <= mesh.objects; i++) {
+    for (i = 1; i <= mesh->objects; i++) {
         int lo[3] = {32767, 0, 32767}, hi[3] = {-32768, 0, -32768}, k, found = 0;
-        for (k = 0; k < mesh.count; k++) {
-            const TerrainQuad *q = &mesh.quads[k];
+        for (k = 0; k < mesh->count; k++) {
+            const TerrainQuad *q = &mesh->quads[k];
             if (q->object != i) continue;
             found = 1;
             for (j = 0; j < 4; j++) {
@@ -245,16 +252,32 @@ static int build(void)
             }
         }
         if (!found) lo[0] = hi[0] = lo[2] = hi[2] = 0;
-        bound_x[i] = (short)((lo[0] + hi[0]) / 2);
-        bound_y[i] = (short)((lo[1] + hi[1]) / 2);
-        bound_z[i] = (short)((lo[2] + hi[2]) / 2);
-        bound_r[i] = isqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) / 4 + (hi[1] - lo[1]) * (hi[1] - lo[1]) / 4 +
-                           (hi[2] - lo[2]) * (hi[2] - lo[2]) / 4) + 2;
+        layer->bound_x[i] = (short)((lo[0] + hi[0]) / 2);
+        layer->bound_y[i] = (short)((lo[1] + hi[1]) / 2);
+        layer->bound_z[i] = (short)((lo[2] + hi[2]) / 2);
+        layer->bound_r[i] = isqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) / 4 + (hi[1] - lo[1]) * (hi[1] - lo[1]) / 4 +
+                                  (hi[2] - lo[2]) * (hi[2] - lo[2]) / 4) + 2;
     }
+}
+
+static int build(void)
+{
+    int seed = tunable("seed", 1), ground = tunable("ground_y", GROUND_Y);
+    int key = (shown & 0xF) << 24 ^ (seed & 0xFFF) << 12 ^ (ground & 0xFFF);
+    int turned = 0;
+    if (built == key) return scenery.mesh.count > 0;
+    TerrainMesh_Init(&scenery.mesh, scenery_quads, SCENERY_QUADS);
+    scenery.page = SCENERIES[shown].page;
+    if (!SCENERIES[shown].build(&scenery.mesh, (unsigned)seed, ground)) {
+        say("the %s does not fit\n", SCENERIES[shown].name);
+    } else {
+        turned = TerrainMesh_TurnAround(&scenery.mesh, TURN_FROM_Z, TURN_SHIFT, TURN_ROOM);
+    }
+    finish_layer(&scenery);
     built = key;
-    say("%s of %d quads, %d objects (%d quads turned round)\n", SCENERIES[shown].name, mesh.count, mesh.objects,
-        turned);
-    return mesh.count > 0;
+    say("%s of %d quads, %d objects (%d quads turned round)\n", SCENERIES[shown].name, scenery.mesh.count,
+        scenery.mesh.objects, turned);
+    return scenery.mesh.count > 0;
 }
 
 #define PAGE_X(page) ((page) % 4 * 256)
@@ -361,11 +384,11 @@ static int clampi(int v, int lo, int hi)
 }
 
 /* Object k's own share of the run, 0..FULL: later the farther it stands. */
-static int grown(int k)
+static int grown(const Layer *layer, int k)
 {
     int d, t;
-    if (level >= FULL) return FULL;
-    d = isqrt(mesh.ox[k] * mesh.ox[k] + mesh.oz[k] * mesh.oz[k]);
+    if (layer->whole || level >= FULL) return FULL;
+    d = isqrt(layer->mesh.ox[k] * layer->mesh.ox[k] + layer->mesh.oz[k] * layer->mesh.oz[k]);
     t = level * (FULL + SPREAD) / FULL - SPREAD * (d < REACH ? d : REACH) / REACH;
     return clampi(t, 0, FULL);
 }
@@ -373,24 +396,24 @@ static int grown(int k)
 /* The trees standing between the eye and the middle of the board, faded by
  * how near they stand to that line: the camera swings round the mat at the
  * turn switch and would otherwise look through a trunk. */
-static void sight(void)
+static void sight(Layer *layer)
 {
     long long ex = gViewState_Current.view.vpx, ez = gViewState_Current.view.vpz, dx = gViewState_Current.view.vrx - ex,
               dz = gViewState_Current.view.vrz - ez, length2 = dx * dx + dz * dz;
     int k;
-    for (k = 1; k <= mesh.objects; k++) {
-        long long ox = mesh.ox[k] - ex, oz = mesh.oz[k] - ez, t, px, pz, d;
-        in_sight[k] = 0;
-        if (!tall[k] || length2 == 0) continue;
+    for (k = 1; k <= layer->mesh.objects; k++) {
+        long long ox = layer->mesh.ox[k] - ex, oz = layer->mesh.oz[k] - ez, t, px, pz, d;
+        layer->in_sight[k] = 0;
+        if (!layer->tall[k] || length2 == 0) continue;
         t = (ox * dx + oz * dz) * FULL / length2; /* along the line, 0 at the eye, FULL at the middle */
         if (t <= 0 || t >= FULL) continue;
         px = ox - dx * t / FULL;
         pz = oz - dz * t / FULL;
         d = isqrt((int)(px * px + pz * pz));
         if (d < SIGHT_SOLID) {
-            in_sight[k] = SIGHT_FADE;
+            layer->in_sight[k] = SIGHT_FADE;
         } else if (d < SIGHT_CLEAR) {
-            in_sight[k] = (unsigned char)(SIGHT_FADE * (SIGHT_CLEAR - d) / (SIGHT_CLEAR - SIGHT_SOLID));
+            layer->in_sight[k] = (unsigned char)(SIGHT_FADE * (SIGHT_CLEAR - d) / (SIGHT_CLEAR - SIGHT_SOLID));
         }
     }
 }
@@ -422,9 +445,10 @@ static void colour(u8 *r, u8 *g, u8 *b, int shade, int grown_by)
 typedef struct {
     POLY_GT4 prim;
     int depth;
+    int rank;
 } Sorted;
 
-static Sorted ground_list[768];
+static Sorted ground_list[1024];
 static int grounds;
 static int ring;   /* the scan ring's radius this frame, -1 when there is none */
 
@@ -490,24 +514,24 @@ static long long abs64(long long v)
 /* Whether mesh quad i, standing at its full height, turns its back on the eye
  * by more than about four degrees: the screen test would leave it out, so it is
  * left out unprojected. Nearer edge-on, the screen test decides. */
-static int faces_away(int i)
+static int faces_away(const Layer *layer, int i)
 {
-    const TerrainQuad *q = &mesh.quads[i];
+    const TerrainQuad *q = &layer->mesh.quads[i];
     const TerrainPoint *a = q->p[0].x == q->p[1].x && q->p[0].y == q->p[1].y && q->p[0].z == q->p[1].z ? &q->p[1]
                                                                                                     : &q->p[0];
     long long dx = eye_x - a->x, dy = eye_y - a->y, dz = eye_z - a->z;
-    long long dot = dx * facing[i][0] + dy * facing[i][1] + dz * facing[i][2];
-    long long size = (abs64(facing[i][0]) + abs64(facing[i][1]) + abs64(facing[i][2])) * (abs64(dx) + abs64(dy) + abs64(dz));
+    long long dot = dx * layer->facing[i][0] + dy * layer->facing[i][1] + dz * layer->facing[i][2];
+    long long size = (abs64(layer->facing[i][0]) + abs64(layer->facing[i][1]) + abs64(layer->facing[i][2])) * (abs64(dx) + abs64(dy) + abs64(dz));
     return dot * 16 > size;
 }
 
 /* This frame's counts, for the log: quads tried, left out unprojectable, from behind, off the screen; drawn. */
 static int n_tried, n_unprojected, n_back, n_off, n_objects, n_ground, n_culled;
 
-static int make_prim(const TerrainQuad *q, int sign, POLY_GT4 *prim, int *depth)
+static int make_prim(const Layer *layer, const TerrainQuad *q, int sign, int page, POLY_GT4 *prim, int *depth)
 {
     Projected s[4];
-    int k = q->object, g = k ? grown(k) : FULL, height = FULL - (FULL - g) * (FULL - g) / FULL;
+    int k = q->object, g = k ? grown(layer, k) : FULL, height = FULL - (FULL - g) * (FULL - g) / FULL;
     int fade = 0, j;
 
     if (k && g == 0) return 0;
@@ -537,26 +561,27 @@ static int make_prim(const TerrainQuad *q, int sign, POLY_GT4 *prim, int *depth)
     /* Zeroed first: the port reads pad2 as the bank fade (SOFT_GPU_FADE). */
     memset(prim, 0, sizeof(*prim));
     setPolyGT4(prim);
-    set_tex(prim, q, 0, SCENERIES[shown].page);
+    set_tex(prim, q, 0, page);
     if (k) {
         colour(&prim->r0, &prim->g0, &prim->b0, q->shade[0], g);
         colour(&prim->r1, &prim->g1, &prim->b1, q->shade[1], g);
         colour(&prim->r2, &prim->g2, &prim->b2, q->shade[2], g);
         colour(&prim->r3, &prim->g3, &prim->b3, q->shade[3], g);
         fade = (FULL - g) * 200 / FULL;
-        if (in_sight[k] > fade) fade = in_sight[k];
+        if (layer->in_sight[k] > fade) fade = layer->in_sight[k];
     } else {
         /* the ground lights up behind the ring */
         int lit[4];
+        int sweep = layer->whole ? -1 : ring;
         for (j = 0; j < 4; j++) {
             int d = isqrt(q->p[j].x * q->p[j].x + q->p[j].z * q->p[j].z);
-            lit[j] = ring < 0 ? FULL : clampi((ring - d) * FULL / 250, 0, FULL);
+            lit[j] = sweep < 0 ? FULL : clampi((sweep - d) * FULL / 250, 0, FULL);
         }
-        if (ring >= 0 && !lit[0] && !lit[1] && !lit[2] && !lit[3]) return 0;
-        colour(&prim->r0, &prim->g0, &prim->b0, q->shade[0] * lit[0] / FULL, ring < 0 ? FULL : lit[0]);
-        colour(&prim->r1, &prim->g1, &prim->b1, q->shade[1] * lit[1] / FULL, ring < 0 ? FULL : lit[1]);
-        colour(&prim->r2, &prim->g2, &prim->b2, q->shade[2] * lit[2] / FULL, ring < 0 ? FULL : lit[2]);
-        colour(&prim->r3, &prim->g3, &prim->b3, q->shade[3] * lit[3] / FULL, ring < 0 ? FULL : lit[3]);
+        if (sweep >= 0 && !lit[0] && !lit[1] && !lit[2] && !lit[3]) return 0;
+        colour(&prim->r0, &prim->g0, &prim->b0, q->shade[0] * lit[0] / FULL, sweep < 0 ? FULL : lit[0]);
+        colour(&prim->r1, &prim->g1, &prim->b1, q->shade[1] * lit[1] / FULL, sweep < 0 ? FULL : lit[1]);
+        colour(&prim->r2, &prim->g2, &prim->b2, q->shade[2] * lit[2] / FULL, sweep < 0 ? FULL : lit[2]);
+        colour(&prim->r3, &prim->g3, &prim->b3, q->shade[3] * lit[3] / FULL, sweep < 0 ? FULL : lit[3]);
     }
     if (fade > 0) prim->pad2 = (u16)(SOFT_GPU_FADE | (u32)fade);
     prim->x0 = (short)s[0].sx;
@@ -588,7 +613,7 @@ static void sub_corner(const TerrainQuad *q, TerrainQuad *out, int c, int fu, in
 /* A ground tile, split in four (and again) where a corner will not project,
  * so the ground under and beside the camera has no hole: only the pieces
  * really behind it are left out. */
-static void emit_ground(const TerrainQuad *q, int sign, int splits)
+static void emit_ground(const Layer *layer, const TerrainQuad *q, int sign, int splits)
 {
     POLY_GT4 prim;
     int depth, made, i, j, cx = 0, cz = 0, r = 0;
@@ -606,12 +631,13 @@ static void emit_ground(const TerrainQuad *q, int sign, int splits)
         n_culled++;
         return;
     }
-    made = make_prim(q, sign, &prim, &depth);
+    made = make_prim(layer, q, sign, layer->page, &prim, &depth);
     if (made > 0) {
         widen(&prim);
         if (grounds < (int)(sizeof(ground_list) / sizeof(ground_list[0]))) {
             ground_list[grounds].prim = prim;
             ground_list[grounds].depth = depth;
+            ground_list[grounds].rank = layer->rank + (q->layer == TERRAIN_ON_GROUND);
             grounds++;
         }
         return;
@@ -624,44 +650,63 @@ static void emit_ground(const TerrainQuad *q, int sign, int splits)
             sub_corner(q, &part, 1, i + 1, j, 2);
             sub_corner(q, &part, 2, i, j + 1, 2);
             sub_corner(q, &part, 3, i + 1, j + 1, 2);
-            emit_ground(&part, sign, splits - 1);
+            emit_ground(layer, &part, sign, splits - 1);
         }
     }
 }
 
-static void draw_mesh(int sign)
+/* This frame's start: the ring's radius, no ground yet, the counts and the view. */
+static void begin_frame(void)
 {
-    GsOT *back = gGraphics_apOrderingTables[3], *middle = gGraphics_apOrderingTables[2];
-    int back_entry = (1 << back->length) - 1, middle_last = (1 << middle->length) - 1;
-    int i, j;
-
     ring = level > 0 && level < FULL ? level * RING_REACH / FULL : -1;
     grounds = 0;
     n_tried = n_unprojected = n_back = n_off = n_objects = n_ground = n_culled = 0;
     view_begin();
-    for (i = 1; i <= mesh.objects; i++) {
-        seen[i] = (unsigned char)in_view(bound_x[i], bound_y[i], bound_z[i], bound_r[i]);
+}
+
+/* A layer's quads: its ground gathered for flush_ground, its objects sorted
+ * into the cards' table by depth. */
+static void draw_layer(Layer *layer, int sign)
+{
+    GsOT *middle = gGraphics_apOrderingTables[2];
+    int middle_last = (1 << middle->length) - 1, i;
+    for (i = 1; i <= layer->mesh.objects; i++) {
+        layer->seen[i] = (unsigned char)in_view(layer->bound_x[i], layer->bound_y[i], layer->bound_z[i],
+                                                layer->bound_r[i]);
     }
-    for (i = 0; i < mesh.count; i++) {
-        const TerrainQuad *q = &mesh.quads[i];
+    for (i = 0; i < layer->mesh.count; i++) {
+        const TerrainQuad *q = &layer->mesh.quads[i];
         POLY_GT4 prim;
         int depth;
-        if (q->layer == TERRAIN_GROUND) {
-            emit_ground(q, sign, SPLITS);
-        } else if (!seen[q->object]) {
+        if (q->layer == TERRAIN_GROUND || q->layer == TERRAIN_ON_GROUND) {
+            emit_ground(layer, q, sign, SPLITS);
+        } else if (!layer->seen[q->object]) {
             n_culled++;
-        } else if (q->cull && level >= FULL && faces_away(i)) {
+        } else if (q->cull && (layer->whole || level >= FULL) && faces_away(layer, i)) {
             n_back++;
-        } else if (make_prim(q, sign, &prim, &depth) > 0) {
+        } else if (make_prim(layer, q, sign, layer->page, &prim, &depth) > 0) {
             GsSortPoly(&prim, middle, (u16)clampi(depth / 16, 0, middle_last));
             n_objects++;
         }
     }
+}
 
-    /* The ground, near to far, so that it is drawn far to near. */
+/* Whether ground piece a goes in before b: the entry's head is drawn first,
+ * so a higher rank first, then near before far. */
+static int ground_before(const Sorted *a, const Sorted *b)
+{
+    return a->rank != b->rank ? a->rank > b->rank : a->depth < b->depth;
+}
+
+/* The ground gathered this frame, into the back table's last entry: drawn
+ * rank by rank, the lowest first, each far to near. */
+static void flush_ground(void)
+{
+    GsOT *back = gGraphics_apOrderingTables[3];
+    int back_entry = (1 << back->length) - 1, i, j;
     for (i = 1; i < grounds; i++) {
         Sorted item = ground_list[i];
-        for (j = i; j > 0 && ground_list[j - 1].depth > item.depth; j--) {
+        for (j = i; j > 0 && ground_before(&item, &ground_list[j - 1]); j--) {
             ground_list[j] = ground_list[j - 1];
         }
         ground_list[j] = item;
@@ -792,10 +837,12 @@ void Terrain_Draw(void)
     GsSetLsMatrix(&gGraphics_LightSourceMatrix);
     sign = front_sign();
     if (sign) {
+        begin_frame();
         if (level > 0) {
-            sight();
-            draw_mesh(sign);
+            sight(&scenery);
+            draw_layer(&scenery, sign);
         }
+        flush_ground();
         if (level > 0 && level < FULL) {
             int radius = level * RING_REACH / FULL;
             draw_ring(radius, radius < BOARD_MAT_HALF_Z ? 0 : tunable("ground_y", GROUND_Y));
