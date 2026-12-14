@@ -37,6 +37,7 @@
 #include "terrain.h"
 #include "terrain_mesh.h"
 #include "arena.h"
+#include "arena_dk.h"
 #include "forest.h"
 #include "mountain.h"
 #include "sogen.h"
@@ -50,6 +51,7 @@
 #include <string.h>
 
 extern MATRIX gGraphics_LightSourceMatrix; /* GsWSMATRIX: GsSetRefView2's world-screen matrix */
+extern volatile s32 gMain_dwFrameCounter; /* main.h: the game's frame count, kept in save states */
 extern u8 gDuel_bTerrain;  /* 0 the plain board, 1 the Forest, ... */
 
 typedef struct {
@@ -134,6 +136,12 @@ typedef struct {
 static TerrainQuad scenery_quads[SCENERY_QUADS];
 static int scenery_facing[SCENERY_QUADS][3];
 static Layer scenery = {.facing = scenery_facing};
+
+#define ARENA_QUADS 1536
+static TerrainQuad arena_quads[ARENA_QUADS];
+static int arena_facing[ARENA_QUADS][3];
+static Layer arena = {.facing = arena_facing, .page = ARENA_DK_PAGE, .whole = 1, .rank = 1};
+static int arena_built = -9999;   /* the ground height the arena was built for */
 
 static int built = -1;           /* the scenery, seed and ground the mesh was built for, -1 none */
 static int shown = -1;           /* the scenery drawn (SCENERIES), -1 none */
@@ -260,11 +268,49 @@ static void finish_layer(Layer *layer)
     }
 }
 
+/* 1 with the Duelist Kingdom arena ("arena_model" 0), 0 with the stone one. */
+static int arena_dk(void)
+{
+    return tunable("arena_model", 0) == 0;
+}
+
+/* The Duelist Kingdom arena, built once for the ground's height. */
+static int build_arena(int ground)
+{
+    int i;
+    if (arena_built == ground) return arena.mesh.count > 0;
+    TerrainMesh_Init(&arena.mesh, arena_quads, ARENA_QUADS);
+    if (!ArenaDk_Build(&arena.mesh, ground)) say("the Duelist Kingdom arena does not fit\n");
+    /* The trim's lids lie flat across the whole platform: sorted by depth with the cards, as objects,
+     * they would be drawn over the mat when seen low; they are ground lying on ground. */
+    for (i = 0; i < arena.mesh.count; i++) {
+        TerrainQuad *q = &arena.mesh.quads[i];
+        int lo_x = q->p[0].x, hi_x = lo_x, lo_z = q->p[0].z, hi_z = lo_z, j;
+        for (j = 1; j < 4; j++) {
+            if (q->p[j].x < lo_x) lo_x = q->p[j].x;
+            if (q->p[j].x > hi_x) hi_x = q->p[j].x;
+            if (q->p[j].z < lo_z) lo_z = q->p[j].z;
+            if (q->p[j].z > hi_z) hi_z = q->p[j].z;
+        }
+        if (q->layer == TERRAIN_OBJECT && q->p[0].y == q->p[1].y && q->p[0].y == q->p[2].y &&
+            q->p[0].y == q->p[3].y && hi_x - lo_x >= 300 && hi_z - lo_z >= 300) {
+            q->layer = TERRAIN_ON_GROUND;
+            q->object = 0;
+        }
+    }
+    finish_layer(&arena);
+    arena_built = ground;
+    say("the Duelist Kingdom arena: %d quads, %d objects\n", arena.mesh.count, arena.mesh.objects);
+    return arena.mesh.count > 0;
+}
+
 static int build(void)
 {
-    int seed = tunable("seed", 1), ground = tunable("ground_y", GROUND_Y);
-    int key = (shown & 0xF) << 24 ^ (seed & 0xFFF) << 12 ^ (ground & 0xFFF);
+    int seed = tunable("seed", 1), ground = tunable("ground_y", GROUND_Y), dk = arena_dk();
+    int key;
     int turned = 0;
+    if (dk) ground += ARENA_DK_RISE;   /* the scenery stands round the platform, at its foot */
+    key = (dk << 28) ^ (shown & 0xF) << 24 ^ (seed & 0xFFF) << 12 ^ (ground & 0xFFF);
     if (built == key) return scenery.mesh.count > 0;
     TerrainMesh_Init(&scenery.mesh, scenery_quads, SCENERY_QUADS);
     scenery.page = SCENERIES[shown].page;
@@ -272,6 +318,7 @@ static int build(void)
         say("the %s does not fit\n", SCENERIES[shown].name);
     } else {
         turned = TerrainMesh_TurnAround(&scenery.mesh, TURN_FROM_Z, TURN_SHIFT, TURN_ROOM);
+        if (dk) say("%d objects cleared off the arena\n", ArenaDk_Clear(&scenery.mesh));
     }
     finish_layer(&scenery);
     built = key;
@@ -526,7 +573,21 @@ static int faces_away(const Layer *layer, int i)
 }
 
 /* This frame's counts, for the log: quads tried, left out unprojectable, from behind, off the screen; drawn. */
-static int n_tried, n_unprojected, n_back, n_off, n_objects, n_ground, n_culled;
+static int n_tried, n_unprojected, n_back, n_off, n_objects, n_ground, n_culled, n_lost;
+
+/* A flame's light, breathing between two thirds and all of it, each flame on
+ * a beat of its own; by the game's frame count, so a loaded state shows the
+ * same light. */
+static void breathe(POLY_GT4 *prim, int object)
+{
+    int beat = FULL * 83 / 100 +
+               FULL * 17 / 100 * rsin((int)(((unsigned)gMain_dwFrameCounter * 40u + (unsigned)object * 1100u) & 4095u)) /
+                   4096;
+    prim->r0 = (u8)(prim->r0 * beat / FULL), prim->g0 = (u8)(prim->g0 * beat / FULL), prim->b0 = (u8)(prim->b0 * beat / FULL);
+    prim->r1 = (u8)(prim->r1 * beat / FULL), prim->g1 = (u8)(prim->g1 * beat / FULL), prim->b1 = (u8)(prim->b1 * beat / FULL);
+    prim->r2 = (u8)(prim->r2 * beat / FULL), prim->g2 = (u8)(prim->g2 * beat / FULL), prim->b2 = (u8)(prim->b2 * beat / FULL);
+    prim->r3 = (u8)(prim->r3 * beat / FULL), prim->g3 = (u8)(prim->g3 * beat / FULL), prim->b3 = (u8)(prim->b3 * beat / FULL);
+}
 
 static int make_prim(const Layer *layer, const TerrainQuad *q, int sign, int page, POLY_GT4 *prim, int *depth)
 {
@@ -561,7 +622,8 @@ static int make_prim(const Layer *layer, const TerrainQuad *q, int sign, int pag
     /* Zeroed first: the port reads pad2 as the bank fade (SOFT_GPU_FADE). */
     memset(prim, 0, sizeof(*prim));
     setPolyGT4(prim);
-    set_tex(prim, q, 0, page);
+    set_tex(prim, q, q->layer == TERRAIN_GLOW, page);   /* abr 1, added to what is under, for a flame */
+    if (q->layer == TERRAIN_GLOW) setSemiTrans(prim, 1);
     if (k) {
         colour(&prim->r0, &prim->g0, &prim->b0, q->shade[0], g);
         colour(&prim->r1, &prim->g1, &prim->b1, q->shade[1], g);
@@ -583,6 +645,7 @@ static int make_prim(const Layer *layer, const TerrainQuad *q, int sign, int pag
         colour(&prim->r2, &prim->g2, &prim->b2, q->shade[2] * lit[2] / FULL, sweep < 0 ? FULL : lit[2]);
         colour(&prim->r3, &prim->g3, &prim->b3, q->shade[3] * lit[3] / FULL, sweep < 0 ? FULL : lit[3]);
     }
+    if (q->layer == TERRAIN_GLOW) breathe(prim, k);
     if (fade > 0) prim->pad2 = (u16)(SOFT_GPU_FADE | (u32)fade);
     prim->x0 = (short)s[0].sx;
     prim->y0 = (short)s[0].sy;
@@ -610,6 +673,21 @@ static void sub_corner(const TerrainQuad *q, TerrainQuad *out, int c, int fu, in
     out->uv[c][1] = (unsigned char)((q->uv[0][1] * a + q->uv[1][1] * b + q->uv[2][1] * d + q->uv[3][1] * e) / all);
 }
 
+/* 1 when the GPU would drop the polygon for its size (wider than 1023 or taller than 511 pixels), as a
+ * platform-wide quad seen low and near is. */
+static int too_wide(const POLY_GT4 *prim)
+{
+    int lo_x = prim->x0, hi_x = lo_x, lo_y = prim->y0, hi_y = lo_y, j;
+    short xs[3] = {prim->x1, prim->x2, prim->x3}, ys[3] = {prim->y1, prim->y2, prim->y3};
+    for (j = 0; j < 3; j++) {
+        if (xs[j] < lo_x) lo_x = xs[j];
+        if (xs[j] > hi_x) hi_x = xs[j];
+        if (ys[j] < lo_y) lo_y = ys[j];
+        if (ys[j] > hi_y) hi_y = ys[j];
+    }
+    return hi_x - lo_x > 1000 || hi_y - lo_y > 500;
+}
+
 /* A ground tile, split in four (and again) where a corner will not project,
  * so the ground under and beside the camera has no hole: only the pieces
  * really behind it are left out. */
@@ -632,6 +710,9 @@ static void emit_ground(const Layer *layer, const TerrainQuad *q, int sign, int 
         return;
     }
     made = make_prim(layer, q, sign, layer->page, &prim, &depth);
+    if (made > 0 && splits > 0 && too_wide(&prim)) {
+        made = -1;   /* in four, as when a corner does not project */
+    }
     if (made > 0) {
         widen(&prim);
         if (grounds < (int)(sizeof(ground_list) / sizeof(ground_list[0]))) {
@@ -639,6 +720,8 @@ static void emit_ground(const Layer *layer, const TerrainQuad *q, int sign, int 
             ground_list[grounds].depth = depth;
             ground_list[grounds].rank = layer->rank + (q->layer == TERRAIN_ON_GROUND);
             grounds++;
+        } else {
+            n_lost++;
         }
         return;
     }
@@ -660,7 +743,7 @@ static void begin_frame(void)
 {
     ring = level > 0 && level < FULL ? level * RING_REACH / FULL : -1;
     grounds = 0;
-    n_tried = n_unprojected = n_back = n_off = n_objects = n_ground = n_culled = 0;
+    n_tried = n_unprojected = n_back = n_off = n_objects = n_ground = n_culled = n_lost = 0;
     view_begin();
 }
 
@@ -719,7 +802,20 @@ static void flush_ground(void)
 
 /* The scan ring: an additive cyan band on the ground at radius `ring`,
  * sorted with the cards, so it sweeps over the board too. */
-static void draw_ring(int radius, int ground_y)
+/* The scan ring's height at x, z of a ring of `radius`: before the Duelist
+ * Kingdom arena, the mat's top while the ring is within it and the ground
+ * beyond; with it, the mat's top over the mat, the platform's top over the
+ * platform, and the ground at its foot round it. */
+static int ring_y(int x, int z, int radius, int dk)
+{
+    int ground = tunable("ground_y", GROUND_Y);
+    if (!dk) return radius < BOARD_MAT_HALF_Z ? 0 : ground;
+    if (abs(x) <= BOARD_MAT_HALF_X && abs(z) <= BOARD_MAT_HALF_Z) return 0;
+    if (ArenaDk_OnPlatform(x, z)) return ground;
+    return ground + ARENA_DK_RISE;
+}
+
+static void draw_ring(int radius, int dk)
 {
     GsOT *middle = gGraphics_apOrderingTables[2];
     int middle_last = (1 << middle->length) - 1, i, j;
@@ -730,15 +826,17 @@ static void draw_ring(int radius, int ground_y)
     q.uv[0][1] = q.uv[1][1] = ATLAS_GLOW.v;
     q.uv[2][1] = q.uv[3][1] = (unsigned char)(ATLAS_GLOW.v + ATLAS_GLOW.h - 1);
     for (i = 0; i < RING_SEGMENTS; i++) {
-        int a = i * 4096 / RING_SEGMENTS, b = (i + 1) * 4096 / RING_SEGMENTS, depth = 0, ok = 1, outer, inner;
+        int a = i * 4096 / RING_SEGMENTS, b = (i + 1) * 4096 / RING_SEGMENTS, depth = 0, ok = 1, outer, inner, mid, y;
         Projected s[4];
         POLY_GT4 prim;
+        mid = (a + b) / 2;
+        y = ring_y(radius * rcos(mid) / 4096, radius * rsin(mid) / 4096, radius, dk) - 1;
         outer = radius + RING_WIDTH / 2;
         inner = radius > RING_WIDTH / 2 ? radius - RING_WIDTH / 2 : 0;
-        s[0] = project(outer * rcos(a) / 4096, ground_y - 1, outer * rsin(a) / 4096);
-        s[1] = project(outer * rcos(b) / 4096, ground_y - 1, outer * rsin(b) / 4096);
-        s[2] = project(inner * rcos(a) / 4096, ground_y - 1, inner * rsin(a) / 4096);
-        s[3] = project(inner * rcos(b) / 4096, ground_y - 1, inner * rsin(b) / 4096);
+        s[0] = project(outer * rcos(a) / 4096, y, outer * rsin(a) / 4096);
+        s[1] = project(outer * rcos(b) / 4096, y, outer * rsin(b) / 4096);
+        s[2] = project(inner * rcos(a) / 4096, y, inner * rsin(a) / 4096);
+        s[3] = project(inner * rcos(b) / 4096, y, inner * rsin(b) / 4096);
         for (j = 0; j < 4; j++) {
             ok = ok && s[j].ok && abs(s[j].sx - s[0].sx) < RING_MAX_PIXELS && abs(s[j].sy - s[0].sy) < RING_MAX_PIXELS;
             depth += s[j].depth;
@@ -789,19 +887,29 @@ static void draw_posts(int sign)
 }
 
 /* The scenery the field asks for (SCENERIES), -1 none: the "force" setting
- * stands in for the field (a scenery's look without its card), and the
- * "arena" setting off leaves the fields the arena stands for bare. */
+ * stands in for the field (a scenery's look without its card). The plain
+ * board has the stone arena for scenery, unless the Duelist Kingdom arena
+ * stands there instead or the "arena" setting is off. */
 static int wanted(void)
 {
     int force = tunable("force", -1), terrain = force >= 0 ? force : gDuel_bTerrain;
-    int scenery = terrain >= 0 && terrain < SCENERY_COUNT ? terrain : 0;
-    if (scenery == 0 && !tunable("arena", 1)) return -1;
-    return scenery;
+    int which = terrain >= 0 && terrain < SCENERY_COUNT ? terrain : 0;
+    if (which == 0 && (arena_dk() || !tunable("arena", 1))) return -1;
+    return which;
+}
+
+/* Whether the Duelist Kingdom arena stands: under every field that has a
+ * scenery, and under the plain board while the "arena" setting is on. */
+static int arena_wanted(void)
+{
+    int force = tunable("force", -1), terrain = force >= 0 ? force : gDuel_bTerrain;
+    int which = terrain >= 0 && terrain < SCENERY_COUNT ? terrain : 0;
+    return arena_dk() && (which != 0 || tunable("arena", 1));
 }
 
 void Terrain_Draw(void)
 {
-    int want = wanted(), frames = tunable("frames", 50), step, sign;
+    int want = wanted(), frames = tunable("frames", 50), step, sign, with_arena, with_scenery;
     unsigned gap = clock_frames - last_drawn;
 
     if (frames < 1) frames = 1;
@@ -822,12 +930,14 @@ void Terrain_Draw(void)
     drawn_before = 1;
     last_drawn = clock_frames;
 
-    if (shown < 0 || (level == 0 && !tunable("debug", 0)) || gModel_aSlots[2].is_active == 0 ||
-        gViewState_Current.orbit_angle >= tunable("pitch", 4096)) {
+    if (gModel_aSlots[2].is_active == 0 || gViewState_Current.orbit_angle >= tunable("pitch", 4096)) {
         return;
     }
-    if (!page_in_bank(BASE_PAGE, ATLAS_BASE) ||
-        !page_in_bank(SCENERIES[shown].page, SCENERIES[shown].atlas) || !build()) {
+    with_arena = arena_wanted() && page_in_bank(ARENA_DK_PAGE, ARENA_DK_ATLAS) &&
+                 build_arena(tunable("ground_y", GROUND_Y));
+    with_scenery = shown >= 0 && (level > 0 || tunable("debug", 0)) && page_in_bank(BASE_PAGE, ATLAS_BASE) &&
+                   page_in_bank(SCENERIES[shown].page, SCENERIES[shown].atlas) && build();
+    if (!with_arena && !with_scenery) {
         return;
     }
 
@@ -838,21 +948,24 @@ void Terrain_Draw(void)
     sign = front_sign();
     if (sign) {
         begin_frame();
-        if (level > 0) {
+        if (with_arena) {
+            sight(&arena);
+            draw_layer(&arena, sign);
+        }
+        if (with_scenery && level > 0) {
             sight(&scenery);
             draw_layer(&scenery, sign);
         }
         flush_ground();
-        if (level > 0 && level < FULL) {
-            int radius = level * RING_REACH / FULL;
-            draw_ring(radius, radius < BOARD_MAT_HALF_Z ? 0 : tunable("ground_y", GROUND_Y));
+        if (with_scenery && level > 0 && level < FULL) {
+            draw_ring(level * RING_REACH / FULL, arena_dk());
         }
         if (tunable("debug", 0)) draw_posts(sign);
     }
     SetGeomOffset(0, 0);
     if (said++ % 600 == 0) {
         say("drawing the %s, level %d, pitch %d: %d quads tried, %d unprojected, %d from behind, %d off screen; "
-            "%d objects and %d ground drawn, %d left out unseen\n", SCENERIES[shown].name, level,
-            gViewState_Current.orbit_angle, n_tried, n_unprojected, n_back, n_off, n_objects, n_ground, n_culled);
+            "%d objects and %d ground drawn, %d left out unseen, %d ground pieces lost\n", shown >= 0 ? SCENERIES[shown].name : "arena alone", level,
+            gViewState_Current.orbit_angle, n_tried, n_unprojected, n_back, n_off, n_objects, n_ground, n_culled, n_lost);
     }
 }
