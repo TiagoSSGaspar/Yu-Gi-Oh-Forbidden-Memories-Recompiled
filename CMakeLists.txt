@@ -885,15 +885,10 @@ if(BUILD_TESTING)
         target_link_libraries(memories_touch_pad_test PRIVATE m)
     endif()
     add_test(NAME pc_touch_pad COMMAND memories_touch_pad_test)
-    add_executable(memories_touch_art_test tests/pc/touch_art_test.c src/pc/platform/touch_pad_art.c
-        src/pc/platform/touch_pad_large_art.c src/pc/cards/disc_art.c)
-    target_include_directories(memories_touch_art_test PRIVATE src)
-    target_compile_definitions(memories_touch_art_test PRIVATE MEMORIES_PC)
-    if(NOT MSVC)
-        target_compile_options(memories_touch_art_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
-        target_link_libraries(memories_touch_art_test PRIVATE m)
-    endif()
-    add_test(NAME pc_touch_art COMMAND memories_touch_art_test)
+    # Upstream's tests/pc/touch_art_test.c checks upstream's button pictures
+    # (the disc's at 1x, touch_pad_large_art.c's drawn ones at 2x and up). The
+    # fork draws its own Game style in touch_pad_art.c, so that test is not
+    # built here.
     add_executable(memories_json_test tests/pc/json_test.c src/pc/mods/json.c)
     target_include_directories(memories_json_test PRIVATE src)
     if(NOT MSVC)

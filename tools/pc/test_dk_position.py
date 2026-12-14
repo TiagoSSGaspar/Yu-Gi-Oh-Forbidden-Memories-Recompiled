@@ -80,7 +80,7 @@ def hand_ids(game: Game) -> list[int | None]:
 
 
 def watch(game: Game, action) -> set[int]:
-    """Run `action`; the steps of the landing (D_8009B174 & 0xF in the
+    """Run `action`; the steps of the landing (gDuel_bSceneSubStep & 0xF in the
     position phase) seen on the way, one look after each VBlank step."""
     seen: set[int] = set()
     original = game.step
@@ -88,7 +88,7 @@ def watch(game: Game, action) -> set[int]:
     def step(vblanks: int = 1):
         stopped = original(vblanks)
         if game.phase() == DUEL_PHASES["position"]:
-            seen.add(game.u8("D_8009B174") & 0xF)
+            seen.add(game.u8("gDuel_bSceneSubStep") & 0xF)
         return stopped
 
     game.step = step
@@ -167,11 +167,11 @@ def main() -> None:
             game.press_until(lambda g: g.phase() != DUEL_PHASES["placement"], "cross", every=40, timeout=1200,
                              what="the zone")
             if stars:
-                # The game's star box (D_8009B174 & 0xF is 3) first; Cross answers it.
-                game.wait_until(lambda g: g.u8("D_8009B174") & 0xF == 3, 120, what="the star box")
+                # The game's star box (gDuel_bSceneSubStep & 0xF is 3) first; Cross answers it.
+                game.wait_until(lambda g: g.u8("gDuel_bSceneSubStep") & 0xF == 3, 120, what="the star box")
                 game.shot("star-box.png")
                 game.press("cross", hold=4, after=16)
-            game.wait_until(lambda g: g.u8("D_8009B174") & 0xF == 0xB, 120, what="the turn")
+            game.wait_until(lambda g: g.u8("gDuel_bSceneSubStep") & 0xF == 0xB, 120, what="the turn")
             game.shot("turn-attack.png")
             game.press("right", hold=4, after=16)
             game.shot("turn-defense.png")

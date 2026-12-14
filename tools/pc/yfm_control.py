@@ -814,14 +814,14 @@ class Game:
             # The star's box (step 3) comes first when the Guardian Stars are
             # on; with them off the card goes straight to its turn (step 0xB).
             self.wait_until(lambda g: g.phase() != position_phase or g.duel_over() or
-                            g.u8("D_8009B174") & 0xF in (3, 0xB), 240, what="the star's box or the turn")
-        if self.phase() == position_phase and self.u8("D_8009B174") & 0xF == 3:
+                            g.u8("gDuel_bSceneSubStep") & 0xF in (3, 0xB), 240, what="the star's box or the turn")
+        if self.phase() == position_phase and self.u8("gDuel_bSceneSubStep") & 0xF == 3:
             for _ in range(star):
                 self.press("down", hold=4, after=12)
             if position is not None:   # the box answered, the turn comes after it
                 self.press("cross", hold=4, after=16)
         if position is not None and self.phase() == position_phase:
-            self.wait_until(lambda g: g.phase() != position_phase or g.u8("D_8009B174") & 0xF == 0xB,
+            self.wait_until(lambda g: g.phase() != position_phase or g.u8("gDuel_bSceneSubStep") & 0xF == 0xB,
                             120, what="the card turned to its position")
             if self.phase() == position_phase and position != ("atk" if face_up else "def"):
                 self.press("right", hold=4, after=16)

@@ -82,7 +82,7 @@ HEADER = {
                    "downloads their pictures from YGOPRODeck. Not with 3D Monsters: the disc has no 3D models "
                    "of these monsters, so another monster's would stand for each.",
     "enabled": False,
-    "min_api": 32,
+    "min_api": 37,
     "conflicts": ["3d-monsters"],
 }
 HEADER_PT = {
