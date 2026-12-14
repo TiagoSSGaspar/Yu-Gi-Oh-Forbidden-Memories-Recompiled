@@ -274,6 +274,15 @@ static int arena_dk(void)
     return tunable("arena_model", 0) == 0;
 }
 
+static int page_in_bank(int page, const char *name);
+
+/* 1 when the Duelist Kingdom arena is chosen and its atlas is in the bank; without the atlas
+ * everything is as the stone choice draws it. */
+static int arena_dk_ready(void)
+{
+    return arena_dk() && page_in_bank(ARENA_DK_PAGE, ARENA_DK_ATLAS);
+}
+
 /* The Duelist Kingdom arena, built once for the ground's height. */
 static int build_arena(int ground)
 {
@@ -306,7 +315,7 @@ static int build_arena(int ground)
 
 static int build(void)
 {
-    int seed = tunable("seed", 1), ground = tunable("ground_y", GROUND_Y), dk = arena_dk();
+    int seed = tunable("seed", 1), ground = tunable("ground_y", GROUND_Y), dk = arena_dk_ready();
     int key;
     int turned = 0;
     if (dk) ground += ARENA_DK_RISE;   /* the scenery stands round the platform, at its foot */
@@ -710,7 +719,7 @@ static void emit_ground(const Layer *layer, const TerrainQuad *q, int sign, int 
         return;
     }
     made = make_prim(layer, q, sign, layer->page, &prim, &depth);
-    if (made > 0 && splits > 0 && too_wide(&prim)) {
+    if (made > 0 && splits > 0 && layer == &arena && too_wide(&prim)) {
         made = -1;   /* in four, as when a corner does not project */
     }
     if (made > 0) {
@@ -894,7 +903,7 @@ static int wanted(void)
 {
     int force = tunable("force", -1), terrain = force >= 0 ? force : gDuel_bTerrain;
     int which = terrain >= 0 && terrain < SCENERY_COUNT ? terrain : 0;
-    if (which == 0 && (arena_dk() || !tunable("arena", 1))) return -1;
+    if (which == 0 && (arena_dk_ready() || !tunable("arena", 1))) return -1;
     return which;
 }
 
@@ -904,7 +913,7 @@ static int arena_wanted(void)
 {
     int force = tunable("force", -1), terrain = force >= 0 ? force : gDuel_bTerrain;
     int which = terrain >= 0 && terrain < SCENERY_COUNT ? terrain : 0;
-    return arena_dk() && (which != 0 || tunable("arena", 1));
+    return arena_dk_ready() && (which != 0 || tunable("arena", 1));
 }
 
 void Terrain_Draw(void)
@@ -933,7 +942,7 @@ void Terrain_Draw(void)
     if (gModel_aSlots[2].is_active == 0 || gViewState_Current.orbit_angle >= tunable("pitch", 4096)) {
         return;
     }
-    with_arena = arena_wanted() && page_in_bank(ARENA_DK_PAGE, ARENA_DK_ATLAS) &&
+    with_arena = arena_wanted() &&
                  build_arena(tunable("ground_y", GROUND_Y));
     with_scenery = shown >= 0 && (level > 0 || tunable("debug", 0)) && page_in_bank(BASE_PAGE, ATLAS_BASE) &&
                    page_in_bank(SCENERIES[shown].page, SCENERIES[shown].atlas) && build();
@@ -958,7 +967,7 @@ void Terrain_Draw(void)
         }
         flush_ground();
         if (with_scenery && level > 0 && level < FULL) {
-            draw_ring(level * RING_REACH / FULL, arena_dk());
+            draw_ring(level * RING_REACH / FULL, arena_dk_ready());
         }
         if (tunable("debug", 0)) draw_posts(sign);
     }
