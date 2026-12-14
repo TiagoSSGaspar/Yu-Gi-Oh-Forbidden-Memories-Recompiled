@@ -1,0 +1,419 @@
+#!/usr/bin/env python3
+"""Convert the Duelist Kingdom arena (tools/pc/fields_3d_models/arena_dk/:
+an OBJ, its MTL and the PNGs it names) for the 3D Fields mod. Writes
+
+  mods/3d-fields/arena_dk_mesh.c   its faces as TerrainQuads with their
+                                   objects, the boxes the sceneries keep out
+                                   of, the projectors' flames, the life point
+                                   visors and the portrait's place
+                                   (arena_dk_mesh.h);
+  mods/3d-fields/textures/arena_dk.texels and .png
+                                   its atlas page, as fields_3d_atlas.py
+                                   writes the others.
+
+What the camera never sees is left out: the zone grid (under the mat), the
+player's pod and both duelists (the opponent's portrait stands in the red pod
+instead, terrain.c), the model's flames (cones stand in, arena_dk.c) and every
+face turned straight down. Model metres become world units at 26.5 a metre,
+turned half round z (world x = -x, y down from the platform's top, z kept), so
+nothing is mirrored and the player's end stays at -z. Two triangles that share
+an edge, lie in one plane and map their picture as one parallelogram become
+one quad; a triangle left alone is a quad whose p2 and p3 are one point.
+
+    python3 tools/pc/fields_3d_arena_model.py
+
+The same run makes the same bytes.
+"""
+import argparse
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fields_3d_paint import HD, SIDE, texels  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+MODEL = ROOT / "tools/pc/fields_3d_models/arena_dk/arena-duelo-ps1.obj"
+OUT_C = ROOT / "mods/3d-fields/arena_dk_mesh.c"
+OUT_TEXTURES = ROOT / "mods/3d-fields/textures"
+NAME = "arena_dk"
+
+UNITS = 26.5                  # world units a model metre
+TOP = 1.72                    # the platform's top, model metres
+MARGIN = 16                   # how far the sceneries keep from the arena, world units
+LIGHT = (-350, -850, -400)    # terrain_mesh.c's LIGHT_X, _Y, _Z: toward the light, y down
+LIGHT_LENGTH = 1002
+SHADE_FLOOR = 550
+GROUND, OBJECT, ON_GROUND, GLOW = 0, 1, 2, 3   # terrain_mesh.h's layers
+
+DROPPED = {"grid", "zone_spell", "zone_monster_blue", "zone_monster_red", "plate",
+           "pod_blue_dark", "pod_blue", "pod_blue_light", "lp_blue", "eye_green",
+           "pants_blue", "coat_blue", "shirt_blue", "hair_blue", "pants_red", "coat_red", "shirt_red", "hair_red",
+           "skin", "shoe", "gold", "flame_pink", "flame_orange", "flame_yellow", "flame_green"}
+BOTH_PODS = {"cream", "pupil", "console", "window", "tail_light", "head_light"}   # the blue pod's, at z < 0, go
+POD = {"pod_red_dark", "pod_red", "pod_red_light", "eye_amber", "lp_red"} | BOTH_PODS
+PROJECTOR = {"proj_base", "proj_post", "proj_ring", "proj_dish", "housing_red", "housing_blue"}
+STAIRS = {"stairs", "stairs_rail"}
+BODY = {"side", "base_dark"}     # the platform: ground
+DECKS = {"deck_blue", "deck_red"}  # lying on it: ground drawn after the body
+TRIM = {"trim"}
+FLAMES = ("flame_yellow", "flame_green", "flame_pink", "flame_orange")
+GROUPS = ("ground", "pod", "projector-x-z", "projector+x-z", "projector-x+z", "projector+x+z", "stairs",
+          "trim-x-z", "trim+x-z", "trim-x+z", "trim+x+z")
+PICTURES = {"side": "side", "console": "console", "lp_red": "visor"}   # model object: its atlas rectangle
+# Where the red duelist stood, chest to above the head, model metres: the portrait's place.
+PORTRAIT = {"x": 0.0, "z": 12.9, "half_width": 0.9, "from": 5.3, "to": 7.1}
+
+BACKGROUND = (11, 14, 18)     # the visor's own dark (arena-ps1-lp_red.png)
+LIT = (244, 248, 255)         # ...and its digits' white
+FRAME = (255, 179, 160)       # ...and its frame
+SEGMENTS = {0: "abcdef", 1: "bc", 2: "abged", 3: "abgcd", 4: "fgbc", 5: "afgcd", 6: "afgedc", 7: "abc",
+            8: "abcdefg", 9: "abcdfg"}
+LAYOUT = {"side": (0, 0, 256, 64), "console": (0, 64, 256, 128), "visor": (0, 224, 64, 32)}
+LAYOUT.update({f"digit{d}": (64 + 16 * d, 224, 16, 32) for d in range(10)})
+SWATCH_TOP, SWATCH = 192, 16  # one flat colour a 16 x 16 square, sixteen a row, from v 192
+
+
+def half_up(value):
+    return int(math.floor(value + 0.5))
+
+
+def sub(a, b):
+    return tuple(x - y for x, y in zip(a, b))
+
+
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def word(rgb):
+    r, g, b = (c >> 3 for c in rgb)
+    return r | g << 5 | b << 10
+
+
+def world(point):
+    x, y, z = point
+    return (half_up(-x * UNITS), half_up((TOP - y) * UNITS), half_up(z * UNITS))
+
+
+def inset(rect):
+    u, v, w, h = rect
+    return (u + 2, v + 2, w - 4, h - 4)
+
+
+def side_of(value):
+    return "+" if value > 0 else "-"
+
+
+def shade_of(normal):
+    """terrain_mesh.c's shade_of, on an outward normal."""
+    length = math.isqrt(dot(normal, normal))
+    if length == 0:
+        return 128
+    facing = max(dot(normal, LIGHT) * 1000 // (length * LIGHT_LENGTH), 0)
+    return 128 * (SHADE_FLOOR + (1000 - SHADE_FLOOR) * facing // 1000) // 1000
+
+
+def read_model(path):
+    vertices, uvs, faces, current = [], [], [], None
+    for line in path.read_text().splitlines():
+        part = line.split()
+        if not part:
+            continue
+        if part[0] == "v":
+            vertices.append(tuple(float(n) for n in part[1:4]))
+        elif part[0] == "vt":
+            uvs.append(tuple(float(n) for n in part[1:3]))
+        elif part[0] == "o":
+            current = part[1]
+        elif part[0] == "f":
+            corners = []
+            for token in part[1:]:
+                index = token.split("/")
+                corners.append((int(index[0]) - 1, int(index[1]) - 1 if len(index) > 1 and index[1] else None))
+            if len(corners) != 3:
+                raise SystemExit(f"fields_3d_arena_model: a face of {current} has {len(corners)} corners")
+            faces.append((current, corners))
+    return vertices, uvs, faces
+
+
+def read_materials(path):
+    materials, current = {}, None
+    for line in path.read_text().splitlines():
+        part = line.split()
+        if not part:
+            continue
+        if part[0] == "newmtl":
+            current = materials.setdefault(part[1], {"kd": (1.0, 1.0, 1.0), "map": None})
+        elif part[0] == "Kd":
+            current["kd"] = tuple(float(n) for n in part[1:4])
+        elif part[0] == "map_Kd":
+            current["map"] = part[1]
+    return materials
+
+
+def group_of(name, x, z):
+    """The group a face of model object `name` centred at world x, z goes in, None to leave it out."""
+    if name in DROPPED or (name in BOTH_PODS and z < 0):
+        return None
+    if name in BODY or name in DECKS:
+        return "ground"
+    if name in POD:
+        return "pod"
+    if name in PROJECTOR:
+        return f"projector{side_of(x)}x{side_of(z)}z"
+    if name in STAIRS:
+        return "stairs"
+    if name in TRIM:
+        return f"trim{side_of(x)}x{side_of(z)}z"
+    raise SystemExit(f"fields_3d_arena_model: no rule for the model's {name}")
+
+
+def affine(a, b, c, d):
+    """Whether one affine map takes the corners a b c d (point, uv) to their
+    texture coordinates: then the quad, split along its other diagonal,
+    shows what the two triangles did."""
+    n = cross(sub(b[0], a[0]), sub(c[0], a[0]))
+    drop = max(range(3), key=lambda k: abs(n[k]))
+    i, j = [k for k in range(3) if k != drop]
+    e1 = (b[0][i] - a[0][i], b[0][j] - a[0][j])
+    e2 = (c[0][i] - a[0][i], c[0][j] - a[0][j])
+    f = (d[0][i] - a[0][i], d[0][j] - a[0][j])
+    det = e1[0] * e2[1] - e1[1] * e2[0]
+    if det == 0:
+        return False
+    s = (f[0] * e2[1] - f[1] * e2[0]) / det
+    t = (e1[0] * f[1] - e1[1] * f[0]) / det
+    return all(abs(a[1][k] + s * (b[1][k] - a[1][k]) + t * (c[1][k] - a[1][k]) - d[1][k]) <= 1.0 for k in range(2))
+
+
+def pair(t1, t2):
+    """The quad (a b c d, turning as the triangles do) two triangles make, or None."""
+    if (t1["group"], t1["name"], t1["shade"], t1["layer"]) != (t2["group"], t2["name"], t2["shade"], t2["layer"]):
+        return None
+    k1, k2 = list(zip(t1["points"], t1["uv"])), list(zip(t2["points"], t2["uv"]))
+    shared = [k for k in k1 if k in k2]
+    if len(shared) != 2:
+        return None
+    for turn in range(3):                 # t1 turned so its shared edge runs c -> a
+        a, b, c = k1[turn:] + k1[:turn]
+        if a in shared and c in shared:
+            break
+    d = next(k for k in k2 if k not in shared)
+    if k2[(k2.index(a) + 1) % 3] != c:    # t2 runs it a -> c, the same way round
+        return None
+    n1, n2 = t1["normal"], t2["normal"]
+    if dot(n1, n2) <= 0 or dot(cross(n1, n2), cross(n1, n2)) * 10000 > dot(n1, n1) * dot(n2, n2):
+        return None
+    quad = [a, b, c, d]
+    for k in range(4):                    # convex: every corner turns with the normal
+        p, q, r = quad[k][0], quad[(k + 1) % 4][0], quad[(k + 2) % 4][0]
+        if dot(cross(sub(q, p), sub(r, q)), n1) <= 0:
+            return None
+    return quad if affine(a, b, c, d) else None
+
+
+def panel(cx, cz, half, top, bottom, right, shade):
+    """An ArenaDkPanel: centre cx, cz, `half` along `right` (x, z) each way, top to bottom."""
+    rx, rz = right
+    return {"points": [(cx - rx * half, top, cz - rz * half), (cx + rx * half, top, cz + rz * half),
+                       (cx - rx * half, bottom, cz - rz * half), (cx + rx * half, bottom, cz + rz * half)],
+            "shade": shade}
+
+
+def visor_picture():
+    image = Image.new("RGB", (64 * HD, 32 * HD), BACKGROUND)
+    ImageDraw.Draw(image).rectangle((8, 8, 64 * HD - 9, 32 * HD - 9), outline=FRAME, width=4)
+    return image
+
+
+def digit_picture(d):
+    image = Image.new("RGB", (16 * HD, 32 * HD), BACKGROUND)
+    draw = ImageDraw.Draw(image)
+    left, right, top, middle, bottom, t = 10, 53, 10, 63, 117, 9
+    bars = {"a": (left, top, right, top + t), "g": (left, middle - t // 2, right, middle + t // 2),
+            "d": (left, bottom - t, right, bottom), "f": (left, top, left + t, middle),
+            "b": (right - t, top, right, middle), "e": (left, middle, left + t, bottom),
+            "c": (right - t, middle, right, bottom)}
+    for segment in SEGMENTS[d]:
+        draw.rectangle(bars[segment], fill=LIT)
+    return image
+
+
+def page_picture(folder, materials, rects):
+    big = np.full((SIDE * HD, SIDE * HD, 3), 12, np.uint8)
+
+    def put(name, picture):
+        u, v, w, h = rects[name]
+        big[v * HD:(v + h) * HD, u * HD:(u + w) * HD] = np.asarray(
+            picture.convert("RGB").resize((w * HD, h * HD), Image.LANCZOS))
+
+    for name in ("side", "console"):
+        with Image.open(folder / materials[name]["map"]) as picture:
+            put(name, picture)
+    put("visor", visor_picture())
+    for d in range(10):
+        put(f"digit{d}", digit_picture(d))
+    for name in rects:
+        if name not in LAYOUT:
+            put(name, Image.new("RGB", (SWATCH, SWATCH), tuple(half_up(c * 255) for c in materials[name]["kd"])))
+    return big
+
+
+def convert(model=MODEL):
+    vertices, uvs, faces = read_model(model)
+    materials = read_materials(model.with_suffix(".mtl"))
+    flat = sorted({name for name, _ in faces if name not in DROPPED and name not in PICTURES} | set(FLAMES))
+    if len(flat) > 32:
+        raise SystemExit(f"fields_3d_arena_model: {len(flat)} flat colours, room for 32")
+    rects = dict(LAYOUT)
+    for i, name in enumerate(flat):
+        rects[name] = (SWATCH * (i % 16), SWATCH_TOP + SWATCH * (i // 16), SWATCH, SWATCH)
+
+    triangles = []
+    for name, corners in faces:
+        model_points = [vertices[v] for v, _ in corners]
+        x = -sum(p[0] for p in model_points) / 3
+        z = sum(p[2] for p in model_points) / 3
+        group = group_of(name, x, z)
+        if group is None:
+            continue
+        points = [world(p) for p in model_points]
+        normal = cross(sub(points[1], points[0]), sub(points[2], points[0]))   # outward
+        if normal == (0, 0, 0) or (normal[1] > 0 and normal[1] * normal[1] * 100 > dot(normal, normal) * 98):
+            continue
+        rect = inset(rects[PICTURES.get(name, name)])
+        if name in PICTURES:
+            uv = [(rect[0] + half_up(uvs[t][0] * (rect[2] - 1)), rect[1] + half_up((1 - uvs[t][1]) * (rect[3] - 1)))
+                  for _, t in corners]
+        else:
+            uv = [(rect[0] + rect[2] // 2, rect[1] + rect[3] // 2)] * 3
+        layer = GROUND if name in BODY else ON_GROUND if name in DECKS else OBJECT
+        triangles.append({"name": name, "group": group, "layer": layer, "points": points, "uv": uv,
+                          "normal": normal, "shade": shade_of(normal)})
+
+    quads, i = [], 0
+    while i < len(triangles):
+        t1 = triangles[i]
+        merged = pair(t1, triangles[i + 1]) if i + 1 < len(triangles) else None
+        if merged:
+            a, b, c, d = merged
+            corners, i = [a, d, b, c], i + 2   # p0 p1 one edge, p2 p3 the other: cross(p1 - p0, p2 - p0) inward
+        else:
+            a, b, c = zip(t1["points"], t1["uv"])
+            corners, i = [a, c, b, b], i + 1   # a triangle: p2 = p3
+        quads.append({"name": t1["name"], "group": GROUPS.index(t1["group"]), "layer": t1["layer"],
+                      "shade": t1["shade"], "points": [p for p, _ in corners], "uv": [t for _, t in corners]})
+    quads.sort(key=lambda q: q["group"])   # stable: the model's order within an object
+
+    groups, first = [], 0
+    for g, name in enumerate(GROUPS):
+        members = [q for q in quads if q["group"] == g]
+        if not members:
+            raise SystemExit(f"fields_3d_arena_model: nothing in {name}")
+        xs = [p[0] for q in members for p in q["points"]]
+        zs = [p[2] for q in members for p in q["points"]]
+        box = (min(xs), min(zs), max(xs), max(zs))
+        ox, oz = (0, 0) if g == 0 else ((box[0] + box[2]) // 2, (box[1] + box[3]) // 2)
+        groups.append({"name": name, "first": first, "count": len(members), "ox": ox, "oz": oz, "box": box})
+        first += len(members)
+
+    ground = [p for q in quads if q["group"] == 0 for p in q["points"]]
+    half_x, half_z = max(abs(p[0]) for p in ground), max(abs(p[2]) for p in ground)
+    rise = max(p[1] for p in ground)
+
+    flames = []
+    for name in FLAMES:
+        points = [world(vertices[v]) for face, corners in faces if face == name for v, _ in corners]
+        xs, ys, zs = zip(*points)
+        flames.append({"name": name, "x": (min(xs) + max(xs)) // 2, "z": (min(zs) + max(zs)) // 2,
+                       "radius": (max(xs) - min(xs)) // 2, "y_bottom": max(ys), "y_top": min(ys),
+                       "texture": inset(rects[name])})
+
+    keep_out = [(-half_x - MARGIN, -half_z - MARGIN, half_x + MARGIN, half_z + MARGIN)]
+    for group in groups[1:]:
+        x0, z0, x1, z1 = group["box"]
+        for flame in flames:
+            if x0 <= flame["x"] <= x1 and z0 <= flame["z"] <= z1:
+                x0, z0 = min(x0, flame["x"] - flame["radius"]), min(z0, flame["z"] - flame["radius"])
+                x1, z1 = max(x1, flame["x"] + flame["radius"]), max(z1, flame["z"] + flame["radius"])
+        if -half_x <= x0 and x1 <= half_x and -half_z <= z0 and z1 <= half_z:
+            continue
+        keep_out.append((x0 - MARGIN, z0 - MARGIN, x1 + MARGIN, z1 + MARGIN))
+
+    visors = []
+    for sign in (1, -1):   # outward +x, then -x: right as seen from in front is +z, then -z
+        members = [q for q in quads if q["name"] == "lp_red" and (q["points"][0][0] > 0) == (sign > 0)]
+        xs, ys, zs = zip(*[p for q in members for p in q["points"]])
+        outer = max(xs) if sign > 0 else min(xs)   # the visor's outside face, where the digits go
+        visors.append(panel(outer, (min(zs) + max(zs)) // 2, (max(zs) - min(zs)) // 2, min(ys), max(ys),
+                            (0, sign), shade_of((sign, 0, 0))))
+    portrait = panel(half_up(-PORTRAIT["x"] * UNITS), half_up(PORTRAIT["z"] * UNITS),
+                     half_up(PORTRAIT["half_width"] * UNITS), half_up((TOP - PORTRAIT["to"]) * UNITS),
+                     half_up((TOP - PORTRAIT["from"]) * UNITS), (1, 0), 128)
+
+    page = page_picture(model.parent, materials, rects)
+    return {"quads": quads, "groups": groups, "keep_out": keep_out, "flames": flames, "visors": visors,
+            "portrait": portrait, "half_x": half_x, "half_z": half_z, "rise": rise, "rects": rects,
+            "page": page, "words": texels(page, rects, FLAMES)}
+
+
+def panel_c(p):
+    return "{{%s}, %d}" % (", ".join("{%d, %d, %d}" % q for q in p["points"]), p["shade"])
+
+
+def c_source(result):
+    out = ["/* Made by tools/pc/fields_3d_arena_model.py from tools/pc/fields_3d_models/arena_dk: do not edit. */",
+           '#include "arena_dk_mesh.h"', "", "const TerrainQuad ARENA_DK_FACES[] = {"]
+    for q in result["quads"]:
+        points = ", ".join("{%d, %d, %d}" % p for p in q["points"])
+        uv = ", ".join("{%d, %d}" % t for t in q["uv"])
+        s = q["shade"]
+        out.append("    {{%s}, {%d, %d, %d, %d}, {%s}, %d, 1, %d}," % (points, s, s, s, s, uv, q["layer"], q["group"]))
+    out += ["};", "const int ARENA_DK_FACE_COUNT = %d;" % len(result["quads"]), "",
+            "const ArenaDkGroup ARENA_DK_GROUPS[] = {"]
+    out += ["    {%d, %d, %d, %d}, /* %s */" % (g["first"], g["count"], g["ox"], g["oz"], g["name"])
+            for g in result["groups"]]
+    out += ["};", "const int ARENA_DK_GROUP_COUNT = %d;" % len(result["groups"]), "",
+            "const ArenaDkBox ARENA_DK_KEEP_OUT[] = {"]
+    out += ["    {%d, %d, %d, %d}," % box for box in result["keep_out"]]
+    out += ["};", "const int ARENA_DK_KEEP_OUT_COUNT = %d;" % len(result["keep_out"]), "",
+            "const ArenaDkFlame ARENA_DK_FLAMES[ARENA_DK_FLAME_COUNT] = {"]
+    out += ["    {%d, %d, %d, %d, %d, {%d, %d, %d, %d}}, /* %s */" % (f["x"], f["z"], f["radius"], f["y_bottom"],
+                                                                     f["y_top"], *f["texture"], f["name"])
+            for f in result["flames"]]
+    out += ["};", "", "const ArenaDkPanel ARENA_DK_VISORS[2] = {"]
+    out += ["    %s," % panel_c(p) for p in result["visors"]]
+    out += ["};", "const ArenaDkPanel ARENA_DK_PORTRAIT = %s;" % panel_c(result["portrait"]), ""]
+    return "\n".join(out)
+
+
+def write(result, c_path, textures):
+    textures.mkdir(parents=True, exist_ok=True)
+    c_path.write_text(c_source(result))
+    (textures / f"{NAME}.texels").write_bytes(result["words"].tobytes())
+    Image.fromarray(result["page"], "RGB").save(textures / f"{NAME}.png", optimize=True)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--model", type=Path, default=MODEL)
+    parser.add_argument("--c", type=Path, default=OUT_C)
+    parser.add_argument("--textures", type=Path, default=OUT_TEXTURES)
+    options = parser.parse_args(argv)
+    result = convert(options.model)
+    write(result, options.c, options.textures)
+    print(f"fields_3d_arena_model: {len(result['quads'])} faces, {len(result['groups'])} groups, "
+          f"{len(result['keep_out'])} boxes kept clear; platform {result['half_x']} x {result['half_z']}, "
+          f"rise {result['rise']}")
+
+
+if __name__ == "__main__":
+    main()
