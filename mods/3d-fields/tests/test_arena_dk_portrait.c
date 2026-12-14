@@ -9,16 +9,28 @@ int main(void)
 {
     static unsigned char record[ARENA_DK_PORTRAIT_BYTES];
     static unsigned short texels[ARENA_DK_PORTRAIT_SIDE * ARENA_DK_PORTRAIT_SIDE];
-    int sector, offset, i;
+    int sector, offset, sectors, id, i;
 
     /* Free Duel's bank at WA_MRG.MRG 0xF55000, 0x980 bytes a duelist id. */
-    ArenaDkPortrait_Locate(0, &sector, &offset);
+    sectors = ArenaDkPortrait_Locate(0, &sector, &offset);
     CHECK(sector == 0x1EAA && offset == 0);
-    ArenaDkPortrait_Locate(1, &sector, &offset);
+    CHECK(sectors == 2);
+    sectors = ArenaDkPortrait_Locate(1, &sector, &offset);
     CHECK(sector == 0x1EAB && offset == 0x180);
-    ArenaDkPortrait_Locate(39, &sector, &offset);
+    CHECK(sectors == 2);
+    sectors = ArenaDkPortrait_Locate(5, &sector, &offset);
+    CHECK(offset == 0x780);
+    CHECK(sectors == 3);
+    sectors = ArenaDkPortrait_Locate(39, &sector, &offset);
     CHECK(sector == 0x1ED8 && offset == 0x280);
-    CHECK(offset + ARENA_DK_PORTRAIT_BYTES <= 2 * 2048);   /* two sectors always hold a record */
+    CHECK(sectors == 2);
+    for (id = 0; id <= 39; id++) {
+        sectors = ArenaDkPortrait_Locate(id, &sector, &offset);
+        CHECK(offset >= 0 && offset < 2048);
+        CHECK(sectors == (offset + ARENA_DK_PORTRAIT_BYTES + 2047) / 2048);
+        CHECK(sectors <= ARENA_DK_PORTRAIT_MAX_SECTORS);
+        CHECK(offset + ARENA_DK_PORTRAIT_BYTES <= sectors * 2048);
+    }
 
     for (i = 0; i < 48 * 48; i++) record[i] = (unsigned char)(i % 64);
     for (i = 0; i < 64; i++) {

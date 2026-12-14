@@ -7,12 +7,15 @@
 #define ARENA_DK_PORTRAIT_SIDE 48
 #define ARENA_DK_PORTRAIT_BYTES 0x980
 #define ARENA_DK_PORTRAIT_BANK 0xF55000
+#define ARENA_DK_PORTRAIT_MAX_SECTORS 3  /* the most sectors a record spans */
 
 /* Where duelist `duelist`'s record starts: its sector within WA_MRG.MRG and
- * its offset in it. Two sectors from there hold the whole record. */
-void ArenaDkPortrait_Locate(int duelist, int *sector, int *offset);
+ * its offset in that sector. Returns how many sectors from there hold the
+ * whole record: 2, or 3 when it starts late in a sector (duelist 5 at 0x780). */
+int ArenaDkPortrait_Locate(int duelist, int *sector, int *offset);
 /* The record's picture as 48 x 48 16-bit texels, rows top to bottom, each its
- * palette colour as the game's own CLUT gives it (0 stays transparent). */
+ * palette colour as the game's CLUT gives it (a colour the CLUT holds as 0 is
+ * transparent to the GPU). */
 void ArenaDkPortrait_Convert(const unsigned char *record, unsigned short *texels);
 
 #endif
