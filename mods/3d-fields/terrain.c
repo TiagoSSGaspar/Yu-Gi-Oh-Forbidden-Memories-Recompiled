@@ -193,6 +193,7 @@ void Terrain_Tick(void)
 static u16 portrait[ARENA_DK_PORTRAIT_SIDE * ARENA_DK_PORTRAIT_SIDE];
 static int portrait_of = -1;   /* the duelist (its base) read into it, -1 none */
 static int portrait_state;     /* 1 read, -1 not to be had */
+static int portrait_dirty;     /* 1: the portrait is to be copied into its page */
 static int wa_start = -2;      /* WA_MRG.MRG's first sector, -2 not looked up */
 
 void Terrain_Reset(void)
@@ -201,6 +202,7 @@ void Terrain_Reset(void)
     shown = -1;
     drawn_before = 0;
     portrait_of = -1;
+    portrait_dirty = 1;
 }
 
 static int isqrt(int v)
@@ -943,15 +945,19 @@ static int portrait_ready(void)
         if (wa_start >= 0 && host->disc_read(host, wa_start + sector, sectors, record) == sectors) {
             ArenaDkPortrait_Convert(record + offset, portrait);
             portrait_state = 1;
+            portrait_dirty = 1;
         }
-        say(portrait_state > 0 ? "the portrait of duelist %d read\n" : "the portrait of duelist %d could not be read\n",
-            duelist);
+        say(portrait_state > 0 ? "the portrait of duelist %d read (%d sectors)\n" : "the portrait of duelist %d could not be read (%d sectors)\n",
+            duelist, sectors);
     }
     if (portrait_state < 0 || !(bank = SoftGpu_Bank(BANK))) return 0;
     bank += (size_t)PAGE_Y(ARENA_DK_PORTRAIT_PAGE) * SOFT_GPU_WIDTH + (size_t)PAGE_X(ARENA_DK_PORTRAIT_PAGE);
-    if (bank[0] != portrait[0] ||
+    if (portrait_dirty || bank[0] != portrait[0] ||
+        bank[(ARENA_DK_PORTRAIT_SIDE / 2) * SOFT_GPU_WIDTH + ARENA_DK_PORTRAIT_SIDE / 2] !=
+            portrait[(ARENA_DK_PORTRAIT_SIDE / 2) * ARENA_DK_PORTRAIT_SIDE + ARENA_DK_PORTRAIT_SIDE / 2] ||
         bank[(ARENA_DK_PORTRAIT_SIDE - 1) * SOFT_GPU_WIDTH + ARENA_DK_PORTRAIT_SIDE - 1] !=
             portrait[ARENA_DK_PORTRAIT_SIDE * ARENA_DK_PORTRAIT_SIDE - 1]) {
+        portrait_dirty = 0;
         for (row = 0; row < ARENA_DK_PORTRAIT_SIDE; row++) {
             memcpy(bank + (size_t)row * SOFT_GPU_WIDTH, portrait + row * ARENA_DK_PORTRAIT_SIDE,
                    ARENA_DK_PORTRAIT_SIDE * 2);
