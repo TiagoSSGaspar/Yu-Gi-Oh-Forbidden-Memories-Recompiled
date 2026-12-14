@@ -3442,7 +3442,7 @@ a range with a meaningful limit, so it now wraps around instead, the same way
 ## 3D Fields
 
 `mods/3d-fields` stands the duel board in a 3D scenery for the field in play
-(`gDuel_bTerrain`). The plain board (Normal) stands in a stone arena. The arena
+(`gDuel_bTerrain`). By default every field stands on the Duelist Kingdom's duel platform (`arena_dk.c`), with the scenery round it; the `arena_model` setting brings back the stone arena, which stands only under the plain board. The arena
 also stands in for a field that has no scenery of its own, such as one a mod adds.
 It hooks `Duel_DrawFieldCards` and, after the original, projects its quads with the
 board's own camera (`GsSetRefView2` on the duel's view, the board's light matrix,
@@ -3473,6 +3473,25 @@ platform and at every internal scale.
     swing goes by.
   * The ground sits `GROUND_Y` (64) below the mat's top, where the mat's own walls
     end.
+* The Duelist Kingdom arena is a model the fork's maintainer made
+  (`tools/pc/fields_3d_models/arena_dk/`), turned once into
+  `arena_dk_mesh.c` and atlas page 6 by `tools/pc/fields_3d_arena_model.py`
+  (its test: `tools/pc/test_fields_3d_arena_model.py`).
+  * Model metres become world units at 26.5 a metre, turned half round z.
+    The platform's top is the old ground (`GROUND_Y`); the scenery stands
+    `ARENA_DK_RISE` (46) lower, at its foot.
+  * Left out: the zone grid, the player's pod, both duelists, the model's
+    flames and every face turned down. Triangles making a flat quad are
+    merged, and a lone triangle is a quad with p2 = p3.
+  * The arena is a second layer drawn with the scenery's camera, always
+    whole. Its ground goes after the scenery's, its decks after its body.
+  * `ArenaDk_Clear` takes out of any scenery the objects that would stand on
+    the platform, the projectors or the stairs, unless they stand wholly on
+    the mat.
+  * The red pod shows the opponent's portrait, read from Free Duel's bank
+    in `WA_MRG.MRG` into page 7, and its visors the life points the game's
+    panel shows. The flames are additive cones breathing by
+    `gMain_dwFrameCounter`, so a loaded state draws the same frame.
 * The textures are atlas pages of 256x256 texels in soft GPU bank 20, eight places,
   each with a 1024x1024 picture for internal scales above 1x.
   * Page 0, `textures/base.*` (`atlas.h`), holds the Forest's, the arena's and the
@@ -3490,6 +3509,7 @@ platform and at every internal scale.
 
 | Setting | Effect |
 |---|---|
+| `arena_model` | Duelist Kingdom (default) or Stone |
 | `arena` | the stone arena for the plain board and fields without a scenery (default on) |
 | `frames` | how long a rise or a sinking takes (default 50) |
 | `seed` | which trees, stones and pillars |
@@ -3503,7 +3523,7 @@ Hidden settings, set through the environment:
 
 `python3 tools/pc/test_fields_3d.py` builds and runs every host test in
 `mods/3d-fields/tests`, and checks every atlas page against its header and its
-committed files.
+committed files. `python3 tools/pc/test_fields_3d_arena_model.py` checks the converted arena against its model and header.
 
 To add a scenery:
 
