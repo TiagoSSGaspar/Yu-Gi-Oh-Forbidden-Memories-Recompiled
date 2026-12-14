@@ -41,6 +41,52 @@ void TerrainMesh_EndObject(TerrainMesh *mesh)
     mesh->current = 0;
 }
 
+int TerrainMesh_Add(TerrainMesh *mesh, const TerrainQuad *quad)
+{
+    if (mesh->count >= mesh->capacity) {
+        return 0;
+    }
+    mesh->quads[mesh->count] = *quad;
+    mesh->quads[mesh->count].object = (unsigned short)mesh->current;
+    mesh->count++;
+    return 1;
+}
+
+int TerrainMesh_Drop(TerrainMesh *mesh, int (*keep)(const TerrainBox *box, void *context), void *context)
+{
+    TerrainBox box[TERRAIN_MAX_OBJECTS + 1];
+    unsigned char gone[TERRAIN_MAX_OBJECTS + 1];
+    int i, j, k, kept = 0, dropped = 0;
+    for (k = 0; k <= mesh->objects; k++) {
+        box[k].x0 = box[k].z0 = 32767;
+        box[k].x1 = box[k].z1 = -32768;
+        gone[k] = 0;
+    }
+    for (i = 0; i < mesh->count; i++) {
+        const TerrainQuad *q = &mesh->quads[i];
+        TerrainBox *b = &box[q->object];
+        for (j = 0; j < 4; j++) {
+            if (q->p[j].x < b->x0) b->x0 = q->p[j].x;
+            if (q->p[j].x > b->x1) b->x1 = q->p[j].x;
+            if (q->p[j].z < b->z0) b->z0 = q->p[j].z;
+            if (q->p[j].z > b->z1) b->z1 = q->p[j].z;
+        }
+    }
+    for (k = 1; k <= mesh->objects; k++) {
+        if (box[k].x0 <= box[k].x1 && !keep(&box[k], context)) {
+            gone[k] = 1;
+            dropped++;
+        }
+    }
+    for (i = 0; i < mesh->count; i++) {
+        if (!gone[mesh->quads[i].object]) {
+            mesh->quads[kept++] = mesh->quads[i];
+        }
+    }
+    mesh->count = kept;
+    return dropped;
+}
+
 int TerrainMesh_TurnAround(TerrainMesh *mesh, int from_z, int shift, int room)
 {
     int quads[TERRAIN_MAX_OBJECTS + 1];

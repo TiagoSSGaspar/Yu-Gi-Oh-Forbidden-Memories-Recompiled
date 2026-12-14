@@ -56,6 +56,12 @@ static int uv_inside(const TerrainQuad *q, TerrainTexture t)
     return 1;
 }
 
+static int keep_left_of_500(const TerrainBox *box, void *context)
+{
+    (void)context;
+    return box->x1 < 500;
+}
+
 int main(void)
 {
     static TerrainQuad storage[1024];
@@ -200,6 +206,32 @@ int main(void)
     CHECK(TerrainMesh_Random(&state) == first);
     for (i = 0; i < 1000; i++) {
         CHECK(TerrainMesh_Random(&state) != 0);
+    }
+
+    {
+        /* Add: a quad joins the current object. Drop: whole objects the
+         * test refuses go, the ground and the rest stay, in order. */
+        static TerrainQuad store[64];
+        TerrainMesh m;
+        TerrainQuad q;
+        int dropped, k;
+        TerrainMesh_Init(&m, store, 64);
+        CHECK(TerrainMesh_Ground(&m, -100, -100, 100, 100, 64, 100, (TerrainTexture){0, 0, 8, 8}, 0, 0) == 4);
+        CHECK(TerrainMesh_BeginObject(&m, 0, 300) == 1);
+        CHECK(TerrainMesh_Prism(&m, 0, 300, 3, 10, 0, 64, 0, 0, (TerrainTexture){0, 0, 8, 8}, 0) == 3);
+        CHECK(TerrainMesh_BeginObject(&m, 600, 0) == 2);
+        q = m.quads[4];
+        CHECK(TerrainMesh_Add(&m, &q) == 1);
+        CHECK(m.quads[m.count - 1].object == 2);
+        for (k = 0; k < 4; k++) m.quads[m.count - 1].p[k].x = (short)(m.quads[m.count - 1].p[k].x + 600);
+        TerrainMesh_EndObject(&m);
+        dropped = TerrainMesh_Drop(&m, keep_left_of_500, NULL);
+        CHECK(dropped == 1);
+        CHECK(m.count == 7);
+        for (k = 0; k < m.count; k++) CHECK(m.quads[k].object != 2);
+        CHECK(m.quads[4].object == 1);
+        m.capacity = m.count;
+        CHECK(TerrainMesh_Add(&m, &q) == 0);
     }
 
     printf("%d failures\n", failures);

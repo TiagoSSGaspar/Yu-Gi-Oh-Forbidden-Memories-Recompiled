@@ -8,6 +8,8 @@
 
 #define TERRAIN_GROUND 0  /* drawn behind everything: ordering table 3's last entry */
 #define TERRAIN_OBJECT 1  /* sorted by distance with the cards: ordering table 2 */
+#define TERRAIN_ON_GROUND 2  /* ground lying on other ground (the arena's decks): drawn after all of it */
+#define TERRAIN_GLOW 3       /* an object added to what is under it (the projectors' flames) */
 
 #define TERRAIN_MAX_OBJECTS 256
 
@@ -23,7 +25,7 @@ typedef struct {
     TerrainPoint p[4];
     unsigned char shade[4];  /* 128 shows the texture as it is */
     unsigned char uv[4][2];
-    unsigned char layer;     /* TERRAIN_GROUND or TERRAIN_OBJECT */
+    unsigned char layer;     /* TERRAIN_GROUND, TERRAIN_OBJECT, TERRAIN_ON_GROUND or TERRAIN_GLOW */
     unsigned char cull;      /* 1: not drawn from behind */
     unsigned short object;   /* the object it belongs to, 0 for the ground */
 } TerrainQuad;
@@ -66,6 +68,17 @@ int TerrainMesh_Prism(TerrainMesh *mesh, int x, int z, int sides, int r_bottom, 
  * middle line (smallest |x|) first, each whole or not at all, while `room`
  * quads and the mesh's capacity last. Returns the number of quads added. */
 int TerrainMesh_TurnAround(TerrainMesh *mesh, int from_z, int shift, int room);
+/* An object's extent on the ground, inclusive. */
+typedef struct {
+    short x0, z0, x1, z1;
+} TerrainBox;
+
+/* A copy of `quad` joins the mesh, as part of the current object. Returns 1,
+ * or 0 when the mesh is full. */
+int TerrainMesh_Add(TerrainMesh *mesh, const TerrainQuad *quad);
+/* Takes out every object (never the ground) whose extent `keep` refuses,
+ * keeping the other quads in their order. Returns the objects taken out. */
+int TerrainMesh_Drop(TerrainMesh *mesh, int (*keep)(const TerrainBox *box, void *context), void *context);
 /* A xorshift32 step: the next number of a sequence that starts at *state
  * (never 0). */
 unsigned TerrainMesh_Random(unsigned *state);
