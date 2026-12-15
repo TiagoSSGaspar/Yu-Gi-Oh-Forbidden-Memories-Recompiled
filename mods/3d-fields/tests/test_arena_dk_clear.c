@@ -1,5 +1,5 @@
-/* Host test of ArenaDk_Clear on every scenery: what is left either stands
- * wholly on the mat or touches no box the arena keeps clear. */
+/* Host test of ArenaDk_Clear on every scenery: what is left touches no box
+ * the arena keeps clear (the mat does not exist in that mode). */
 #include "arena_dk.h"
 #include "forest.h"
 #include "mountain.h"
@@ -34,7 +34,7 @@ int main(void)
         for (seed = 1; seed <= 3; seed++) {
             int dropped, left = 0;
             TerrainMesh_Init(&mesh, quads, 1024);
-            CHECK(BUILDS[s](&mesh, (unsigned)seed, 64 + ARENA_DK_RISE) > 0);
+            CHECK(BUILDS[s](&mesh, (unsigned)seed, ARENA_DK_RISE) > 0);
             TerrainMesh_TurnAround(&mesh, 400, 300, 250);   /* terrain.c's TURN_FROM_Z, TURN_SHIFT, TURN_ROOM */
             dropped = ArenaDk_Clear(&mesh);
             for (k = 1; k <= mesh.objects; k++) {
@@ -51,10 +51,6 @@ int main(void)
                 }
                 if (!any) continue;
                 left++;
-                if (x0 >= -BOARD_MAT_HALF_X && x1 <= BOARD_MAT_HALF_X && z0 >= -BOARD_MAT_HALF_Z &&
-                    z1 <= BOARD_MAT_HALF_Z) {
-                    continue;
-                }
                 CHECK(!overlaps(x0, z0, x1, z1));
             }
             CHECK(left > 0);

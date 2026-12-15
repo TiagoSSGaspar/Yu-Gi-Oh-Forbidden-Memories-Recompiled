@@ -23,10 +23,10 @@ int main(void)
     static TerrainQuad a[2048], b[2048];
     static TerrainMesh ma, mb;
     TerrainQuad portrait;
-    int made, i, j, v, glows = 0, pod_top = 32767, pod_x0 = 32767, pod_x1 = -32768, pod_z0 = 32767, pod_z1 = -32768;
+    int made, i, j, v, glows = 0, pod_top = 32767, pod_x0 = 32767, pod_x1 = -32768, pod_z0 = 32767, pod_z1 = -32768, blue_top = 32767, blue_z1 = -32768;
 
     TerrainMesh_Init(&ma, a, 2048);
-    made = ArenaDk_Build(&ma, 64);
+    made = ArenaDk_Build(&ma, 0);
     CHECK(made > 0 && made == ma.count);
     CHECK(made == ARENA_DK_FACE_COUNT + ARENA_DK_FLAME_COUNT * ARENA_DK_FLAME_SIDES);
     CHECK(made <= ARENA_DK_MAX_QUADS);
@@ -39,14 +39,16 @@ int main(void)
         glows += q->layer == TERRAIN_GLOW;
         for (j = 0; j < 4; j++) {
             int x = q->p[j].x, y = q->p[j].y, z = q->p[j].z;
-            /* Over the mat's footprint only the platform's ground, under the mat's top. */
-            if (abs(x) < BOARD_MAT_HALF_X && abs(z) < BOARD_MAT_HALF_Z) CHECK(q->object == 0 && y >= 0);
-            /* The player's end is open: nothing in the camera's way rises above the decks' top (5 over the mat's). */
-            if (z < -BOARD_MAT_HALF_Z && abs(x) <= ARENA_DK_HALF_X + 20) CHECK(y >= 64 - 5);
+            /* Over the mat's footprint only ground: the platform's top, or the table just over it. */
+            if (abs(x) < BOARD_MAT_HALF_X && abs(z) < BOARD_MAT_HALF_Z) CHECK(q->object == 0 && y >= ARENA_DK_TABLE_Y);
             /* Every object stands where the sceneries keep out. */
             if (q->object) CHECK(kept_out(x, z));
-            CHECK(y <= 64 + ARENA_DK_RISE);
-            flat = flat && y == 64;
+            CHECK(y <= ARENA_DK_RISE);
+            flat = flat && y == 0;
+            if (q->object == ARENA_DK_POD_BLUE) {
+                if (y < blue_top) blue_top = y;
+                if (z > blue_z1) blue_z1 = z;
+            }
             if (q->object == ARENA_DK_POD) {
                 if (y < pod_top) pod_top = y;
                 if (x < pod_x0) pod_x0 = x;
@@ -65,6 +67,8 @@ int main(void)
     CHECK(glows == ARENA_DK_FLAME_COUNT * ARENA_DK_FLAME_SIDES);
     CHECK(pod_top < -50);                    /* tall: it fades when it stands in the camera's way */
     CHECK(pod_z0 > BOARD_MAT_HALF_Z);        /* behind the opponent's end of the mat */
+    CHECK(blue_top < -50);                   /* tall: it fades when it stands in the camera's way */
+    CHECK(blue_z1 < -BOARD_MAT_HALF_Z);      /* behind the player's end of the mat */
 
     for (v = 0; v < 2; v++) {
         const ArenaDkPanel *p = &ARENA_DK_VISORS[v];
@@ -72,7 +76,7 @@ int main(void)
         CHECK(p->p[0].y == p->p[1].y && p->p[0].y < p->p[2].y);
         CHECK(p->shade > 0);
     }
-    ArenaDk_PortraitQuad(&portrait, 64);
+    ArenaDk_PortraitQuad(&portrait, 0, 1);
     CHECK(portrait.object == ARENA_DK_POD && portrait.layer == TERRAIN_OBJECT && portrait.cull == 1);
     CHECK(portrait.uv[0][0] == 0 && portrait.uv[0][1] == 0 && portrait.uv[3][0] == 47 && portrait.uv[3][1] == 47);
     for (j = 0; j < 4; j++) {
@@ -85,10 +89,10 @@ int main(void)
 
     /* Repeatable; no room, nothing. */
     TerrainMesh_Init(&mb, b, 2048);
-    CHECK(ArenaDk_Build(&mb, 64) == made);
+    CHECK(ArenaDk_Build(&mb, 0) == made);
     CHECK(memcmp(a, b, sizeof(TerrainQuad) * (size_t)made) == 0);
     TerrainMesh_Init(&mb, b, 100);
-    CHECK(ArenaDk_Build(&mb, 64) == 0 && mb.count == 0);
+    CHECK(ArenaDk_Build(&mb, 0) == 0 && mb.count == 0);
 
     printf("%d failures\n", failures);
     return failures != 0;

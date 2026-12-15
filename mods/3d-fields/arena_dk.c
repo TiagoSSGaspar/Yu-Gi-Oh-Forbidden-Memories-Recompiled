@@ -49,10 +49,6 @@ static int clear_of_arena(const TerrainBox *box, void *context)
 {
     int k;
     (void)context;
-    if (box->x0 >= -BOARD_MAT_HALF_X && box->x1 <= BOARD_MAT_HALF_X && box->z0 >= -BOARD_MAT_HALF_Z &&
-        box->z1 <= BOARD_MAT_HALF_Z) {
-        return 1; /* on the mat: the arena is under it */
-    }
     for (k = 0; k < ARENA_DK_KEEP_OUT_COUNT; k++) {
         const ArenaDkBox *b = &ARENA_DK_KEEP_OUT[k];
         if (box->x0 <= b->x1 && box->x1 >= b->x0 && box->z0 <= b->z1 && box->z1 >= b->z0) return 0;
@@ -65,10 +61,11 @@ int ArenaDk_Clear(TerrainMesh *scenery)
     return TerrainMesh_Drop(scenery, clear_of_arena, NULL);
 }
 
-void ArenaDk_PortraitQuad(TerrainQuad *out, int ground_y)
+void ArenaDk_PortraitQuad(TerrainQuad *out, int ground_y, int side)
 {
     static const unsigned char UV[4][2] = {{0, 0}, {47, 0}, {0, 47}, {47, 47}};
     int j;
+    (void)side; /* only the opponent's side, 1, is drawn for now */
     for (j = 0; j < 4; j++) {
         out->p[j] = ARENA_DK_PORTRAIT.p[j];
         out->p[j].y = (short)(out->p[j].y + ground_y);

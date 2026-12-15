@@ -92,6 +92,7 @@ static const Scenery SCENERIES[] = {
 #define RING_SEGMENTS 32
 #define GAP_FRAMES 20           /* no board this long: a new duel or screen, so no animation */
 #define FOG_NEAR 900
+#define DK_TOP 0                /* the Duelist Kingdom platform's top: the cards' own plane, its table where the mat was */
 #define GROUND_Y 64             /* the ground's height under the mat's top: the mat's own walls stand on it */
 #define FOG_SPAN 1400
 /* The far end's objects beyond TURN_FROM_Z stand again, turned half round,
@@ -316,7 +317,7 @@ static int build(void)
     int seed = tunable("seed", 1), ground = tunable("ground_y", GROUND_Y), dk = arena_dk_ready();
     int key;
     int turned = 0;
-    if (dk) ground += ARENA_DK_RISE;   /* the scenery stands round the platform, at its foot */
+    if (dk) ground = DK_TOP + ARENA_DK_RISE;   /* the scenery stands round the platform, at its foot */
     key = (dk << 28) ^ (shown & 0xF) << 24 ^ (seed & 0xFFF) << 12 ^ (ground & 0xFFF);
     if (built == key) return scenery.mesh.count > 0;
     TerrainMesh_Init(&scenery.mesh, scenery_quads, SCENERY_QUADS);
@@ -800,7 +801,7 @@ static void draw_layer(Layer *layer, int sign)
 static int ground_before(const Sorted *a, const Sorted *b)
 {
     if (a->rank != b->rank) return a->rank > b->rank;
-    if (a->rank > 0 && a->top != b->top) return a->top > b->top;
+    if (a->rank > 0 && a->top != b->top) return a->top < b->top;
     return a->depth < b->depth;
 }
 
@@ -831,9 +832,8 @@ static int ring_y(int x, int z, int radius, int dk)
 {
     int ground = tunable("ground_y", GROUND_Y);
     if (!dk) return radius < BOARD_MAT_HALF_Z ? 0 : ground;
-    if (abs(x) <= BOARD_MAT_HALF_X && abs(z) <= BOARD_MAT_HALF_Z) return 0;
-    if (ArenaDk_OnPlatform(x, z)) return ground;
-    return ground + ARENA_DK_RISE;
+    if (ArenaDk_OnPlatform(x, z)) return DK_TOP;
+    return DK_TOP + ARENA_DK_RISE;
 }
 
 /* The scan ring: an additive cyan band on the ground at radius `ring`,
@@ -973,7 +973,7 @@ static void draw_portrait(int sign)
     POLY_GT4 prim;
     int depth;
     if (!arena.seen[ARENA_DK_POD] || !portrait_ready()) return;
-    ArenaDk_PortraitQuad(&q, tunable("ground_y", GROUND_Y));
+    ArenaDk_PortraitQuad(&q, DK_TOP, 1);
     if (make_prim(&arena, &q, sign, ARENA_DK_PORTRAIT_PAGE, &prim, &depth) > 0) {
         GsSortPoly(&prim, middle, (u16)clampi(depth / 16, 0, (1 << middle->length) - 1));
     }
@@ -986,7 +986,7 @@ static void draw_life_points(int sign)
     GsOT *middle = gGraphics_apOrderingTables[2];
     TerrainQuad digits[ARENA_DK_LP_MAX_DIGITS];
     POLY_GT4 prim;
-    int v, i, n, depth, ground = tunable("ground_y", GROUND_Y);
+    int v, i, n, depth, ground = DK_TOP;
     if (!arena.seen[ARENA_DK_POD]) return;
     for (v = 0; v < 2; v++) {
         n = ArenaDkLp_Quads(gDuel_aSideStates[1].displayed_life_points, &ARENA_DK_VISORS[v], ground, digits);
@@ -996,6 +996,12 @@ static void draw_life_points(int sign)
             }
         }
     }
+}
+
+int Terrain_HidesMat(void)
+{
+    return gModel_aSlots[2].is_active && gViewState_Current.orbit_angle < tunable("pitch", 4096) && arena_wanted() &&
+           build_arena(DK_TOP);
 }
 
 void Terrain_Draw(void)
@@ -1024,8 +1030,7 @@ void Terrain_Draw(void)
     if (gModel_aSlots[2].is_active == 0 || gViewState_Current.orbit_angle >= tunable("pitch", 4096)) {
         return;
     }
-    with_arena = arena_wanted() &&
-                 build_arena(tunable("ground_y", GROUND_Y));
+    with_arena = arena_wanted() && build_arena(DK_TOP);
     with_scenery = shown >= 0 && (level > 0 || tunable("debug", 0)) && page_in_bank(BASE_PAGE, ATLAS_BASE) &&
                    page_in_bank(SCENERIES[shown].page, SCENERIES[shown].atlas) && build();
     if (!with_arena && !with_scenery) {

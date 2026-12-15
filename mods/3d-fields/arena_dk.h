@@ -23,13 +23,13 @@
  * of quads, 0 (and nothing added) when they do not fit. */
 int ArenaDk_Build(TerrainMesh *mesh, int ground_y);
 /* Takes out of a scenery's mesh every object that would stand on the arena:
- * one touching a box of ARENA_DK_KEEP_OUT, unless it stands wholly on the
- * mat. Returns how many were taken out. */
+ * one touching a box of ARENA_DK_KEEP_OUT (the platform's included: its table
+ * is where the mat was). Returns how many were taken out. */
 int ArenaDk_Clear(TerrainMesh *scenery);
 /* 1 when x, z is over the platform. */
 int ArenaDk_OnPlatform(int x, int z);
 /* The quad the opponent's portrait is drawn on: the whole 48 x 48 picture at
- * the corner of ARENA_DK_PORTRAIT_PAGE, at full light, part of the pod. */
-void ArenaDk_PortraitQuad(TerrainQuad *out, int ground_y);
+ * the corner of ARENA_DK_PORTRAIT_PAGE, at full light, part of the pod. `side` 1 is the opponent's. */
+void ArenaDk_PortraitQuad(TerrainQuad *out, int ground_y, int side);
 
 #endif
