@@ -234,6 +234,34 @@ int main(void)
         CHECK(TerrainMesh_Add(&m, &q) == 0);
     }
 
+    {   /* A fixed object is never turned round; another beside it is. */
+        static TerrainQuad q[256];
+        static TerrainMesh m;
+        int before;
+        TerrainMesh_Init(&m, q, 256);
+        CHECK(TerrainMesh_BeginObject(&m, 0, 1500) == 1);
+        TerrainMesh_Fix(&m);
+        CHECK(TerrainMesh_Prism(&m, 0, 1500, 4, 40, 40, 0, -100, 0, (TerrainTexture){2, 2, 60, 60}, 0) > 0);
+        CHECK(TerrainMesh_BeginObject(&m, 300, 900) == 2);
+        CHECK(TerrainMesh_Prism(&m, 300, 900, 4, 40, 40, 0, -100, 0, (TerrainTexture){2, 2, 60, 60}, 0) > 0);
+        TerrainMesh_EndObject(&m);
+        CHECK(m.fixed[1] == 1 && m.fixed[2] == 0);
+        before = m.count;
+        CHECK(TerrainMesh_TurnAround(&m, 400, 300, 250) == 4);   /* only object 2's four sides */
+        CHECK(m.count == before + 4 && m.objects == 3 && m.fixed[3] == 0);
+    }
+    {   /* The helpers the island uses: the sine, and a quad shaded like the rest. */
+        static TerrainQuad q[2];
+        static TerrainMesh m;
+        TerrainPoint p[4] = {{-100, 0, 100}, {100, 0, 100}, {-100, 0, -100}, {100, 0, -100}};   /* facing up */
+        CHECK(TerrainMesh_Sin(0) == 0 && TerrainMesh_Sin(1024) == 4096 && TerrainMesh_Cos(0) == 4096);
+        CHECK(TerrainMesh_Sin(3072) == -4096);
+        TerrainMesh_Init(&m, q, 1);
+        CHECK(TerrainMesh_Quad(&m, p, (TerrainTexture){2, 2, 60, 60}, TERRAIN_GROUND, 1) == 1);
+        CHECK(m.count == 1 && q[0].uv[3][0] == 61 && q[0].uv[3][1] == 61 && q[0].shade[0] > 0);
+        CHECK(TerrainMesh_Quad(&m, p, (TerrainTexture){2, 2, 60, 60}, TERRAIN_GROUND, 1) == 0 && m.count == 1);
+    }
+
     printf("%d failures\n", failures);
     return failures != 0;
 }
