@@ -190,21 +190,27 @@ void Terrain_Tick(void)
     clock_frames++;
 }
 
-/* The opponent's portrait (arena_dk_portrait.h), read when the opponent
- * changes and put back in its page whenever the bank lost it. */
-static u16 portrait[ARENA_DK_PORTRAIT_SIDE * ARENA_DK_PORTRAIT_SIDE];
-static int portrait_of = -1;   /* the duelist (its base) read into it, -1 none */
-static int portrait_state;     /* 1 read, -1 not to be had */
-static int portrait_dirty;     /* 1: the portrait is to be copied into its page */
+/* A portrait read from the disc into its place of ARENA_DK_PORTRAIT_PAGE, put back whenever the bank lost it. */
+typedef struct {
+    u16 texels[ARENA_DK_PORTRAIT_SIDE * ARENA_DK_PORTRAIT_SIDE];
+    long of;     /* the record (its byte in WA_MRG.MRG) read into it, -1 none */
+    int state;   /* 1 read, -1 not to be had */
+    int dirty;   /* 1: to be copied into its place */
+    int u;       /* its place: u in the page, v 0 */
+} Portrait;
+static Portrait portraits[2] = {{.of = -1, .dirty = 1, .u = 64}, {.of = -1, .dirty = 1, .u = 0}};   /* the player's, the opponent's */
 static int wa_start = -2;      /* WA_MRG.MRG's first sector, -2 not looked up */
 
 void Terrain_Reset(void)
 {
+    int i;
     level = 0;
     shown = -1;
     drawn_before = 0;
-    portrait_of = -1;
-    portrait_dirty = 1;
+    for (i = 0; i < 2; i++) {
+        portraits[i].of = -1;
+        portraits[i].dirty = 1;
+    }
 }
 
 static int isqrt(int v)
@@ -930,69 +936,82 @@ static int arena_wanted(void)
     return arena_dk_ready() && (which != 0 || tunable("arena", 1));
 }
 
-static int portrait_ready(void)
+static int portrait_ready(int side)
 {
     static u8 record[ARENA_DK_PORTRAIT_MAX_SECTORS * 2048];
-    int duelist = Duelists_BaseId((u8)gDuel_bOpponentID), sector, offset, sectors, row;
+    Portrait *p = &portraits[side];
+    long at;
+    int sector, offset, sectors, row;
     u16 *bank;
-    if (duelist <= 0) return 0;
-    if (duelist != portrait_of) {
-        portrait_of = duelist;
-        portrait_state = -1;
-        if (wa_start == -2) wa_start = host->disc_file_start(host, "\\DATA\\WA_MRG.MRG;1");
-        sectors = ArenaDkPortrait_Locate(duelist, &sector, &offset);
-        if (wa_start >= 0 && host->disc_read(host, wa_start + sector, sectors, record) == sectors) {
-            ArenaDkPortrait_Convert(record + offset, portrait);
-            portrait_state = 1;
-            portrait_dirty = 1;
-        }
-        say(portrait_state > 0 ? "the portrait of duelist %d read (%d sectors)\n" : "the portrait of duelist %d could not be read (%d sectors)\n",
-            duelist, sectors);
+    if (side) {
+        int duelist = Duelists_BaseId((u8)gDuel_bOpponentID);
+        if (duelist <= 0) return 0;
+        at = ARENA_DK_PORTRAIT_BANK + (long)duelist * ARENA_DK_PORTRAIT_BYTES;
+    } else {
+        at = ARENA_DK_PLAYER_BANK + (long)ARENA_DK_PLAYER_RECORD * ARENA_DK_PORTRAIT_BYTES;
     }
-    if (portrait_state < 0 || !(bank = SoftGpu_Bank(BANK_OF(ARENA_DK_PORTRAIT_PAGE)))) return 0;
-    bank += (size_t)PAGE_Y(ARENA_DK_PORTRAIT_PAGE) * SOFT_GPU_WIDTH + (size_t)PAGE_X(ARENA_DK_PORTRAIT_PAGE);
-    if (portrait_dirty || bank[0] != portrait[0] ||
+    if (at != p->of) {
+        p->of = at;
+        p->state = -1;
+        if (wa_start == -2) wa_start = host->disc_file_start(host, "\\DATA\\WA_MRG.MRG;1");
+        sectors = ArenaDkPortrait_LocateAt(at, &sector, &offset);
+        if (wa_start >= 0 && host->disc_read(host, wa_start + sector, sectors, record) == sectors) {
+            ArenaDkPortrait_Convert(record + offset, p->texels);
+            p->state = 1;
+            p->dirty = 1;
+        }
+        say(p->state > 0 ? "the %s portrait read (record at 0x%lx)\n" : "the %s portrait could not be read (record at 0x%lx)\n",
+            side ? "opponent's" : "player's", at);
+    }
+    if (p->state < 0 || !(bank = SoftGpu_Bank(BANK_OF(ARENA_DK_PORTRAIT_PAGE)))) return 0;
+    bank += (size_t)PAGE_Y(ARENA_DK_PORTRAIT_PAGE) * SOFT_GPU_WIDTH + (size_t)PAGE_X(ARENA_DK_PORTRAIT_PAGE) + (size_t)p->u;
+    if (p->dirty || bank[0] != p->texels[0] ||
         bank[(ARENA_DK_PORTRAIT_SIDE / 2) * SOFT_GPU_WIDTH + ARENA_DK_PORTRAIT_SIDE / 2] !=
-            portrait[(ARENA_DK_PORTRAIT_SIDE / 2) * ARENA_DK_PORTRAIT_SIDE + ARENA_DK_PORTRAIT_SIDE / 2] ||
+            p->texels[(ARENA_DK_PORTRAIT_SIDE / 2) * ARENA_DK_PORTRAIT_SIDE + ARENA_DK_PORTRAIT_SIDE / 2] ||
         bank[(ARENA_DK_PORTRAIT_SIDE - 1) * SOFT_GPU_WIDTH + ARENA_DK_PORTRAIT_SIDE - 1] !=
-            portrait[ARENA_DK_PORTRAIT_SIDE * ARENA_DK_PORTRAIT_SIDE - 1]) {
-        portrait_dirty = 0;
+            p->texels[ARENA_DK_PORTRAIT_SIDE * ARENA_DK_PORTRAIT_SIDE - 1]) {
+        p->dirty = 0;
         for (row = 0; row < ARENA_DK_PORTRAIT_SIDE; row++) {
-            memcpy(bank + (size_t)row * SOFT_GPU_WIDTH, portrait + row * ARENA_DK_PORTRAIT_SIDE,
-                   ARENA_DK_PORTRAIT_SIDE * 2);
+            memcpy(bank + (size_t)row * SOFT_GPU_WIDTH, p->texels + row * ARENA_DK_PORTRAIT_SIDE, ARENA_DK_PORTRAIT_SIDE * 2);
         }
     }
     return 1;
 }
 
-/* The portrait in the red pod, fading with it. */
+/* Each pod's portrait, fading with its pod: the player's in the blue one, the opponent's in the red. */
 static void draw_portrait(int sign)
 {
     GsOT *middle = gGraphics_apOrderingTables[2];
     TerrainQuad q;
     POLY_GT4 prim;
-    int depth;
-    if (!arena.seen[ARENA_DK_POD] || !portrait_ready()) return;
-    ArenaDk_PortraitQuad(&q, DK_TOP, 1);
-    if (make_prim(&arena, &q, sign, ARENA_DK_PORTRAIT_PAGE, &prim, &depth) > 0) {
-        GsSortPoly(&prim, middle, (u16)clampi(depth / 16, 0, (1 << middle->length) - 1));
+    int depth, side;
+    for (side = 0; side < 2; side++) {
+        if (!arena.seen[side ? ARENA_DK_POD : ARENA_DK_POD_BLUE] || !portrait_ready(side)) continue;
+        ArenaDk_PortraitQuad(&q, DK_TOP, side);
+        if (make_prim(&arena, &q, sign, ARENA_DK_PORTRAIT_PAGE, &prim, &depth) > 0) {
+            GsSortPoly(&prim, middle, (u16)clampi(depth / 16, 0, (1 << middle->length) - 1));
+        }
     }
 }
 
-/* The opponent's life points, as its panel shows them, on both visors: just
- * over each, so the digits are drawn after the visor's face. */
+/* Each duelist's life points, as the panel shows them, on both visors of its pod: just over each, so the
+ * digits are drawn after the visor's face. */
 static void draw_life_points(int sign)
 {
     GsOT *middle = gGraphics_apOrderingTables[2];
     TerrainQuad digits[ARENA_DK_LP_MAX_DIGITS];
     POLY_GT4 prim;
-    int v, i, n, depth, ground = DK_TOP;
-    if (!arena.seen[ARENA_DK_POD]) return;
-    for (v = 0; v < 2; v++) {
-        n = ArenaDkLp_Quads(gDuel_aSideStates[1].displayed_life_points, &ARENA_DK_VISORS[v], ground, digits);
-        for (i = 0; i < n; i++) {
-            if (make_prim(&arena, &digits[i], sign, ARENA_DK_PAGE, &prim, &depth) > 0) {
-                GsSortPoly(&prim, middle, (u16)clampi(depth / 16 - 2, 0, (1 << middle->length) - 1));
+    int side, v, i, n, depth;
+    for (side = 0; side < 2; side++) {
+        int pod = side ? ARENA_DK_POD : ARENA_DK_POD_BLUE;
+        const ArenaDkPanel *visors = side ? ARENA_DK_VISORS : ARENA_DK_VISORS_BLUE;
+        if (!arena.seen[pod]) continue;
+        for (v = 0; v < 2; v++) {
+            n = ArenaDkLp_Quads(gDuel_aSideStates[side].displayed_life_points, &visors[v], DK_TOP, pod, digits);
+            for (i = 0; i < n; i++) {
+                if (make_prim(&arena, &digits[i], sign, ARENA_DK_PAGE, &prim, &depth) > 0) {
+                    GsSortPoly(&prim, middle, (u16)clampi(depth / 16 - 2, 0, (1 << middle->length) - 1));
+                }
             }
         }
     }

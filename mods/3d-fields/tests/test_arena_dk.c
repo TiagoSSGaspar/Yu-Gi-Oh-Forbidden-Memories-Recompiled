@@ -85,6 +85,10 @@ int main(void)
         CHECK(portrait.shade[j] == 128);
     }
     CHECK(ArenaDk_OnPlatform(0, 0) && ArenaDk_OnPlatform(ARENA_DK_HALF_X, -ARENA_DK_HALF_Z));
+    ArenaDk_PortraitQuad(&portrait, 0, 0);
+    CHECK(portrait.object == ARENA_DK_POD_BLUE && portrait.cull == 1);
+    CHECK(portrait.uv[0][0] == 64 && portrait.uv[0][1] == 0 && portrait.uv[3][0] == 111 && portrait.uv[3][1] == 47);
+    for (j = 0; j < 4; j++) CHECK(portrait.p[j].z < -BOARD_MAT_HALF_Z);
     CHECK(!ArenaDk_OnPlatform(ARENA_DK_HALF_X + 1, 0) && !ArenaDk_OnPlatform(0, ARENA_DK_HALF_Z + 1));
 
     /* Repeatable; no room, nothing. */

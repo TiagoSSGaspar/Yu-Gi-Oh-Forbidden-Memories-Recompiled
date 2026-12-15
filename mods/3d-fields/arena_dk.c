@@ -63,17 +63,16 @@ int ArenaDk_Clear(TerrainMesh *scenery)
 
 void ArenaDk_PortraitQuad(TerrainQuad *out, int ground_y, int side)
 {
-    static const unsigned char UV[4][2] = {{0, 0}, {47, 0}, {0, 47}, {47, 47}};
-    int j;
-    (void)side; /* only the opponent's side, 1, is drawn for now */
+    const ArenaDkPanel *panel = side ? &ARENA_DK_PORTRAIT : &ARENA_DK_PORTRAIT_BLUE;
+    int u = side ? 0 : 64, j;
     for (j = 0; j < 4; j++) {
-        out->p[j] = ARENA_DK_PORTRAIT.p[j];
+        out->p[j] = panel->p[j];
         out->p[j].y = (short)(out->p[j].y + ground_y);
         out->shade[j] = 128;
-        out->uv[j][0] = UV[j][0];
-        out->uv[j][1] = UV[j][1];
+        out->uv[j][0] = (unsigned char)(u + (j & 1) * 47);
+        out->uv[j][1] = (unsigned char)((j >> 1) * 47);
     }
     out->layer = TERRAIN_OBJECT;
     out->cull = 1;
-    out->object = ARENA_DK_POD;
+    out->object = side ? ARENA_DK_POD : ARENA_DK_POD_BLUE;
 }

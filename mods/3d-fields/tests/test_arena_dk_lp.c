@@ -23,7 +23,7 @@ int main(void)
     int v, n, i, j;
     for (v = 0; v < 2; v++) {
         const ArenaDkPanel *panel = &ARENA_DK_VISORS[v];
-        n = ArenaDkLp_Quads(2000, panel, 64, first);
+        n = ArenaDkLp_Quads(2000, panel, 64, ARENA_DK_POD, first);
         CHECK(n == 4);
         CHECK(digit_of(&first[0]) == 2 && digit_of(&first[1]) == 0 && digit_of(&first[2]) == 0 &&
               digit_of(&first[3]) == 0);
@@ -52,16 +52,19 @@ int main(void)
             }
             if (i) CHECK(along(panel, &first[i]) > along(panel, &first[i - 1]));
         }
-        n = ArenaDkLp_Quads(500, panel, 64, out);    /* right-aligned, no leading zero */
+        n = ArenaDkLp_Quads(500, panel, 64, ARENA_DK_POD, out);    /* right-aligned, no leading zero */
         CHECK(n == 3 && digit_of(&out[0]) == 5 && digit_of(&out[2]) == 0);
         CHECK(along(panel, &out[0]) == along(panel, &first[1]));
-        n = ArenaDkLp_Quads(0, panel, 64, out);
+        n = ArenaDkLp_Quads(0, panel, 64, ARENA_DK_POD, out);
         CHECK(n == 1 && digit_of(&out[0]) == 0 && along(panel, &out[0]) == along(panel, &first[3]));
-        n = ArenaDkLp_Quads(12345, panel, 64, out);
+        n = ArenaDkLp_Quads(12345, panel, 64, ARENA_DK_POD, out);
         CHECK(n == 5 && digit_of(&out[0]) == 1 && digit_of(&out[4]) == 5);
-        n = ArenaDkLp_Quads(150000, panel, 64, out);
+        n = ArenaDkLp_Quads(150000, panel, 64, ARENA_DK_POD, out);
         CHECK(n == 5 && digit_of(&out[0]) == 9 && digit_of(&out[4]) == 9);
     }
+    n = ArenaDkLp_Quads(1234, &ARENA_DK_VISORS_BLUE[0], 64, ARENA_DK_POD_BLUE, out);
+    CHECK(n == 4);
+    for (i = 0; i < n; i++) CHECK(out[i].object == ARENA_DK_POD_BLUE);
     printf("%d failures\n", failures);
     return failures != 0;
 }

@@ -18,7 +18,7 @@ static TerrainPoint at(const ArenaDkPanel *panel, int across, int down, int grou
     return out;
 }
 
-int ArenaDkLp_Quads(unsigned value, const ArenaDkPanel *panel, int ground_y, TerrainQuad out[ARENA_DK_LP_MAX_DIGITS])
+int ArenaDkLp_Quads(unsigned value, const ArenaDkPanel *panel, int ground_y, int object, TerrainQuad out[ARENA_DK_LP_MAX_DIGITS])
 {
     int digits[ARENA_DK_LP_MAX_DIGITS], count = 0, cells, i, j;
     if (value > 99999u) value = 99999u;
@@ -43,7 +43,7 @@ int ArenaDkLp_Quads(unsigned value, const ArenaDkPanel *panel, int ground_y, Ter
         for (j = 0; j < 4; j++) q->shade[j] = 128;   /* an LED lights itself */
         q->layer = TERRAIN_OBJECT;
         q->cull = 1;
-        q->object = ARENA_DK_POD;
+        q->object = (unsigned short)object;
     }
     return count;
 }

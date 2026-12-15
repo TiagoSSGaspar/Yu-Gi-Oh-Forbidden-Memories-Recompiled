@@ -28,8 +28,8 @@ int ArenaDk_Build(TerrainMesh *mesh, int ground_y);
 int ArenaDk_Clear(TerrainMesh *scenery);
 /* 1 when x, z is over the platform. */
 int ArenaDk_OnPlatform(int x, int z);
-/* The quad the opponent's portrait is drawn on: the whole 48 x 48 picture at
- * the corner of ARENA_DK_PORTRAIT_PAGE, at full light, part of the pod. `side` 1 is the opponent's. */
+/* The quad a portrait is drawn on: the whole 48 x 48 picture, at full light, part of its pod. `side` 0 is the
+ * player's, in the blue pod, its picture at u 64 of ARENA_DK_PORTRAIT_PAGE; 1 the opponent's, in the red pod, at u 0. */
 void ArenaDk_PortraitQuad(TerrainQuad *out, int ground_y, int side);
 
 #endif

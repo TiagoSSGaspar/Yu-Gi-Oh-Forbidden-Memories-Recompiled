@@ -32,6 +32,17 @@ int main(void)
         CHECK(offset + ARENA_DK_PORTRAIT_BYTES <= sectors * 2048);
     }
 
+    {
+        int at_sector, at_offset, at_sectors;
+        /* The Pharaoh: the campaign's dialogue record 9, 0xF35000 + 9 * 0x980 = 0xF3A580. */
+        at_sectors = ArenaDkPortrait_LocateAt(ARENA_DK_PLAYER_BANK + (long)ARENA_DK_PLAYER_RECORD * ARENA_DK_PORTRAIT_BYTES,
+                                              &at_sector, &at_offset);
+        CHECK(at_sector == 0x1E74 && at_offset == 0x580 && at_sectors == 2);
+        /* Locate is LocateAt on Free Duel's bank. */
+        at_sectors = ArenaDkPortrait_Locate(5, &at_sector, &at_offset);
+        CHECK(at_sectors == 3 && at_offset == 0x780);
+    }
+
     for (i = 0; i < 48 * 48; i++) record[i] = (unsigned char)(i % 64);
     for (i = 0; i < 64; i++) {
         unsigned c = 0x0400u + (unsigned)i * 3u;
