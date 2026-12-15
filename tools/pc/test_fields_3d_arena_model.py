@@ -53,6 +53,15 @@ class ArenaModelTests(unittest.TestCase):
             n = model.cross(model.sub(b, a), model.sub(c, a))   # inward, as terrain_mesh.h orders corners
             self.assertFalse(n[1] < 0 and n[1] * n[1] * 100 > model.dot(n, n) * 98, q["name"])
 
+    def test_the_open_end_has_no_rungs(self):
+        # the player's end is open: past the mat's end nothing rises above the decks' top (y -5)
+        for q in self.result["quads"]:
+            if q["name"] in model.PROJECTOR:
+                continue
+            for x, y, z in q["points"]:
+                if z < -215 and abs(x) <= self.result["half_x"] + 20:
+                    self.assertGreaterEqual(y, -5, q["name"])
+
     def test_numbers_match_the_header(self):
         h = self.header
         self.assertEqual(h["ARENA_DK_HALF_X"], self.result["half_x"])

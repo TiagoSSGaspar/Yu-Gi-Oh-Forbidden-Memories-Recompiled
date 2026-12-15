@@ -12,9 +12,10 @@ an OBJ, its MTL and the PNGs it names) for the 3D Fields mod. Writes
                                    writes the others.
 
 What the camera never sees is left out: the zone grid (under the mat), the
-player's pod and both duelists (the opponent's portrait stands in the red pod
-instead, terrain.c), the model's flames (cones stand in, arena_dk.c) and every
-face turned straight down. Model metres become world units at 26.5 a metre,
+player's pod with its rungs (the open end: the camera does see that end on
+the CPU's turn, and it is left open), both duelists (the opponent's portrait
+stands in the red pod instead, terrain.c), the model's flames (cones stand
+in, arena_dk.c) and every face turned straight down. Model metres become world units at 26.5 a metre,
 turned half round z (world x = -x, y down from the platform's top, z kept), so
 nothing is mirrored and the player's end stays at -z. Two triangles that share
 an edge, lie in one plane and map their picture as one parallelogram become
@@ -60,6 +61,7 @@ STAIRS = {"stairs", "stairs_rail"}
 BODY = {"side", "base_dark"}     # the platform: ground
 DECKS = {"deck_blue", "deck_red"}  # lying on it: ground drawn after the body
 TRIM = {"trim"}
+LIP = -10                     # trim faces above this world y (smaller: y is down) are the pods' rungs
 FLAMES = ("flame_yellow", "flame_green", "flame_pink", "flame_orange")
 GROUPS = ("ground", "pod", "projector-x-z", "projector+x-z", "projector-x+z", "projector+x+z", "stairs",
           "trim-x-z", "trim+x-z", "trim-x+z", "trim+x+z")
@@ -159,8 +161,8 @@ def read_materials(path):
     return materials
 
 
-def group_of(name, x, z):
-    """The group a face of model object `name` centred at world x, z goes in, None to leave it out."""
+def group_of(name, x, y, z):
+    """The group a face of model object `name` centred at world x, y, z goes in, None to leave it out."""
     if name in DROPPED or (name in BOTH_PODS and z < 0):
         return None
     if name in BODY or name in DECKS:
@@ -172,6 +174,8 @@ def group_of(name, x, z):
     if name in STAIRS:
         return "stairs"
     if name in TRIM:
+        if y < LIP:   # a rung up a pod: the blue pod's go with it
+            return None if z < 0 else "pod"
         return f"trim{side_of(x)}x{side_of(z)}z"
     raise SystemExit(f"fields_3d_arena_model: no rule for the model's {name}")
 
@@ -282,10 +286,10 @@ def convert(model=MODEL):
         model_points = [vertices[v] for v, _ in corners]
         x = -sum(p[0] for p in model_points) / 3
         z = sum(p[2] for p in model_points) / 3
-        group = group_of(name, x, z)
+        points = [world(p) for p in model_points]
+        group = group_of(name, x, sum(p[1] for p in points) / 3, z)
         if group is None:
             continue
-        points = [world(p) for p in model_points]
         normal = cross(sub(points[1], points[0]), sub(points[2], points[0]))   # outward
         if normal == (0, 0, 0) or (normal[1] > 0 and normal[1] * normal[1] * 100 > dot(normal, normal) * 98):
             continue

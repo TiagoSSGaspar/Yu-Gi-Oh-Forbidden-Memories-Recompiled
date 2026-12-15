@@ -41,8 +41,8 @@ int main(void)
             int x = q->p[j].x, y = q->p[j].y, z = q->p[j].z;
             /* Over the mat's footprint only the platform's ground, under the mat's top. */
             if (abs(x) < BOARD_MAT_HALF_X && abs(z) < BOARD_MAT_HALF_Z) CHECK(q->object == 0 && y >= 0);
-            /* The player's end is open: nothing in the camera's way rises above the mat's top. */
-            if (z < -BOARD_MAT_HALF_Z && abs(x) <= ARENA_DK_HALF_X + 20) CHECK(y >= 0);
+            /* The player's end is open: nothing in the camera's way rises above the decks' top (5 over the mat's). */
+            if (z < -BOARD_MAT_HALF_Z && abs(x) <= ARENA_DK_HALF_X + 20) CHECK(y >= 64 - 5);
             /* Every object stands where the sceneries keep out. */
             if (q->object) CHECK(kept_out(x, z));
             CHECK(y <= 64 + ARENA_DK_RISE);
