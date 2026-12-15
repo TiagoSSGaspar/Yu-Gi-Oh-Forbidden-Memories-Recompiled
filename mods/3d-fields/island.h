@@ -7,7 +7,7 @@
 
 /* The Duelist Kingdom's island (island.c), round the Duelist Kingdom arena on the plain board: grass and a
  * beach round the platform, the sea out to the horizon, rocks along the shore, trees, Pegasus's castle on
- * its crag beyond the opponent's end, and a day sky. No fog: the far sea pales into the sky's haze. */
+ * its crag far off beyond the opponent's end, and a day sky. No fog: the far sea pales into the sky's haze. */
 
 #define ISLAND_PAGE 8          /* its atlas page's place (terrain.c: the second bank) */
 #define ISLAND_ATLAS "island"
@@ -15,8 +15,14 @@
 #define ISLAND_OPEN_Z (-250)   /* nothing tall nearer the player's end than this: the camera sits there */
 #define ISLAND_SKY_RADIUS 2600
 #define ISLAND_SKY_SEGMENTS 32
-#define ISLAND_CASTLE_X 0
+/* The duel's camera over the player's end (terrain.c: the hand view's), which must see the castle whole. */
+#define ISLAND_EYE_Z (-554)
+/* The castle stands left of the red pod, in the gap between it and the left projector as the duel's camera
+ * sees them, at 1/ISLAND_CASTLE_SCALE of its model's size (island_castle_mesh.h): about 140 high over the
+ * sea, so it shows whole under the top of the picture, which is a few degrees below the horizon. */
+#define ISLAND_CASTLE_X (-420)
 #define ISLAND_CASTLE_Z 1750
+#define ISLAND_CASTLE_SCALE 6
 
 /* Its page, textures/island.texels (tools/pc/fields_3d_pages/island.py, whose LAYOUT must match): each
  * picture fills a 128 or 64 texel square, these rectangles 2 texels inside it, as atlas.h's are. The

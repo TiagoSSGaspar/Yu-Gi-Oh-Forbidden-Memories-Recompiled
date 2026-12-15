@@ -27,6 +27,7 @@ LAYOUT = {
     "leaves": (192, 192, 64, 64),
 }
 WATER_SEED = 61216   # the water's own sequence, so the far tiles match the near ones
+CLOUD_SEED = 61217   # the clouds' own sequence, so changing them leaves the page's other squares as they are
 ROWS = 8             # wave crests down a near tile
 INSET = 2 * HD       # the 2 texels the header's rectangles keep inside their squares, in pixels
 SKY_REPEAT = 120     # texels across before the sky repeats: island.c gives each segment a quarter of
@@ -45,15 +46,16 @@ def _wrap(tile, w, h):
 
 def sky(rng, w, h):
     """Day sky: deep blue at the top to a pale haze at the bottom, where it
-    meets the far sea; soft clouds in the lower third. It repeats across
-    every SKY_REPEAT texels, so the segments of the sky's ring meet without
-    a seam."""
+    meets the far sea; small clouds in the lower part, which is all a duel's
+    camera sees (island.c's SKY_LOW_ROW down), the ring stretching them flat.
+    It repeats across every SKY_REPEAT texels, so the segments of the sky's
+    ring meet without a seam."""
     across = SKY_REPEAT * HD
     y = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
     image = mix((52, 112, 196), HAZE, np.broadcast_to(y ** 1.6, (h, across)))
-    clouds = fbm(rng, across, h, 4, 2, 4)
-    band = np.exp(-((y - 0.66) / 0.14) ** 2)
-    amount = np.clip((clouds - 0.5) * 3.0, 0.0, 1.0) * band
+    clouds = fbm(np.random.default_rng(CLOUD_SEED), across, h, 8, 6, 4)
+    band = np.exp(-((y - 0.7) / 0.18) ** 2)
+    amount = np.clip((clouds - 0.42) * 2.4, 0.0, 1.0) * band
     image = image * (1.0 - amount[..., None]) + amount[..., None] * np.array([248, 250, 255], np.float32)
     return image[:, (np.arange(w) - INSET) % across]   # repeating across only: the sky's top is not its bottom
 

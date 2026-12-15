@@ -2,10 +2,10 @@
  * stands on a grassy clearing, laid in rings of pieces about the size of the sea's fine tiles; a ring of
  * sand makes the beach, its shore wobbling by the seed; the sea runs from under it all to past the sky,
  * fine tiles near and coarse ones far, paler with distance; rocks sit along the shore; trees stand on the
- * grass at the sides and beyond the opponent's end; Pegasus's castle stands on its crag far beyond that
- * end; a ring of sky closes the view. The castle and the sky are fixed (TerrainMesh_Fix): the player's end
- * sees the open sea behind it, not a second castle. No tall thing nearer the player's end than
- * ISLAND_OPEN_Z, where the duel's camera sits. */
+ * grass at the sides and beyond the opponent's end, none between the duel's camera and Pegasus's castle,
+ * which stands small on its crag far beyond that end; a ring of sky closes the view. The castle and the sky
+ * are fixed (TerrainMesh_Fix): the player's end sees the open sea behind it, not a second castle. No tall
+ * thing nearer the player's end than ISLAND_OPEN_Z, where the duel's camera sits. */
 #include "island.h"
 #include "island_castle_mesh.h"
 #include "arena_dk.h"
@@ -26,7 +26,11 @@
 #define SEA_HIDDEN 500
 #define SEA_FAR 3000          /* coarse ones out to here, past the sky, which hides what lies beyond it */
 #define SKY_BOTTOM 10         /* the sky's foot just under the water, so no gap shows between them */
-#define SKY_MIDDLE (-420)
+/* The sky's lower band, from its foot up to SKY_LOW over the sea, is all of it a duel's camera sees: it
+ * shows the page's rows from SKY_LOW_ROW down (the clouds and the haze), and the band above, up to SKY_TOP,
+ * the rest, squeezed. */
+#define SKY_LOW 150
+#define SKY_LOW_ROW 55
 #define SKY_TOP (-1700)
 #define HAZE_FROM 1200        /* the sea pales from here... */
 #define HAZE_SHADE 170        /* ...to this shade at the sky */
@@ -35,6 +39,10 @@
 #define TREE_CROWN 46
 #define TRUNK_SHADE 60        /* hundredths of its light a trunk keeps, in its crown's shadow: rock reads as bark */
 #define MAX_TAKEN 48
+#define CASTLE_ROOM (400 / ISLAND_CASTLE_SCALE)   /* its crag's footprint, with room round it */
+/* Nothing stands within this of the line from the duel's camera to the castle, at the castle (and less,
+ * in proportion, nearer the camera): the castle's half width with room to spare. */
+#define CASTLE_SIGHT 90
 
 typedef struct {
     int x[MAX_TAKEN], z[MAX_TAKEN], r[MAX_TAKEN];
@@ -91,6 +99,17 @@ static void take(Taken *taken, int x, int z, int r)
     taken->z[taken->n] = z;
     taken->r[taken->n] = r;
     taken->n++;
+}
+
+/* 1 when a footprint of radius r at x, z stands between the duel's camera and the castle: within r and
+ * CASTLE_SIGHT (in proportion to how far along) of the line from the one to the other. */
+static int hides_castle(int x, int z, int r)
+{
+    int cx = ISLAND_CASTLE_X, cz = ISLAND_CASTLE_Z - ISLAND_EYE_Z, px = x, pz = z - ISLAND_EYE_Z;
+    int length = root(cx * cx + cz * cz), along = (px * cx + pz * cz) / length;
+    int across = abs(px * cz - pz * cx) / length;
+    if (along <= 0 || along >= length) return 0;
+    return across < r + CASTLE_SIGHT * along / length;
 }
 
 /* A flat piece at height y between angles a and b (4096 a turn, b > a, growing from +x toward +z), from
@@ -200,38 +219,41 @@ int Island_Build(TerrainMesh *mesh, unsigned seed, int ground_y)
         int a = i * 4096 / ISLAND_SKY_SEGMENTS, b = (i + 1) * 4096 / ISLAND_SKY_SEGMENTS, m = (a + b) / 2;
         int quarter = (ISLAND_TEX_SKY.w - 1) / 4, u0 = ISLAND_TEX_SKY.u + (i % 4) * quarter, u1 = u0 + quarter;
         int bottom = y + SKY_BOTTOM, v0 = ISLAND_TEX_SKY.v, v2 = ISLAND_TEX_SKY.v + ISLAND_TEX_SKY.h - 1;
-        int v1 = v0 + (v2 - v0) * (SKY_MIDDLE - SKY_TOP) / (bottom - SKY_TOP);
         if (!TerrainMesh_BeginObject(mesh, ISLAND_SKY_RADIUS * TerrainMesh_Cos(m) / 4096,
                                      ISLAND_SKY_RADIUS * TerrainMesh_Sin(m) / 4096)) {
             goto full;
         }
         TerrainMesh_Fix(mesh);
-        if (!sky_band(mesh, a, b, SKY_TOP, SKY_MIDDLE, u0, u1, v0, v1) ||
-            !sky_band(mesh, a, b, SKY_MIDDLE, bottom, u0, u1, v1, v2)) {
+        if (!sky_band(mesh, a, b, SKY_TOP, y - SKY_LOW, u0, u1, v0, SKY_LOW_ROW) ||
+            !sky_band(mesh, a, b, y - SKY_LOW, bottom, u0, u1, SKY_LOW_ROW, v2)) {
             goto full;
         }
     }
 
-    /* Pegasus's castle on its crag. */
+    /* Pegasus's castle on its crag, at 1/ISLAND_CASTLE_SCALE of its model. The crag's foot under the sea
+     * stops at the sea instead: objects are drawn over all the ground, so a part under the sea would be drawn
+     * over the beach nearer the camera. */
     if (!TerrainMesh_BeginObject(mesh, ISLAND_CASTLE_X, ISLAND_CASTLE_Z)) goto full;
     TerrainMesh_Fix(mesh);
     for (i = 0; i < ISLAND_CASTLE_FACE_COUNT; i++) {
         TerrainQuad q = ISLAND_CASTLE_FACES[i];
         for (k = 0; k < 4; k++) {
-            q.p[k].x = (short)(q.p[k].x + ISLAND_CASTLE_X);
-            q.p[k].y = (short)(q.p[k].y + y);
-            q.p[k].z = (short)(q.p[k].z + ISLAND_CASTLE_Z);
+            int over = q.p[k].y / ISLAND_CASTLE_SCALE;
+            q.p[k].x = (short)(q.p[k].x / ISLAND_CASTLE_SCALE + ISLAND_CASTLE_X);
+            q.p[k].y = (short)((over > 0 ? 0 : over) + y);
+            q.p[k].z = (short)(q.p[k].z / ISLAND_CASTLE_SCALE + ISLAND_CASTLE_Z);
         }
         if (!TerrainMesh_Add(mesh, &q)) goto full;
     }
-    take(&taken, ISLAND_CASTLE_X, ISLAND_CASTLE_Z, 400);
+    take(&taken, ISLAND_CASTLE_X, ISLAND_CASTLE_Z, CASTLE_ROOM);
 
-    /* Rocks along the shore: low ones anywhere, taller ones clear of the player's end. */
+    /* Rocks along the shore: low ones anywhere, taller ones clear of the player's end; none in front of the
+     * castle. */
     for (i = 0; i < ROCKS * 3 && taken.n < ROCKS + 1; i++) {
         int a = pick(&state, 0, 4095), piece = a * LAND_SEGMENTS / 4096;
         int edge = grass[piece] + SAND_WIDTH + pick(&state, -60, 60), r = pick(&state, 30, 70), h = pick(&state, 20, 60);
         int x = edge * TerrainMesh_Cos(a) / 4096, z = edge * TerrainMesh_Sin(a) / 4096;
-        if ((h > 40 && z - r < ISLAND_OPEN_Z) || !room(&taken, x, z, r)) continue;
+        if ((h > 40 && z - r < ISLAND_OPEN_Z) || hides_castle(x, z, r) || !room(&taken, x, z, r)) continue;
         if (mesh->count - start + 10 > ISLAND_MAX_QUADS) break;
         if (!TerrainMesh_BeginObject(mesh, x, z) ||
             !TerrainMesh_Prism(mesh, x, z, 5, r, r * 6 / 10, y + 8, y - h, pick(&state, 0, 4095), ISLAND_TEX_ROCK, 1)) {
@@ -240,13 +262,14 @@ int Island_Build(TerrainMesh *mesh, unsigned seed, int ground_y)
         take(&taken, x, z, r);
     }
 
-    /* Trees on the grass: at the sides and beyond the opponent's end, clear of the platform. */
+    /* Trees on the grass: at the sides and beyond the opponent's end, clear of the platform and out of the
+     * castle's way. */
     for (i = 0, trees = 0; i < TREES * 4 && trees < TREES; i++) {
         int a = pick(&state, 0, 4095), piece = a * LAND_SEGMENTS / 4096, d = pick(&state, 330, grass[piece] - 60);
         int x = d * TerrainMesh_Cos(a) / 4096, z = d * TerrainMesh_Sin(a) / 4096, trunk;
         if (z - TREE_CROWN < ISLAND_OPEN_Z || (abs(x) <= 330 && z <= 480)) continue;
         if (abs(x) <= ARENA_DK_HALF_X + 60 + TREE_CROWN && abs(z) <= ARENA_DK_HALF_Z + 60 + TREE_CROWN) continue;
-        if (!room(&taken, x, z, TREE_CROWN)) continue;
+        if (hides_castle(x, z, TREE_CROWN) || !room(&taken, x, z, TREE_CROWN)) continue;
         if (mesh->count - start + 11 > ISLAND_MAX_QUADS) break;
         if (!TerrainMesh_BeginObject(mesh, x, z)) goto full;
         trunk = mesh->count;
