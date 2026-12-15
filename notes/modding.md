@@ -3490,10 +3490,11 @@ platform and at every internal scale.
   * The model's table takes the place of the game's mat. The model spaces
     its zones wider than the game does, so the converter leaves its grid and
     zone faces out and builds the table again on the game's own zones
-    (`board.h`): the grid's colour under the whole table, and each zone's
-    picture just over it. `fields_3d.c` hooks `Model_DrawSlot`: while
-    `Duel_DrawFieldCards` draws the board and the arena stands
-    (`Terrain_HidesMat`), model slot 2, the gold mat, is drawn with its
+    (`board.h`): each zone's picture, and the grid's colour in strips
+    between the zones and round them, each strip reaching a little under
+    the zones beside it so no crack shows. `fields_3d.c` hooks
+    `Model_DrawSlot`: while `Duel_DrawFieldCards` draws the board and the
+    arena stands (`Terrain_HidesMat`), model slot 2, the gold mat, is drawn with its
     `hmd_unit_count` at 0, so none of its units show, and the count is put
     back afterwards. Clearing `is_active` instead would hide the mat too, but
     the slot's draw would then return before it sets the lights the cards are
@@ -3504,10 +3505,16 @@ platform and at every internal scale.
     in, each with its rungs (the trim faces above the lip, given to the pod
     at their end): the red one at the opponent's end and the blue one at the
     player's end, just in front of the hand view's camera, where the CPU's
-    turn looks back at it. The trim's lids, flat across the platform, are marked as lying
-    on the ground (they are ground, drawn under the decks), and the ground's
-    pieces of one rank are drawn lowest first. Triangles making a flat quad
-    are merged, and a lone triangle is a quad with p2 = p3.
+    turn looks back at it. The trim's lid, flat across the platform, lies on
+    the ground at the platform's top (y 0), lower than the table (the grid at
+    y -1, the zones at y -2) and the decks (y -5), and is cut away beneath
+    the table: a frame round it. The ground's pieces of one rank are drawn
+    lowest first, so the lid, the grid, the zones and the decks are drawn in
+    that order whatever the camera. The body's own flat top lies wholly
+    under the lid and is left out, and its base's top is cut down to the
+    rim showing round the body: the software picture pass above 1x pays for
+    every layer drawn. Triangles making a flat quad are merged, and a lone
+    triangle is a quad with p2 = p3.
   * The arena is a second layer drawn with the scenery's camera, always
     whole. Its ground goes after the scenery's, its decks after its body.
   * `ArenaDk_Clear` takes out of any scenery the objects that would stand on

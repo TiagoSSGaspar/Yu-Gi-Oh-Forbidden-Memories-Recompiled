@@ -12,6 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[2]
 MOD = ROOT / "mods/3d-fields"
 sys.path.insert(0, str(ROOT / "tools/pc"))
@@ -70,6 +72,71 @@ class ArenaModelTests(unittest.TestCase):
         for q in tops:   # y is down: smaller is higher
             self.assertLess(q["points"][0][1], next(iter(lid_y)))
             self.assertGreater(min(p[1] for q2 in decks for p in q2["points"]), -10)
+
+    def tiles(self):
+        return [q for q in self.result["quads"] if q["name"].startswith("table:") and q["name"] != "table:grid"]
+
+    def test_lid_lies_under_the_table(self):
+        """The trim's lid lies at the platform's top, lower than the table's grid and its zones (y is down), so
+        terrain.c, which draws the ground pieces of one rank highest last, draws it first whatever the camera;
+        and it is cut away under the zones, where it would only be drawn over."""
+        lids = [q for q in self.result["quads"] if q["name"] == "trim" and q["layer"] == model.ON_GROUND]
+        self.assertTrue(lids)
+        self.assertGreater(model.TABLE_GRID_Y, model.TABLE_Y)
+        reach_x = max(p[0] for q in self.tiles() for p in q["points"])
+        reach_z = max(p[2] for q in self.tiles() for p in q["points"])
+        self.assertEqual((reach_x, reach_z), (173, 274))
+        for q in lids:
+            xs, ys, zs = zip(*q["points"])
+            for y in ys:
+                self.assertGreater(y, model.TABLE_GRID_Y, q)
+            self.assertFalse(min(xs) < reach_x and max(xs) > -reach_x and min(zs) < reach_z and max(zs) > -reach_z, q)
+
+    def test_platform_top_is_covered_once(self):
+        """Every point of the lid's rectangle is covered by a piece lying on the platform (the lid's frame, the
+        table's grid, a zone or a deck), with nothing drawn under them for nothing: inside the body's walls no
+        flat ground of the lower rank (the body's top, its base's) lies under them, and a zone's own area, two
+        units in from its edges, is the only flat piece there. Unit squares are sampled by their middles, so
+        a crack a unit wide would show."""
+        quads = self.result["quads"]
+        lids = [q for q in quads if q["name"] == "trim" and q["layer"] == model.ON_GROUND]
+        x0 = min(p[0] for q in lids for p in q["points"])
+        x1 = max(p[0] for q in lids for p in q["points"])
+        z0 = min(p[2] for q in lids for p in q["points"])
+        z1 = max(p[2] for q in lids for p in q["points"])
+        self.assertEqual((x0, x1, z0, z1), (-219, 219, -407, 407))
+
+        def faces_up(q):
+            a, b, c = q["points"][:3]
+            return len({p[1] for p in q["points"]}) == 1 and model.cross(model.sub(b, a), model.sub(c, a))[1] > 0
+
+        def extent(q):
+            xs, zs = [p[0] for p in q["points"]], [p[2] for p in q["points"]]
+            return min(xs), max(xs), min(zs), max(zs)
+
+        flat = [q for q in quads if q["group"] == 0 and faces_up(q)]
+        depth = np.zeros((z1 - z0, x1 - x0), np.int32)
+        covered = np.zeros((z1 - z0, x1 - x0), bool)
+        for q in flat:
+            a, b, c, d = extent(q)
+            a, b, c, d = max(a, x0) - x0, min(b, x1) - x0, max(c, z0) - z0, min(d, z1) - z0
+            if a < b and c < d:
+                depth[c:d, a:b] += 1
+                if q["layer"] == model.ON_GROUND:
+                    covered[c:d, a:b] = True
+        holes = np.argwhere(~covered)
+        self.assertEqual(len(holes), 0, [(int(j) + x0, int(i) + z0) for i, j in holes[:8]])
+        for q in self.tiles():
+            a, b, c, d = extent(q)
+            inner = depth[c + 2 - z0:d - 2 - z0, a + 2 - x0:b - 2 - x0]
+            self.assertTrue(inner.size and (inner == 1).all(), (q["name"], extent(q), int(inner.max())))
+        walls = [p for q in quads if q["name"] == "side" for p in q["points"]]
+        wall_x, wall_z = max(abs(p[0]) for p in walls), max(abs(p[2]) for p in walls)
+        for q in flat:
+            if q["layer"] != model.GROUND:
+                continue
+            a, b, c, d = extent(q)
+            self.assertFalse(a < wall_x and b > -wall_x and c < wall_z and d > -wall_z, (q["name"], extent(q)))
 
     def test_numbers_match_the_header(self):
         h = self.header

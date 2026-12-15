@@ -19,7 +19,11 @@
 #define ARENA_DK_POD 1           /* the red pod: ARENA_DK_GROUPS[1], and the object the portrait and the visors fade with */
 #define ARENA_DK_POD_BLUE 11     /* the player's blue pod: ARENA_DK_GROUPS[11], with its portrait and visors */
 /* The table the cards stand on (the model's zone pictures on the game's own zones), lying just over the
- * platform's top: its grid's colour at y -1 over +-ARENA_DK_TABLE_HALF_X x +-ARENA_DK_TABLE_HALF_Z, each zone at y -2. */
+ * platform's top: each zone at y -2, and its grid's colour at y -1 in strips between the zones and round them,
+ * out to +-ARENA_DK_TABLE_HALF_X x +-ARENA_DK_TABLE_HALF_Z. The trim's lid lies at the platform's top, y 0, under
+ * the table, and is cut away beneath it: a frame round the table, reaching 2 units under the grid's border.
+ * terrain.c draws the ground pieces of one rank highest last, so the lid, the grid, the zones and the decks
+ * (y -5) are drawn in that order whatever the camera. */
 #define ARENA_DK_TABLE_HALF_X 200
 #define ARENA_DK_TABLE_HALF_Z 276
 #define ARENA_DK_TABLE_Y (-2)

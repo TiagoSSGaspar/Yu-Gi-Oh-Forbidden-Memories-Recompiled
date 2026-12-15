@@ -16,8 +16,12 @@ game's zones, board.h), both duelists (each pod shows its duelist's portrait
 instead, terrain.c), the model's flames (cones stand in, arena_dk.c) and
 every face turned straight down. Both pods go in, each with its rungs: the
 red one at the opponent's end, the blue one at the player's, which the CPU's
-turn looks back at. The trim's lids, flat across the whole platform, are
-marked as lying on the ground. Model metres become world units at 26.5 a metre,
+turn looks back at. The trim's lid, flat across the whole platform, is laid
+again at the platform's top, under the table, as a frame round it: it lies on
+the ground, and is cut away beneath the table, whose grid and zones cover
+that part. The body's own flat top, wholly under the lid, is left out, and
+its base's top is cut down to the rim showing round the body. Model metres
+become world units at 26.5 a metre,
 turned half round z (world x = -x, y down from the platform's top, z kept), so
 nothing is mirrored and the player's end stays at -z. Two triangles that share
 an edge, lie in one plane and map their picture as one parallelogram become
@@ -95,6 +99,8 @@ TABLE_Z = ((-276, -196, "plate"), (-196, -127, "zone_spell"), (-127, -63, "zone_
            (127, 196, "zone_spell"), (196, 276, "plate"))
 TABLE_HALF_X, TABLE_HALF_Z = 200, 276
 TABLE_Y, TABLE_GRID_Y, TABLE_GAP = -2, -1, 2
+TABLE_UNDER = 2               # how far each strip of the grid runs under the zones beside it, so no crack opens
+LID_Y = TABLE_GRID_Y + 1      # the lid: the platform's top, lower than the table, so always drawn under it
 
 def half_up(value):
     return int(math.floor(value + 0.5))
@@ -206,6 +212,12 @@ def is_lid(name, points):
             max(zs) - min(zs) >= LID_SPAN)
 
 
+def is_body_top(name, points, normal):
+    """Whether a face is a flat top of the platform's body or of its base: level, its outward normal up (y is
+    down)."""
+    return name in BODY and len({p[1] for p in points}) == 1 and normal[1] < 0
+
+
 def affine(a, b, c, d):
     """Whether one affine map takes the corners a b c d (point, uv) to their
     texture coordinates: then the quad, split along its other diagonal,
@@ -281,24 +293,63 @@ def digit_picture(d):
     return image
 
 
-def flat_quad(name, x0, z0, x1, z1, y, rect, shade):
-    """A quad lying flat at height y over x0..x1, z0..z1 (x0 < x1, z0 < z1), facing up, showing `rect` whole."""
+def flat_quad(name, x0, z0, x1, z1, y, rect, shade, layer=ON_GROUND):
+    """A quad of the ground lying flat at height y over x0..x1, z0..z1 (x0 < x1, z0 < z1), facing up, showing
+    `rect` whole."""
     u0, v0, w, h = inset(rect)
-    return {"name": name, "group": 0, "layer": ON_GROUND, "shade": shade,
+    return {"name": name, "group": 0, "layer": layer, "shade": shade,
             "points": [(x0, y, z1), (x1, y, z1), (x0, y, z0), (x1, y, z0)],
             "uv": [(u0, v0), (u0 + w - 1, v0), (u0, v0 + h - 1), (u0 + w - 1, v0 + h - 1)]}
 
 
+def frame(name, outer, hole, y, rect, shade, layer):
+    """Flat quads at height y covering the rectangle `outer` (x0, z0, x1, z1) but for the rectangle `hole` inside
+    it: its two ends whole, then its two sides between them."""
+    x0, z0, x1, z1 = outer
+    hx0, hz0, hx1, hz1 = hole
+    pieces = ((x0, z0, x1, hz0), (x0, hz1, x1, z1), (x0, hz0, hx0, hz1), (hx1, hz0, x1, hz1))
+    return [flat_quad(name, a, b, c, d, y, rect, shade, layer) for a, b, c, d in pieces]
+
+
 def table_quads(rects):
-    """The table the cards stand on: the grid's colour under it all, then each zone's picture."""
+    """The table the cards stand on: each zone's picture, and the grid's colour in strips between the zones and
+    round them out to the table's edge: its two long sides, its two ends, a strip between each two rows and one
+    between each two columns. Each strip runs TABLE_UNDER under the zones beside it, so no crack opens between
+    them; the zones, higher, are drawn over it. Under the zones themselves nothing of the grid is drawn."""
     up = shade_of((0, -1, 0))
-    quads = [flat_quad("table:grid", -TABLE_HALF_X, -TABLE_HALF_Z, TABLE_HALF_X, TABLE_HALF_Z, TABLE_GRID_Y,
-                       rects["grid"], up)]
+    reach_x, reach_z = TABLE_X[-1] - TABLE_GAP, TABLE_Z[-1][1] - TABLE_GAP   # the zones' outer edges
+    inner_x, inner_z, half_gap = reach_x - TABLE_UNDER, reach_z - TABLE_UNDER, TABLE_GAP + TABLE_UNDER
+    strips = [(-TABLE_HALF_X, -TABLE_HALF_Z, -inner_x, TABLE_HALF_Z),   # the long sides
+              (inner_x, -TABLE_HALF_Z, TABLE_HALF_X, TABLE_HALF_Z),
+              (-inner_x, -TABLE_HALF_Z, inner_x, -inner_z),             # the ends
+              (-inner_x, inner_z, inner_x, TABLE_HALF_Z)]
+    strips += [(-inner_x, z1 - half_gap, inner_x, z1 + half_gap) for _, z1, _ in TABLE_Z[:-1]]
+    strips += [(x - half_gap, -inner_z, x + half_gap, inner_z) for x in TABLE_X[1:-1]]
+    quads = [flat_quad("table:grid", x0, z0, x1, z1, TABLE_GRID_Y, rects["grid"], up) for x0, z0, x1, z1 in strips]
     for z0, z1, picture in TABLE_Z:
         for x0, x1 in zip(TABLE_X, TABLE_X[1:]):
             quads.append(flat_quad("table:" + picture, x0 + TABLE_GAP, z0 + TABLE_GAP, x1 - TABLE_GAP,
                                    z1 - TABLE_GAP, TABLE_Y, rects[picture], up))
     return quads
+
+
+def platform_quads(rects, tops):
+    """The platform's flat tops, left out of the model's faces (`tops`: each one's corners and shade, by model
+    object), laid again where they show: the trim's lid at LID_Y, under the table, as a frame round the table's
+    zones and its grid's inner part, reaching TABLE_GAP under the grid's border; and the top of the body's base
+    as the rim round the body. The body's own top lies wholly under the lid: left out."""
+    def extent(name):
+        xs, ys, zs = zip(*tops[name]["points"])
+        if len(set(ys)) != 1:
+            raise SystemExit(f"fields_3d_arena_model: the model's {name} has flat tops at more than one height")
+        return (min(xs), min(zs), max(xs), max(zs)), ys[0]
+
+    lid, _ = extent("trim")
+    body, _ = extent("side")
+    base, base_y = extent("base_dark")
+    hole = (-TABLE_HALF_X + TABLE_GAP, -TABLE_HALF_Z + TABLE_GAP, TABLE_HALF_X - TABLE_GAP, TABLE_HALF_Z - TABLE_GAP)
+    return (frame("trim", lid, hole, LID_Y, rects["trim"], tops["trim"]["shade"], ON_GROUND) +
+            frame("base_dark", base, body, base_y, rects["base_dark"], tops["base_dark"]["shade"], GROUND))
 
 
 def page_picture(folder, materials, rects):
@@ -331,7 +382,7 @@ def convert(model=MODEL):
     for i, name in enumerate(flat):
         rects[name] = (*SWATCH_SLOTS[i], SWATCH, SWATCH)
 
-    triangles = []
+    triangles, tops = [], {}
     for name, corners in faces:
         model_points = [vertices[v] for v, _ in corners]
         x = -sum(p[0] for p in model_points) / 3
@@ -350,8 +401,10 @@ def convert(model=MODEL):
         else:
             uv = [(rect[0] + rect[2] // 2, rect[1] + rect[3] // 2)] * 3
         layer = GROUND if name in BODY else ON_GROUND if name in DECKS else OBJECT
-        if is_lid(name, points):   # ground lying on the platform, under the decks: not an object
-            group, layer = "ground", ON_GROUND
+        if is_lid(name, points) or is_body_top(name, points, normal):   # laid again by platform_quads
+            top = tops.setdefault(name, {"points": [], "shade": shade_of(normal)})
+            top["points"] += points
+            continue
         triangles.append({"name": name, "group": group, "layer": layer, "points": points, "uv": uv,
                           "normal": normal, "shade": shade_of(normal)})
 
@@ -367,7 +420,7 @@ def convert(model=MODEL):
             corners, i = [a, c, b, b], i + 1   # a triangle: p2 = p3
         quads.append({"name": t1["name"], "group": GROUPS.index(t1["group"]), "layer": t1["layer"],
                       "shade": t1["shade"], "points": [p for p, _ in corners], "uv": [t for _, t in corners]})
-    quads = table_quads(rects) + quads
+    quads = table_quads(rects) + platform_quads(rects, tops) + quads
     quads.sort(key=lambda q: q["group"])   # stable: the model's order within an object
 
     groups, first = [], 0
