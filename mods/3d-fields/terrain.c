@@ -301,27 +301,9 @@ static int arena_dk_ready(void)
 /* The Duelist Kingdom arena, built once for the ground's height. */
 static int build_arena(int ground)
 {
-    int i;
     if (arena_built == ground) return arena.mesh.count > 0;
     TerrainMesh_Init(&arena.mesh, arena_quads, ARENA_QUADS);
     if (!ArenaDk_Build(&arena.mesh, ground)) say("the Duelist Kingdom arena does not fit\n");
-    /* The trim's lids lie flat across the whole platform: sorted by depth with the cards, as objects,
-     * they would be drawn over the mat when seen low; they are ground lying on ground. */
-    for (i = 0; i < arena.mesh.count; i++) {
-        TerrainQuad *q = &arena.mesh.quads[i];
-        int lo_x = q->p[0].x, hi_x = lo_x, lo_z = q->p[0].z, hi_z = lo_z, j;
-        for (j = 1; j < 4; j++) {
-            if (q->p[j].x < lo_x) lo_x = q->p[j].x;
-            if (q->p[j].x > hi_x) hi_x = q->p[j].x;
-            if (q->p[j].z < lo_z) lo_z = q->p[j].z;
-            if (q->p[j].z > hi_z) hi_z = q->p[j].z;
-        }
-        if (q->layer == TERRAIN_OBJECT && q->p[0].y == q->p[1].y && q->p[0].y == q->p[2].y &&
-            q->p[0].y == q->p[3].y && hi_x - lo_x >= 300 && hi_z - lo_z >= 300) {
-            q->layer = TERRAIN_ON_GROUND;
-            q->object = 0;
-        }
-    }
     finish_layer(&arena);
     arena_built = ground;
     say("the Duelist Kingdom arena: %d quads, %d objects\n", arena.mesh.count, arena.mesh.objects);
@@ -517,6 +499,7 @@ typedef struct {
     POLY_GT4 prim;
     int depth;
     int rank;
+    int top;   /* its highest corner: the smallest y */
 } Sorted;
 
 static Sorted ground_list[1024];
@@ -712,6 +695,16 @@ static int too_wide(const POLY_GT4 *prim)
     return hi_x - lo_x > 1000 || hi_y - lo_y > 500;
 }
 
+/* A quad's smallest y: its highest corner. */
+static int top_of(const TerrainQuad *q)
+{
+    int top = q->p[0].y, i;
+    for (i = 1; i < 4; i++) {
+        if (q->p[i].y < top) top = q->p[i].y;
+    }
+    return top;
+}
+
 /* A ground tile, split in four (and again) where a corner will not project,
  * so the ground under and beside the camera has no hole: only the pieces
  * really behind it are left out. */
@@ -743,6 +736,7 @@ static void emit_ground(const Layer *layer, const TerrainQuad *q, int sign, int 
             ground_list[grounds].prim = prim;
             ground_list[grounds].depth = depth;
             ground_list[grounds].rank = layer->rank + (q->layer == TERRAIN_ON_GROUND);
+            ground_list[grounds].top = top_of(q);
             grounds++;
         } else {
             n_lost++;
@@ -799,10 +793,14 @@ static void draw_layer(Layer *layer, int sign)
 }
 
 /* Whether ground piece a goes in before b: the entry's head is drawn first,
- * so a higher rank first, then near before far. */
+ * so a higher rank first; within a rank above 0 (the arena's) the lower piece
+ * first, so a deck is drawn over the lid it lies on whatever their depths; then
+ * near before far. */
 static int ground_before(const Sorted *a, const Sorted *b)
 {
-    return a->rank != b->rank ? a->rank > b->rank : a->depth < b->depth;
+    if (a->rank != b->rank) return a->rank > b->rank;
+    if (a->rank > 0 && a->top != b->top) return a->top > b->top;
+    return a->depth < b->depth;
 }
 
 /* The ground gathered this frame, into the back table's last entry: drawn
@@ -824,8 +822,6 @@ static void flush_ground(void)
     }
 }
 
-/* The scan ring: an additive cyan band on the ground at radius `ring`,
- * sorted with the cards, so it sweeps over the board too. */
 /* The scan ring's height at x, z of a ring of `radius`: before the Duelist
  * Kingdom arena, the mat's top while the ring is within it and the ground
  * beyond; with it, the mat's top over the mat, the platform's top over the
@@ -839,6 +835,8 @@ static int ring_y(int x, int z, int radius, int dk)
     return ground + ARENA_DK_RISE;
 }
 
+/* The scan ring: an additive cyan band on the ground at radius `ring`,
+ * sorted with the cards, so it sweeps over the board too. */
 static void draw_ring(int radius, int dk)
 {
     GsOT *middle = gGraphics_apOrderingTables[2];

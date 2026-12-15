@@ -15,7 +15,8 @@ What the camera never sees is left out: the zone grid (under the mat), the
 player's pod with its rungs (the open end: the camera does see that end on
 the CPU's turn, and it is left open), both duelists (the opponent's portrait
 stands in the red pod instead, terrain.c), the model's flames (cones stand
-in, arena_dk.c) and every face turned straight down. Model metres become world units at 26.5 a metre,
+in, arena_dk.c) and every face turned straight down. The trim's lids, flat
+across the whole platform, are marked as lying on the ground. Model metres become world units at 26.5 a metre,
 turned half round z (world x = -x, y down from the platform's top, z kept), so
 nothing is mirrored and the player's end stays at -z. Two triangles that share
 an edge, lie in one plane and map their picture as one parallelogram become
@@ -61,6 +62,7 @@ STAIRS = {"stairs", "stairs_rail"}
 BODY = {"side", "base_dark"}     # the platform: ground
 DECKS = {"deck_blue", "deck_red"}  # lying on it: ground drawn after the body
 TRIM = {"trim"}
+LID_SPAN = 300                # a flat trim face this wide each way is a lid across the platform
 LIP = -10                     # trim faces above this world y (smaller: y is down) are the pods' rungs
 FLAMES = ("flame_yellow", "flame_green", "flame_pink", "flame_orange")
 GROUPS = ("ground", "pod", "projector-x-z", "projector+x-z", "projector-x+z", "projector+x+z", "stairs",
@@ -178,6 +180,13 @@ def group_of(name, x, y, z):
             return None if z < 0 else "pod"
         return f"trim{side_of(x)}x{side_of(z)}z"
     raise SystemExit(f"fields_3d_arena_model: no rule for the model's {name}")
+
+
+def is_lid(name, points):
+    """Whether a face is one of the trim's lids: flat, and wide both ways across the platform."""
+    xs, ys, zs = zip(*points)
+    return (name in TRIM and len(set(ys)) == 1 and max(xs) - min(xs) >= LID_SPAN and
+            max(zs) - min(zs) >= LID_SPAN)
 
 
 def affine(a, b, c, d):
@@ -300,6 +309,8 @@ def convert(model=MODEL):
         else:
             uv = [(rect[0] + rect[2] // 2, rect[1] + rect[3] // 2)] * 3
         layer = GROUND if name in BODY else ON_GROUND if name in DECKS else OBJECT
+        if is_lid(name, points):   # ground lying on the platform, under the decks: not an object
+            group, layer = "ground", ON_GROUND
         triangles.append({"name": name, "group": group, "layer": layer, "points": points, "uv": uv,
                           "normal": normal, "shade": shade_of(normal)})
 

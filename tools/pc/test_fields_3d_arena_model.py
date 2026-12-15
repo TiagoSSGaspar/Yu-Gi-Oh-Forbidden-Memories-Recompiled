@@ -62,6 +62,22 @@ class ArenaModelTests(unittest.TestCase):
                 if z < -215 and abs(x) <= self.result["half_x"] + 20:
                     self.assertGreaterEqual(y, -5, q["name"])
 
+    def test_decks_lie_over_the_lid(self):
+        lids = [q for q in self.result["quads"] if q["name"] == "trim" and q["layer"] == model.ON_GROUND]
+        decks = [q for q in self.result["quads"] if q["name"] in model.DECKS]
+        self.assertTrue(lids and decks)
+        for q in lids:
+            self.assertEqual(q["group"], 0)
+        for q in decks:
+            self.assertEqual(q["layer"], model.ON_GROUND)
+        lid_y = {p[1] for q in lids for p in q["points"]}
+        self.assertEqual(len(lid_y), 1)
+        tops = [q for q in decks if len({p[1] for p in q["points"]}) == 1]
+        self.assertTrue(tops)
+        for q in tops:   # y is down: smaller is higher
+            self.assertLess(q["points"][0][1], next(iter(lid_y)))
+            self.assertGreater(min(p[1] for q2 in decks for p in q2["points"]), -10)
+
     def test_numbers_match_the_header(self):
         h = self.header
         self.assertEqual(h["ARENA_DK_HALF_X"], self.result["half_x"])
