@@ -49,6 +49,7 @@
 #include "arena_dk_portrait.h"
 #include "game/ai_script.h"
 #include "game/duel_scene.h"
+#include "game/duel_effect_tables.h"
 #include "pc/free_duel/duelists.h"
 #include "forest.h"
 #include "island.h"
@@ -71,6 +72,7 @@ extern u8 gDuel_bTerrain;  /* 0 the plain board, 1 the Forest, ... */
  * bit 0x20 once that read has finished; the word is cleared when the effect ends, and a new effect writes it
  * whole when it starts. */
 extern u16 gDuel_wCardEffectFlags;
+#define FLOOR_READING 0x40
 #define FLOOR_LOADED 0x20
 /* A zone's shade while it shows the field's floor (128 the texture as it is): the light the game's own mat gets,
  * so the floor is as bright on the table as on the mat. The game lights its stage with an ambient of one half
@@ -192,7 +194,8 @@ static signed char zone_row[ARENA_QUADS], zone_column[ARENA_QUADS];
 static int built = -1;           /* the scenery, seed and ground the mesh was built for, -1 none */
 static int shown = -1;           /* the scenery drawn (SCENERIES), -1 none */
 /* The field `shown` was chosen for (gDuel_bTerrain, or the "force" setting), -1 none: the island stands for the
- * plain board and for a mod's field alike, so `shown` cannot say which. */
+ * plain board and for a mod's field alike, so `shown` cannot say which. With "force" set to another field than the
+ * duel's, the zones stay grey: VRAM holds the duel's floor, not the forced one. */
 static int shown_terrain = -1;
 static ArenaDkFloorState floor_state;   /* which field's floor the game has in VRAM */
 static unsigned clock_frames;    /* Terrain_Tick's count */
@@ -1156,6 +1159,19 @@ static void draw_life_points(int sign)
     }
 }
 
+/* 1 while a field card's effect has set the terrain but not yet read its floor into VRAM (DuelEffect_ApplyTerrain,
+ * src/game/duel_scene.c): its first call sets gDuel_bTerrain and the effect's INITIALIZED bit, and it sets
+ * FLOOR_LOADED only once the read has finished. The running effect is a field card's when its index's group is
+ * TERRAIN, as the game's own dispatch (DuelEffect_UpdateCardEffect) reads it. A state loaded then must wait for
+ * the floor as a switch does: VRAM still holds the board's floor from before. */
+static int floor_loading(void)
+{
+    u16 f = gDuel_wCardEffectFlags;
+    int i = gDuel_sCardEffectIndex;
+    return (f & DUEL_CARD_EFFECT_FLAG_ACTIVE) && (f & DUEL_CARD_EFFECT_FLAG_INITIALIZED) && !(f & FLOOR_LOADED) &&
+           i >= 0 && i < DUEL_EFFECT_ID_COUNT && gDuelEffect_abGroupByEffectId[i] == DUEL_EFFECT_GROUP_TERRAIN;
+}
+
 int Terrain_HidesMat(void)
 {
     return gModel_aSlots[2].is_active && gViewState_Current.orbit_angle < tunable("pitch", 4096) && arena_wanted() &&
@@ -1172,7 +1188,9 @@ void Terrain_Draw(void)
     if (!drawn_before || gap > GAP_FRAMES) {
         shown = want; /* a new duel or screen: no animation */
         level = want >= 0 ? FULL : 0;
-        ArenaDkFloor_Start(&floor_state, gDuel_bTerrain);   /* its field's floor came with the duel */
+        /* Its field's floor came with the duel, unless a field card's effect is still reading it (a state loaded
+         * in the middle of the effect). */
+        ArenaDkFloor_Start(&floor_state, gDuel_bTerrain, floor_loading());
     } else if (shown != want) {
         if (shown >= 0 && level > 0) {
             level = level - step < 0 ? 0 : level - step; /* the old one sinks away... */
@@ -1187,11 +1205,14 @@ void Terrain_Draw(void)
      * the field changes under the same scenery (the island, from the plain board to a mod's field). */
     if (shown == want) shown_terrain = field;
     /* Every frame the board is drawn, whether or not the mod draws anything, so the moment the field effect
-     * says the new floor is in VRAM is never missed. */
+     * starts reading the new floor, or says it is in VRAM, is never missed. Every effect writes the flag word whole
+     * when it starts, so FLOOR_READING while a floor is waited for is the field effect's. */
     {
         int was = floor_state.floor, waited = floor_state.waiting + 1;
-        ArenaDkFloor_Step(&floor_state, gDuel_bTerrain, (gDuel_wCardEffectFlags & FLOOR_LOADED) != 0);
-        if (floor_state.floor != was) {
+        u16 flags = gDuel_wCardEffectFlags;
+        ArenaDkFloor_Step(&floor_state, gDuel_bTerrain, (flags & FLOOR_LOADED) != 0,
+                          (flags & (FLOOR_READING | FLOOR_LOADED)) == FLOOR_READING);
+        if (floor_state.floor != was && floor_state.floor >= 0) {
             say("field %d's floor is in VRAM, %d frames after the field changed\n", floor_state.floor, waited);
         }
     }

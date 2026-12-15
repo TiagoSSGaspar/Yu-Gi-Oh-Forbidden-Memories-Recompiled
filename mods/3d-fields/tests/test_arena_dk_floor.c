@@ -83,25 +83,62 @@ static void test_state(void)
 {
     ArenaDkFloorState s;
     int i;
-    ArenaDkFloor_Start(&s, 0);
+    ArenaDkFloor_Start(&s, 0, 0);
     CHECK(s.floor == 0);
-    ArenaDkFloor_Step(&s, 0, 0);
+    ArenaDkFloor_Step(&s, 0, 0, 0);
     CHECK(s.floor == 0);
     /* a field card: the terrain changes first; a "loaded" already up is stale and does not count */
-    ArenaDkFloor_Step(&s, 1, 1);
+    ArenaDkFloor_Step(&s, 1, 1, 0);
     CHECK(s.floor == 0);
-    ArenaDkFloor_Step(&s, 1, 0);
+    ArenaDkFloor_Step(&s, 1, 0, 0);
     CHECK(s.floor == 0);
-    ArenaDkFloor_Step(&s, 1, 1);                      /* the transfer is done */
+    ArenaDkFloor_Step(&s, 1, 1, 0);                   /* the transfer is done */
     CHECK(s.floor == 1);
-    ArenaDkFloor_Step(&s, 1, 0);
+    ArenaDkFloor_Step(&s, 1, 0, 0);
     CHECK(s.floor == 1);
     /* the field effect never says so: after ARENA_DK_FLOOR_WAIT frames the floor is taken as loaded */
-    for (i = 0; i < ARENA_DK_FLOOR_WAIT; i++) ArenaDkFloor_Step(&s, 5, 0);
+    for (i = 0; i < ARENA_DK_FLOOR_WAIT; i++) ArenaDkFloor_Step(&s, 5, 0, 0);
     CHECK(s.floor == 5);
     /* a duel shown from scratch: its whole package is loaded */
-    ArenaDkFloor_Start(&s, 3);
+    ArenaDkFloor_Start(&s, 3, 0);
     CHECK(s.floor == 3);
+}
+
+static void test_state_loaded_during_the_field_effect(void)
+{
+    /* the field effect has set the terrain but not read its floor into VRAM yet: nothing shows until it has */
+    ArenaDkFloorState s;
+    ArenaDkFloor_Start(&s, 1, 1);
+    CHECK(!ArenaDkFloor_Shows(1, s.floor, -1, 0));
+    ArenaDkFloor_Step(&s, 1, 0, 0);
+    CHECK(!ArenaDkFloor_Shows(1, s.floor, -1, 0));
+    ArenaDkFloor_Step(&s, 1, 0, 1);                   /* the floor being read */
+    CHECK(!ArenaDkFloor_Shows(1, s.floor, -1, 0));
+    ArenaDkFloor_Step(&s, 1, 1, 0);                   /* read */
+    CHECK(s.floor == 1);
+    CHECK(ArenaDkFloor_Shows(1, s.floor, -1, 0));
+    ArenaDkFloor_Start(&s, 3, 0);
+    CHECK(s.floor == 3);
+}
+
+static void test_state_read_while_the_old_scenery_sinks(void)
+{
+    /* a long sink: the old floor shows under the sinking scenery until the game starts reading the new floor over
+     * it; from then on neither is whole in VRAM, so nothing shows until the read is done */
+    ArenaDkFloorState s;
+    ArenaDkFloor_Start(&s, 1, 0);
+    ArenaDkFloor_Step(&s, 5, 0, 0);                   /* the Sea played: the Forest sinks */
+    CHECK(s.floor == 1);
+    CHECK(ArenaDkFloor_Shows(1, s.floor, 300, 0));
+    ArenaDkFloor_Step(&s, 5, 0, 1);                   /* the Sea's floor read over the Forest's */
+    CHECK(!ArenaDkFloor_Shows(1, s.floor, 300, 0) && !ArenaDkFloor_Shows(5, s.floor, 300, 0));
+    ArenaDkFloor_Step(&s, 5, 0, 1);
+    CHECK(!ArenaDkFloor_Shows(1, s.floor, 300, 0) && !ArenaDkFloor_Shows(5, s.floor, 300, 0));
+    ArenaDkFloor_Step(&s, 5, 1, 0);                   /* read */
+    CHECK(s.floor == 5);
+    /* reading said with nothing waited for (another effect's bit): the floor stays */
+    ArenaDkFloor_Step(&s, 5, 0, 1);
+    CHECK(s.floor == 5);
 }
 
 int main(void)
@@ -112,7 +149,12 @@ int main(void)
     test_zone_at();
     test_shows();
     test_state();
-    if (failures) return 1;
+    test_state_loaded_during_the_field_effect();
+    test_state_read_while_the_old_scenery_sinks();
+    if (failures) {
+        printf("test_arena_dk_floor: %d failures\n", failures);
+        return 1;
+    }
     puts("test_arena_dk_floor: OK");
     return 0;
 }

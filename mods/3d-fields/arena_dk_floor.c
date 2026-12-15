@@ -68,14 +68,14 @@ int ArenaDkFloor_Shows(int terrain, int floor, int ring, int distance)
     return ring < 0 || distance < ring;
 }
 
-void ArenaDkFloor_Start(ArenaDkFloorState *state, int terrain)
+void ArenaDkFloor_Start(ArenaDkFloorState *state, int terrain, int loading)
 {
-    state->floor = terrain;
+    state->floor = loading ? -1 : terrain;
     state->waiting = 0;
     state->seen_down = 0;
 }
 
-void ArenaDkFloor_Step(ArenaDkFloorState *state, int terrain, int loaded)
+void ArenaDkFloor_Step(ArenaDkFloorState *state, int terrain, int loaded, int reading)
 {
     if (terrain == state->floor) {
         state->waiting = 0;
@@ -85,6 +85,9 @@ void ArenaDkFloor_Step(ArenaDkFloorState *state, int terrain, int loaded)
     if (state->waiting == 0) state->seen_down = 0;   /* a new change: what `loaded` said before is not about it */
     state->waiting++;
     if (!loaded) state->seen_down = 1;
+    /* The new floor is being read over the old one, which the old scenery's zones still show while it sinks (with
+     * a long "frames"): from now on VRAM holds neither whole, so no zone shows a floor until the read is done. */
+    if (reading) state->floor = -1;
     if ((loaded && state->seen_down) || state->waiting >= ARENA_DK_FLOOR_WAIT) {
         state->floor = terrain;
         state->waiting = 0;

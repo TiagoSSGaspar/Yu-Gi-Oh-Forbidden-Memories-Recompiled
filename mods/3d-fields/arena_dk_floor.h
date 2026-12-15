@@ -11,8 +11,9 @@
 #define ARENA_DK_FLOOR_Y 256
 #define ARENA_DK_ROWS 8       /* the table's rows, the player's end (0) to the opponent's (7) */
 #define ARENA_DK_COLUMNS 5    /* its columns, -x to +x */
-/* Frames a field's floor is waited for after the field changes, when the field effect never says it has
- * loaded it (a state loaded in the middle of the effect): then it is taken as loaded. */
+/* Frames a field's floor is waited for, after the field changes or from a state loaded in the middle of the field
+ * effect (ArenaDkFloor_Start's `loading`), when the effect never says it has loaded it: then it is taken as
+ * loaded. */
 #define ARENA_DK_FLOOR_WAIT 600
 
 /* The piece of the floor a row shows: its texel rows v .. v + h - 1, its palette's place in VRAM, and whether
@@ -36,16 +37,18 @@ int ArenaDkFloor_ZoneAt(int x, int z, int *row, int *column);
 int ArenaDkFloor_Shows(int terrain, int floor, int ring, int distance);
 
 /* Which field's floor the game has in VRAM. A duel loads its field's whole package; a field card sets the
- * terrain first and loads the new floor some frames later, then says so (`loaded`). */
+ * terrain first and reads the new floor some frames later (`reading`), then says it is loaded (`loaded`). */
 typedef struct {
-    int floor;      /* the field whose floor is loaded */
+    int floor;      /* the field whose floor is loaded, -1 none while a floor is being read */
     int waiting;    /* frames since the terrain changed away from `floor`, 0 when it has not */
     int seen_down;  /* `loaded` has been down since the change, so its next rise is this field's */
 } ArenaDkFloorState;
 
-/* A duel shown from scratch on `terrain`: its floor is loaded. */
-void ArenaDkFloor_Start(ArenaDkFloorState *state, int terrain);
-/* Each frame: `terrain` the duel's field now, `loaded` 1 while the field effect says its floor is loaded. */
-void ArenaDkFloor_Step(ArenaDkFloorState *state, int terrain, int loaded);
+/* A duel shown from scratch on `terrain`: its floor is loaded, unless `loading`: the field effect has set the
+ * terrain but not yet read its floor into VRAM; the floor is then waited for as on a switch. */
+void ArenaDkFloor_Start(ArenaDkFloorState *state, int terrain, int loading);
+/* Each frame: `terrain` the duel's field now, `loaded` 1 while the field effect says its floor is loaded,
+ * `reading` 1 while it reads a floor into VRAM and has not yet said so. */
+void ArenaDkFloor_Step(ArenaDkFloorState *state, int terrain, int loaded, int reading);
 
 #endif
