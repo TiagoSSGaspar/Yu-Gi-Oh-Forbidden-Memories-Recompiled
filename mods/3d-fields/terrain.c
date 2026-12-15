@@ -72,6 +72,12 @@ extern u8 gDuel_bTerrain;  /* 0 the plain board, 1 the Forest, ... */
  * whole when it starts. */
 extern u16 gDuel_wCardEffectFlags;
 #define FLOOR_LOADED 0x20
+/* A zone's shade while it shows the field's floor (128 the texture as it is): the light the game's own mat gets,
+ * so the floor is as bright on the table as on the mat. The game lights its stage with an ambient of one half
+ * and three flat lights (Model_InitLightTriplet, tools/pc/fm_editor/board_model.py), and a floor facing up
+ * takes two of them, 128 of 255 each, from 5000 of 6164 straight above: 1/2 + 2 * 0.811 * 128/255, about
+ * 1.31 times the texture, 168. The rest of the table keeps the arena's own shades. */
+#define FLOOR_SHADE 168
 
 typedef struct {
     const char *name;
@@ -368,6 +374,12 @@ static void find_zones(int ground)
         found++;
     }
     say("the table's floor: %d zones\n", found);
+    if (found != ARENA_DK_ROWS * ARENA_DK_COLUMNS) {
+        /* A changed model whose zones no longer lie where ArenaDkFloor_ZoneAt looks: those it misses keep the
+         * arena's grey on every field. */
+        say("warning: the table's floor has %d zones, not %d: the model's zones have moved\n", found,
+            ARENA_DK_ROWS * ARENA_DK_COLUMNS);
+    }
 }
 
 /* The Duelist Kingdom arena, built once for the ground's height. */
@@ -790,10 +802,11 @@ static int top_of(const TerrainQuad *q)
 }
 
 /* Layer quad i as a zone of the table shows the field's own floor: `out` a copy of it whose corners read the
- * floor's piece for its row (ArenaDkFloor_Uv, each corner by the side of the zone it stands at), and that piece
- * returned; 0 for a quad that is not a zone, or a zone that keeps its picture on the arena's page this frame (the
- * plain board, a floor the game has not loaded yet, a zone the scan ring has not reached). The ring is 0 at a
- * field switch's turn, between the old scenery gone and the new one rising, when begin_frame's ring is -1. */
+ * floor's piece for its row (ArenaDkFloor_Uv, each corner by the side of the zone it stands at), lit as the
+ * game lights its mat (FLOOR_SHADE), and that piece returned; 0 for a quad that is not a zone, or a zone that
+ * keeps its picture on the arena's page this frame (the plain board, a floor the game has not loaded yet, a zone
+ * the scan ring has not reached). The ring is 0 at a field switch's turn, between the old scenery gone and the
+ * new one rising, when begin_frame's ring is -1. */
 static const ArenaDkFloorPiece *floor_quad(const Layer *layer, int i, TerrainQuad *out)
 {
     const TerrainQuad *q = &layer->mesh.quads[i];
@@ -817,6 +830,7 @@ static const ArenaDkFloorPiece *floor_quad(const Layer *layer, int i, TerrainQua
     for (j = 0; j < 4; j++) {
         ArenaDkFloor_Uv(zone_row[i], zone_column[i], q->p[j].x == max_x, q->p[j].z == max_z, &out->uv[j][0],
                         &out->uv[j][1]);
+        out->shade[j] = FLOOR_SHADE;   /* the zones lie well inside the arena's fog, which leaves them whole */
     }
     return ArenaDkFloor_Piece(zone_row[i]);
 }
@@ -847,7 +861,7 @@ static void emit_ground(const Layer *layer, const TerrainQuad *q, int sign, int 
     made = make_prim(layer, q, sign, layer->page, &prim, &depth);
     if (made > 0 && piece) {
         /* The floor where the game keeps it, four bits a texel through the piece's own palette: VRAM itself,
-         * no bank. The shades stay the zone's; nothing fades. */
+         * no bank. The shades are floor_quad's (FLOOR_SHADE); nothing fades. */
         prim.tpage = (u16)GetTPage(0, 0, ARENA_DK_FLOOR_X, ARENA_DK_FLOOR_Y);
         prim.clut = (u16)GetClut(piece->clut_x, piece->clut_y);
     }
