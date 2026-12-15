@@ -3516,7 +3516,10 @@ platform and at every internal scale.
     every layer drawn. Triangles making a flat quad are merged, and a lone
     triangle is a quad with p2 = p3.
   * The arena is a second layer drawn with the scenery's camera, always
-    whole. Its ground goes after the scenery's, its decks after its body.
+    whole. Its ground has ranks of its own (2, and 3 for what lies on it)
+    above the scenery's (0, and 1 for what lies on it, such as the island's
+    rings), so it goes after the scenery's whatever their heights, and its
+    decks after its body.
   * `ArenaDk_Clear` takes out of any scenery the objects that would stand on
     the platform, its table included, the projectors or the stairs.
   * Each pod shows a portrait and, on its two visors, the life points the
@@ -3527,8 +3530,11 @@ platform and at every internal scale.
     as the story shows him. Both are written into page 7 while playing, the
     opponent's at u 0 and the player's at u 64. A pod between the camera and
     the board fades as tall objects do, so the blue one never covers the
-    cards on the player's turn. The flames are additive cones breathing by
-    `gMain_dwFrameCounter`, so a loaded state draws the same frame.
+    cards on the player's turn; unlike a scenery's trees, which keep a trace,
+    it fades all the way and is then not drawn at all, portrait and life
+    points included, so no ghost of its faces is left over the near zones.
+    The flames are additive cones breathing by `gMain_dwFrameCounter`, so a
+    loaded state draws the same frame.
 * The Duelist Kingdom's island (`island.c`) is the plain board's scenery
   under the Duelist Kingdom arena, and that of a field with no scenery of
   its own. From the middle out: a grassy clearing under the platform, laid
@@ -3574,6 +3580,9 @@ platform and at every internal scale.
   change starts when `gDuel_bTerrain` changes, about 100 frames before the game
   swaps the board's texture.
   * A cyan scan ring sweeps out from the board, and the ground lights up behind it.
+    It reaches 1700 units, past which fog has darkened the ground; on the
+    island, which has no fog, it sweeps out to the sky (2600), so the far
+    sea does not show all at once at the end.
   * The objects grow out of the ground, tinted and fading in, nearer ones first.
   * Sinking runs the same backwards.
 

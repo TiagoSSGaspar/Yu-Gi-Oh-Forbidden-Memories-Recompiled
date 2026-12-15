@@ -66,20 +66,27 @@ typedef struct {
     int page;            /* its atlas page's place in the bank: x (page % 4) * 256, y (page / 4) * 256 */
     const char *atlas;   /* textures/<atlas>.texels, and .png above 1x */
     int fog;             /* 1: darker toward the horizon, into the black round the board; 0 a day sky, no fog */
+    int reach;           /* how far the scan ring sweeps as it rises: its ground beyond shows only at the end */
 } Scenery;
+
+#define RING_REACH 1700         /* the scan ring's radius at the end of the run, with fog */
 
 /* By gDuel_bTerrain, then the island. The arena stands for the plain board and
  * for a field a mod adds (Fields_Active), which has no scenery of its own; with
- * the Duelist Kingdom arena, the island does. */
+ * the Duelist Kingdom arena, the island does. With fog, the ground past the
+ * scan ring's reach has faded far into the black; the island, without fog,
+ * has its ring sweep out to the sky, so its far sea lights up with the rest
+ * rather than all at once at the end of the run. */
 static const Scenery SCENERIES[] = {
-    {"arena", Arena_Build, ARENA_PAGE, ARENA_ATLAS, 1},                 /* 0 Normal */
-    {"forest", Forest_Build, FOREST_PAGE, FOREST_ATLAS, 1},             /* 1 Forest */
-    {"wasteland", Wasteland_Build, WASTELAND_PAGE, WASTELAND_ATLAS, 1}, /* 2 Wasteland */
-    {"mountain", Mountain_Build, MOUNTAIN_PAGE, MOUNTAIN_ATLAS, 1},     /* 3 Mountain */
-    {"sogen", Sogen_Build, SOGEN_PAGE, SOGEN_ATLAS, 1},                 /* 4 Sogen */
-    {"umi", Umi_Build, UMI_PAGE, UMI_ATLAS, 1},                         /* 5 Umi */
-    {"yami", Yami_Build, YAMI_PAGE, YAMI_ATLAS, 1},                     /* 6 Yami */
-    {"island", Island_Build, ISLAND_PAGE, ISLAND_ATLAS, 0},             /* 7 the plain board's, under the Duelist Kingdom arena */
+    {"arena", Arena_Build, ARENA_PAGE, ARENA_ATLAS, 1, RING_REACH},                 /* 0 Normal */
+    {"forest", Forest_Build, FOREST_PAGE, FOREST_ATLAS, 1, RING_REACH},             /* 1 Forest */
+    {"wasteland", Wasteland_Build, WASTELAND_PAGE, WASTELAND_ATLAS, 1, RING_REACH}, /* 2 Wasteland */
+    {"mountain", Mountain_Build, MOUNTAIN_PAGE, MOUNTAIN_ATLAS, 1, RING_REACH},     /* 3 Mountain */
+    {"sogen", Sogen_Build, SOGEN_PAGE, SOGEN_ATLAS, 1, RING_REACH},                 /* 4 Sogen */
+    {"umi", Umi_Build, UMI_PAGE, UMI_ATLAS, 1, RING_REACH},                         /* 5 Umi */
+    {"yami", Yami_Build, YAMI_PAGE, YAMI_ATLAS, 1, RING_REACH},                     /* 6 Yami */
+    /* 7 the plain board's, under the Duelist Kingdom arena */
+    {"island", Island_Build, ISLAND_PAGE, ISLAND_ATLAS, 0, ISLAND_SKY_RADIUS},
 };
 #define FIELD_SCENERIES 7   /* SCENERIES[0..6] by gDuel_bTerrain; a terrain past them is a mod's field */
 #define ISLAND_SCENERY 7
@@ -92,7 +99,6 @@ static const Scenery SCENERIES[] = {
 #define FULL 4096
 #define SPREAD 2458             /* how much later the farthest object starts: 0.6 of the run */
 #define REACH 900               /* objects this far from the middle start last */
-#define RING_REACH 1700         /* the scan ring's radius at the end of the run */
 #define RING_WIDTH 60
 #define RING_SEGMENTS 32
 #define GAP_FRAMES 20           /* no board this long: a new duel or screen, so no animation */
@@ -122,7 +128,7 @@ static const Scenery SCENERIES[] = {
 #define TALL (-50)              /* an object reaching above this is a tree, which may stand in the way */
 #define SIGHT_CLEAR 230         /* a tree this near the line from the eye to the board's middle fades */
 #define SIGHT_SOLID 110         /* ...and this near, fades all the way to SIGHT_FADE */
-#define SIGHT_FADE 235          /* how far it fades at most (255 gone) */
+#define SIGHT_FADE 235          /* how far it fades at most (255 gone); the arena's pods go all the way */
 #define RING_MAX_PIXELS 480     /* a ring piece drawn bigger than this runs past the camera: left out */
 
 static const MemoriesModHost *host;
@@ -153,7 +159,9 @@ static Layer scenery = {.facing = scenery_facing};
 #define ARENA_QUADS 1800
 static TerrainQuad arena_quads[ARENA_QUADS];
 static int arena_facing[ARENA_QUADS][3];
-static Layer arena = {.facing = arena_facing, .page = ARENA_DK_PAGE, .whole = 1, .rank = 1, .fog = 1};
+/* Rank 2: its ground (2) and what lies on it (3) are drawn over all a scenery's ground (0, and 1 for what
+ * lies on it, such as the island's rings), whatever their heights. */
+static Layer arena = {.facing = arena_facing, .page = ARENA_DK_PAGE, .whole = 1, .rank = 2, .fog = 1};
 static int arena_built = -9999;   /* the ground height the arena was built for */
 
 static int built = -1;           /* the scenery, seed and ground the mesh was built for, -1 none */
@@ -465,12 +473,15 @@ static int grown(const Layer *layer, int k)
 
 /* The trees standing between the eye and the middle of the board, faded by
  * how near they stand to that line: the camera swings round the mat at the
- * turn switch and would otherwise look through a trunk. */
+ * turn switch and would otherwise look through a trunk. A scenery's fade
+ * stops at SIGHT_FADE; the arena's goes all the way, since a pod faded but
+ * still drawn leaves the ghost of its faces, one over another, on the near
+ * zones. */
 static void sight(Layer *layer)
 {
     long long ex = gViewState_Current.view.vpx, ez = gViewState_Current.view.vpz, dx = gViewState_Current.view.vrx - ex,
               dz = gViewState_Current.view.vrz - ez, length2 = dx * dx + dz * dz;
-    int k;
+    int k, most = layer == &arena ? 255 : SIGHT_FADE;
     for (k = 1; k <= layer->mesh.objects; k++) {
         long long ox = layer->mesh.ox[k] - ex, oz = layer->mesh.oz[k] - ez, t, px, pz, d;
         layer->in_sight[k] = 0;
@@ -481,11 +492,18 @@ static void sight(Layer *layer)
         pz = oz - dz * t / FULL;
         d = isqrt((int)(px * px + pz * pz));
         if (d < SIGHT_SOLID) {
-            layer->in_sight[k] = SIGHT_FADE;
+            layer->in_sight[k] = (unsigned char)most;
         } else if (d < SIGHT_CLEAR) {
-            layer->in_sight[k] = (unsigned char)(SIGHT_FADE * (SIGHT_CLEAR - d) / (SIGHT_CLEAR - SIGHT_SOLID));
+            layer->in_sight[k] = (unsigned char)(most * (SIGHT_CLEAR - d) / (SIGHT_CLEAR - SIGHT_SOLID));
         }
     }
+}
+
+/* Whether object k of the layer has faded all the way out (an arena's pod right in the way): it is left out
+ * as an object out of view is, with its portrait and its life points. */
+static int faded_out(const Layer *layer, int k)
+{
+    return layer == &arena && k > 0 && layer->in_sight[k] >= 255;
 }
 
 static void set_tex(POLY_GT4 *prim, const TerrainQuad *q, int abr, int page)
@@ -778,7 +796,7 @@ static void emit_ground(const Layer *layer, const TerrainQuad *q, int sign, int 
 /* This frame's start: the ring's radius, no ground yet, the counts and the view. */
 static void begin_frame(void)
 {
-    ring = level > 0 && level < FULL ? level * RING_REACH / FULL : -1;
+    ring = shown >= 0 && level > 0 && level < FULL ? level * SCENERIES[shown].reach / FULL : -1;
     grounds = 0;
     n_tried = n_unprojected = n_back = n_off = n_objects = n_ground = n_culled = n_lost = 0;
     view_begin();
@@ -800,7 +818,7 @@ static void draw_layer(Layer *layer, int sign)
         int depth;
         if (q->layer == TERRAIN_GROUND || q->layer == TERRAIN_ON_GROUND) {
             emit_ground(layer, q, sign, SPLITS);
-        } else if (!layer->seen[q->object]) {
+        } else if (!layer->seen[q->object] || faded_out(layer, q->object)) {
             n_culled++;
         } else if (q->cull && (layer->whole || level >= FULL) && faces_away(layer, i)) {
             n_back++;
@@ -811,10 +829,11 @@ static void draw_layer(Layer *layer, int sign)
     }
 }
 
-/* Whether ground piece a goes in before b: the entry's head is drawn first,
- * so a higher rank first; within a rank above 0 (the arena's) the lower piece
- * first, so a deck is drawn over the lid it lies on whatever their depths; then
- * near before far. */
+/* Whether ground piece a goes in before b. Each piece goes in at the entry's
+ * head, which is drawn first, so what goes in first is drawn last, over the
+ * rest: a higher rank first; within a rank above 0 the higher piece (the
+ * smaller top) first, so a deck is drawn over the lid and a zone over the
+ * table's grid whatever their depths; then near before far. */
 static int ground_before(const Sorted *a, const Sorted *b)
 {
     if (a->rank != b->rank) return a->rank > b->rank;
@@ -998,7 +1017,8 @@ static void draw_portrait(int sign)
     POLY_GT4 prim;
     int depth, side;
     for (side = 0; side < 2; side++) {
-        if (!arena.seen[side ? ARENA_DK_POD : ARENA_DK_POD_BLUE] || !portrait_ready(side)) continue;
+        int pod = side ? ARENA_DK_POD : ARENA_DK_POD_BLUE;
+        if (!arena.seen[pod] || faded_out(&arena, pod) || !portrait_ready(side)) continue;
         ArenaDk_PortraitQuad(&q, DK_TOP, side);
         if (make_prim(&arena, &q, sign, ARENA_DK_PORTRAIT_PAGE, &prim, &depth) > 0) {
             GsSortPoly(&prim, middle, (u16)clampi(depth / 16, 0, (1 << middle->length) - 1));
@@ -1017,7 +1037,7 @@ static void draw_life_points(int sign)
     for (side = 0; side < 2; side++) {
         int pod = side ? ARENA_DK_POD : ARENA_DK_POD_BLUE;
         const ArenaDkPanel *visors = side ? ARENA_DK_VISORS : ARENA_DK_VISORS_BLUE;
-        if (!arena.seen[pod]) continue;
+        if (!arena.seen[pod] || faded_out(&arena, pod)) continue;
         for (v = 0; v < 2; v++) {
             n = ArenaDkLp_Quads(gDuel_aSideStates[side].displayed_life_points, &visors[v], DK_TOP, pod, digits);
             for (i = 0; i < n; i++) {
@@ -1087,7 +1107,7 @@ void Terrain_Draw(void)
         }
         flush_ground();
         if (with_scenery && level > 0 && level < FULL) {
-            draw_ring(level * RING_REACH / FULL, arena_dk_ready());
+            draw_ring(ring, arena_dk_ready());
         }
         if (tunable("debug", 0)) draw_posts(sign);
     }
