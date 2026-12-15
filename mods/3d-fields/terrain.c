@@ -20,7 +20,7 @@
  * duel shows its field's scenery whole from its first frame.
  *
  * Textures: a scenery's atlas page, textures/<name>.texels
- * (tools/pc/fields_3d_atlas.py, original art), in soft-GPU bank 20 as 16-bit
+ * (tools/pc/fields_3d_atlas.py, original art), in soft-GPU banks 20 and 21, eight places each, as 16-bit
  * texels at the page's place, and textures/<name>.png over it above 1x; the
  * scan ring's glow is on the base page. Without its page a scenery is not
  * drawn. */
@@ -78,10 +78,11 @@ static const Scenery SCENERIES[] = {
     {"yami", Yami_Build, YAMI_PAGE, YAMI_ATLAS},                     /* 6 Yami */
 };
 #define SCENERY_COUNT ((int)(sizeof(SCENERIES) / sizeof(SCENERIES[0])))
-#define PAGES 8                 /* a bank holds eight 256 x 256 pages of 16-bit texels */
+#define PAGES 16                /* two banks of eight 256 x 256 pages of 16-bit texels */
 #define BASE_PAGE 0             /* the base page: the scan ring's glow */
 
-#define BANK 20
+#define BANK 20                 /* places 0-7; places 8-15 are in the next bank */
+#define BANK_OF(page) (BANK + (page) / 8)
 #define ATLAS_OWNER 0x33444601u /* '3' 'D' 'F': none of texture_pack.h's owners */
 #define FULL 4096
 #define SPREAD 2458             /* how much later the farthest object starts: 0.6 of the run */
@@ -334,7 +335,7 @@ static int build(void)
 }
 
 #define PAGE_X(page) ((page) % 4 * 256)
-#define PAGE_Y(page) ((page) / 4 * 256)
+#define PAGE_Y(page) ((page) % 8 / 4 * 256)
 
 /* Atlas page `page`, textures/<name>.texels, in its place in the bank: read
  * once and put back whenever the bank no longer holds it; 1 when it can be
@@ -363,7 +364,7 @@ static int page_in_bank(int page, const char *name)
         }
         say(pages[page].state > 0 ? "%s read into page %d\n" : "%s missing\n", path, page);
     }
-    if (pages[page].state < 0 || !(bank = SoftGpu_Bank(BANK))) {
+    if (pages[page].state < 0 || !(bank = SoftGpu_Bank(BANK_OF(page)))) {
         return 0;
     }
     bank += (size_t)y * SOFT_GPU_WIDTH + (size_t)x;
@@ -378,11 +379,11 @@ static int page_in_bank(int page, const char *name)
     /* The picture above 1x, under an owner of its own, so no other user of
      * bank sprites clears it with theirs; added again if it has gone (or
      * the page now holds another atlas). */
-    if (pages[page].hd >= 0 && (pages[page].hd == 0 || !TexturePack_BankEntryFor(BANK, x, y, 2, 0, 0, 0, 0))) {
+    if (pages[page].hd >= 0 && (pages[page].hd == 0 || !TexturePack_BankEntryFor(BANK_OF(page), x, y, 2, 0, 0, 0, 0))) {
         char path[1024];
         snprintf(path, sizeof(path), "%s/textures/%s.png", host->directory, name);
         TexturePack_BankSpritesUseOwner(ATLAS_OWNER);
-        if (!TexturePack_AddBankSprite(BANK, x, y, 2, 0, 0, 0, 0, ATLAS_SIDE, ATLAS_SIDE, path)) {
+        if (!TexturePack_AddBankSprite(BANK_OF(page), x, y, 2, 0, 0, 0, 0, ATLAS_SIDE, ATLAS_SIDE, path)) {
             pages[page].hd = -1;
             say("textures/%s.png: no picture above 1x\n", name);
         } else if (pages[page].hd++ % 50 == 0) {
@@ -473,7 +474,7 @@ static void sight(Layer *layer)
 
 static void set_tex(POLY_GT4 *prim, const TerrainQuad *q, int abr, int page)
 {
-    prim->tpage = (u16)(GetTPage(2, abr, PAGE_X(page), PAGE_Y(page)) | SOFT_GPU_BANK_TPAGE(BANK));
+    prim->tpage = (u16)(GetTPage(2, abr, PAGE_X(page), PAGE_Y(page)) | SOFT_GPU_BANK_TPAGE(BANK_OF(page)));
     prim->clut = 0;
     prim->u0 = q->uv[0][0];
     prim->v0 = q->uv[0][1];
@@ -948,7 +949,7 @@ static int portrait_ready(void)
         say(portrait_state > 0 ? "the portrait of duelist %d read (%d sectors)\n" : "the portrait of duelist %d could not be read (%d sectors)\n",
             duelist, sectors);
     }
-    if (portrait_state < 0 || !(bank = SoftGpu_Bank(BANK))) return 0;
+    if (portrait_state < 0 || !(bank = SoftGpu_Bank(BANK_OF(ARENA_DK_PORTRAIT_PAGE)))) return 0;
     bank += (size_t)PAGE_Y(ARENA_DK_PORTRAIT_PAGE) * SOFT_GPU_WIDTH + (size_t)PAGE_X(ARENA_DK_PORTRAIT_PAGE);
     if (portrait_dirty || bank[0] != portrait[0] ||
         bank[(ARENA_DK_PORTRAIT_SIDE / 2) * SOFT_GPU_WIDTH + ARENA_DK_PORTRAIT_SIDE / 2] !=

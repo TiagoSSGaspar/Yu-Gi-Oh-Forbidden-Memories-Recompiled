@@ -16,7 +16,7 @@ names), which keep 2 texels inside each square here; test_fields_3d.py
 checks. The same run makes the same bytes.
 
 A page module (fields_3d_pages/NAME.py) defines NAME, PAGE (its place in the
-bank, 1-7; terrain.c's scenery table gives the same), HEADER and PREFIX (the
+bank, 1-15 (8-15 in the second bank); terrain.c's scenery table gives the same), HEADER and PREFIX (the
 C header and its rectangles' prefix), SEED, LAYOUT (name: u, v, w, h, in
 64 or 128 texel squares), MAKERS (name: function(rng, w, h) -> h x w x 3
 floats) and optionally GLOWS (squares drawn semi-transparent). The painting
