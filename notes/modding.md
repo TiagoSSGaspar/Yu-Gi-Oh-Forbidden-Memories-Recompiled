@@ -3480,9 +3480,14 @@ platform and at every internal scale.
   * Model metres become world units at 26.5 a metre, turned half round z.
     The platform's top is the old ground (`GROUND_Y`); the scenery stands
     `ARENA_DK_RISE` (46) lower, at its foot.
-  * Left out: the zone grid, the player's pod, both duelists, the model's
-    flames and every face turned down. Triangles making a flat quad are
-    merged, and a lone triangle is a quad with p2 = p3.
+  * Left out: the zone grid, the player's pod with its rungs (the converter
+    drops the trim faces above the lip that stand at the player's end; the
+    camera sees that end on the CPU's turn, and it is left open), both
+    duelists, the model's flames and every face turned down. The trim's lids,
+    flat across the platform, are marked as lying on the ground (they are
+    ground, drawn under the decks), and the ground's pieces of one rank are
+    drawn lowest first. Triangles making a flat quad are merged, and a lone
+    triangle is a quad with p2 = p3.
   * The arena is a second layer drawn with the scenery's camera, always
     whole. Its ground goes after the scenery's, its decks after its body.
   * `ArenaDk_Clear` takes out of any scenery the objects that would stand on
@@ -3510,7 +3515,7 @@ platform and at every internal scale.
 | Setting | Effect |
 |---|---|
 | `arena_model` | Duelist Kingdom (default) or Stone |
-| `arena` | the stone arena for the plain board and fields without a scenery (default on) |
+| `arena` | the arena chosen above (Duelist Kingdom or Stone) for the plain board and fields without a scenery of their own (default on); off: the board stays in the dark |
 | `frames` | how long a rise or a sinking takes (default 50) |
 | `seed` | which trees, stones and pillars |
 | `pitch` | hide the scenery from this camera pitch up (default 4096: never) |
