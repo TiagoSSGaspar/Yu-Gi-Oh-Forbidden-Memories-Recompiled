@@ -3500,6 +3500,22 @@ platform and at every internal scale.
     the slot's draw would then return before it sets the lights the cards are
     shaded with, and both 3D Fields and 3D Monsters read `is_active` as "the
     board is up".
+  * On every field but the plain board, the table's zones show the field's
+    own floor (`arena_dk_floor.c`), read from where the game keeps it for
+    its mat: VRAM at 640, 256, the first column of the board's phase, four
+    bits a texel, each row of the table its own piece through its own
+    palette (VRAM rows 510 and 511), as the mat's rows show theirs. The
+    plain board keeps the arena's grey zones. The zones are lit as the game
+    lights its mat (`FLOOR_SHADE`, 168), so the floor is as bright on the
+    table as on the mat. When the field changes, the zones go grey as the
+    scan ring passes them while the old scenery sinks, and take the new
+    floor as it grows, but only once the game has loaded that floor: the
+    field card's effect sets bit 0x20 of `gDuel_wCardEffectFlags` when the
+    floor's sectors are in VRAM, about 103 frames after the field changed,
+    at the end of the new scenery's rise and under the game's own white
+    glow, so in practice every zone takes the new floor at once. Since the
+    zones read VRAM itself, a texture pack's or a board tint's floor shows on
+    the table too, and a mod's field shows its own floor.
   * Left out: the model's grid and zones (built again as the table), both
     duelists, the model's flames and every face turned down. Both pods go
     in, each with its rungs (the trim faces above the lip, given to the pod

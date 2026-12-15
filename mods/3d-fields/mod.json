@@ -1,7 +1,7 @@
 {
     "id": "3d-fields",
     "name": "3D Fields",
-    "version": "0.3",
+    "version": "0.4",
     "author": "DecompRecomp",
     "description": "The duel field in 3D: each field stands in a scenery of its own (trees for the Forest, sandstone spires for the Wasteland, snowy peaks for the Mountain, open grassland for the Sogen, the open sea for the Umi, dark crystals for the Yami, and the Duelist Kingdom's island, with Pegasus's castle far off, for the plain board), all round the Duelist Kingdom's duel platform. The cards lie on the platform's own table, where the game's mat was, and its two pods show each duelist's portrait (the opponent's in the red one, the Pharaoh's in the blue one) and life points. Nothing ever stands over a card. When the field changes, the old scenery sinks away and the new one rises like a hologram.",
     "library": "3d-fields",
