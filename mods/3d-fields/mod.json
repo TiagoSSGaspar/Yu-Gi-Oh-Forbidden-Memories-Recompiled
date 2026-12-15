@@ -1,9 +1,9 @@
 {
     "id": "3d-fields",
     "name": "3D Fields",
-    "version": "0.2",
+    "version": "0.3",
     "author": "DecompRecomp",
-    "description": "The duel field in 3D: each field stands in a scenery of its own (trees for the Forest, sandstone spires for the Wasteland, snowy peaks for the Mountain, open grassland for the Sogen, the open sea for the Umi, dark crystals for the Yami) all on the Duelist Kingdom's duel platform (or, for the plain board, in a stone arena), nothing ever over a card. When the field changes, the old scenery sinks away and the new one rises like a hologram.",
+    "description": "The duel field in 3D: each field stands in a scenery of its own (trees for the Forest, sandstone spires for the Wasteland, snowy peaks for the Mountain, open grassland for the Sogen, the open sea for the Umi, dark crystals for the Yami, and the Duelist Kingdom's island, with Pegasus's castle far off, for the plain board), all round the Duelist Kingdom's duel platform. The cards lie on the platform's own table, where the game's mat was, and its two pods show each duelist's portrait (the opponent's in the red one, the Pharaoh's in the blue one) and life points. Nothing ever stands over a card. When the field changes, the old scenery sinks away and the new one rises like a hologram.",
     "library": "3d-fields",
     "enabled": false,
     "settings": [
@@ -13,7 +13,7 @@
             "type": "choice",
             "default": 0,
             "choices": ["Duelist Kingdom", "Stone"],
-            "description": "Duelist Kingdom: the board stands on the anime's duel platform in every field, the opponent's portrait in the red pod with their life points on its visors and hologram projectors at the corners, the field's scenery round it. Stone: the stone arena, for the plain board only."
+            "description": "Duelist Kingdom: the board stands on the anime's duel platform in every field, the cards on its table where the game's mat was, with the opponent's portrait in the red pod and the Pharaoh's in the blue one, each duelist's life points on the visors of their pod, and hologram projectors at the corners; the field's scenery stands round it, and for the plain board the Duelist Kingdom's island. Stone: the stone arena, for the plain board only, on the game's own mat."
         },
         {
             "key": "arena",
