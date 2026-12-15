@@ -143,7 +143,7 @@ static TerrainQuad scenery_quads[SCENERY_QUADS];
 static int scenery_facing[SCENERY_QUADS][3];
 static Layer scenery = {.facing = scenery_facing};
 
-#define ARENA_QUADS 1536
+#define ARENA_QUADS 1800
 static TerrainQuad arena_quads[ARENA_QUADS];
 static int arena_facing[ARENA_QUADS][3];
 static Layer arena = {.facing = arena_facing, .page = ARENA_DK_PAGE, .whole = 1, .rank = 1};

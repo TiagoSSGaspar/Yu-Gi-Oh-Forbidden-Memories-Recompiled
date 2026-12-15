@@ -51,12 +51,12 @@ LIGHT_LENGTH = 1002
 SHADE_FLOOR = 550
 GROUND, OBJECT, ON_GROUND, GLOW = 0, 1, 2, 3   # terrain_mesh.h's layers
 
-DROPPED = {"grid", "zone_spell", "zone_monster_blue", "zone_monster_red", "plate",
-           "pod_blue_dark", "pod_blue", "pod_blue_light", "lp_blue", "eye_green",
+DROPPED = {"grid", "zone_spell", "zone_monster_blue", "zone_monster_red", "plate",   # the model's own table: rebuilt below
            "pants_blue", "coat_blue", "shirt_blue", "hair_blue", "pants_red", "coat_red", "shirt_red", "hair_red",
            "skin", "shoe", "gold", "flame_pink", "flame_orange", "flame_yellow", "flame_green"}
-BOTH_PODS = {"cream", "pupil", "console", "window", "tail_light", "head_light"}   # the blue pod's, at z < 0, go
-POD = {"pod_red_dark", "pod_red", "pod_red_light", "eye_amber", "lp_red"} | BOTH_PODS
+BOTH_PODS = {"cream", "pupil", "console", "window", "tail_light", "head_light"}   # each pod's own: z says which
+POD = {"pod_red_dark", "pod_red", "pod_red_light", "eye_amber", "lp_red"}
+POD_BLUE = {"pod_blue_dark", "pod_blue", "pod_blue_light", "eye_green", "lp_blue"}
 PROJECTOR = {"proj_base", "proj_post", "proj_ring", "proj_dish", "housing_red", "housing_blue"}
 STAIRS = {"stairs", "stairs_rail"}
 BODY = {"side", "base_dark"}     # the platform: ground
@@ -66,20 +66,34 @@ LIP = -10                     # trim faces above this world y (smaller: y is dow
 LID_SPAN = 300                # a flat trim face this wide each way is a lid across the platform
 FLAMES = ("flame_yellow", "flame_green", "flame_pink", "flame_orange")
 GROUPS = ("ground", "pod", "projector-x-z", "projector+x-z", "projector-x+z", "projector+x+z", "stairs",
-          "trim-x-z", "trim+x-z", "trim-x+z", "trim+x+z")
-PICTURES = {"side": "side", "console": "console", "lp_red": "visor"}   # model object: its atlas rectangle
+          "trim-x-z", "trim+x-z", "trim-x+z", "trim+x+z", "pod_blue")
+PICTURES = {"side": "side", "console": "console", "lp_red": "visor", "lp_blue": "visor"}   # model object: its atlas rectangle
+TABLE_PICTURES = ("zone_spell", "zone_monster_blue", "zone_monster_red", "plate")
 # Where the red duelist stood, chest to above the head, model metres: the portrait's place.
 PORTRAIT = {"x": 0.0, "z": 12.9, "half_width": 0.9, "from": 5.3, "to": 7.1}
+PORTRAIT_BLUE = {"x": 0.0, "z": -12.9, "half_width": 0.9, "from": 5.3, "to": 7.1}
 
 BACKGROUND = (11, 14, 18)     # the visor's own dark (arena-ps1-lp_red.png)
 LIT = (244, 248, 255)         # ...and its digits' white
 FRAME = (255, 179, 160)       # ...and its frame
 SEGMENTS = {0: "abcdef", 1: "bc", 2: "abged", 3: "abgcd", 4: "fgbc", 5: "afgcd", 6: "afgedc", 7: "abc",
             8: "abcdefg", 9: "abcdfg"}
-LAYOUT = {"side": (0, 0, 256, 64), "console": (0, 64, 256, 128), "visor": (0, 224, 64, 32)}
+LAYOUT = {"side": (0, 0, 256, 64), "console": (0, 64, 128, 64),
+          "zone_spell": (128, 64, 64, 64), "zone_monster_blue": (192, 64, 64, 64),
+          "zone_monster_red": (128, 128, 64, 64), "plate": (192, 128, 64, 64),
+          "visor": (0, 224, 64, 32)}
 LAYOUT.update({f"digit{d}": (64 + 16 * d, 224, 16, 16) for d in range(10)})
-SWATCH_TOP, SWATCH = 192, 16  # one flat colour a 16 x 16 square, sixteen a row, from v 192
-
+# Flat colours: 16 x 16 swatches, sixteen a row at v 192 and 208, then eight a row in the free block at u 0..127, v 128..191.
+SWATCH = 16
+SWATCH_SLOTS = ([(SWATCH * (i % 16), 192 + SWATCH * (i // 16)) for i in range(32)] +
+                [(SWATCH * (i % 8), 128 + SWATCH * (i // 8)) for i in range(32)])
+# The table, rebuilt on the game's own zones (board.h): the model's grid spaces its zones wider than the game's.
+TABLE_X = (-175, -105, -35, 35, 105, 175)
+TABLE_Z = ((-276, -196, "plate"), (-196, -127, "zone_spell"), (-127, -63, "zone_monster_blue"),
+           (-63, 0, "plate"), (0, 63, "plate"), (63, 127, "zone_monster_red"),
+           (127, 196, "zone_spell"), (196, 276, "plate"))
+TABLE_HALF_X, TABLE_HALF_Z = 200, 276
+TABLE_Y, TABLE_GRID_Y, TABLE_GAP = -2, -1, 2
 
 def half_up(value):
     return int(math.floor(value + 0.5))
@@ -165,19 +179,21 @@ def read_materials(path):
 
 def group_of(name, x, y, z):
     """The group a face of model object `name` centred at world x, y, z goes in, None to leave it out."""
-    if name in DROPPED or (name in BOTH_PODS and z < 0):
+    if name in DROPPED:
         return None
     if name in BODY or name in DECKS:
         return "ground"
-    if name in POD:
+    if name in POD_BLUE or (name in BOTH_PODS and z < 0):
+        return "pod_blue"
+    if name in POD or name in BOTH_PODS:
         return "pod"
     if name in PROJECTOR:
         return f"projector{side_of(x)}x{side_of(z)}z"
     if name in STAIRS:
         return "stairs"
     if name in TRIM:
-        if y < LIP:   # a rung up a pod: the blue pod's go with it
-            return None if z < 0 else "pod"
+        if y < LIP:   # a rung up a pod
+            return "pod_blue" if z < 0 else "pod"
         return f"trim{side_of(x)}x{side_of(z)}z"
     raise SystemExit(f"fields_3d_arena_model: no rule for the model's {name}")
 
@@ -264,6 +280,26 @@ def digit_picture(d):
     return image
 
 
+def flat_quad(name, x0, z0, x1, z1, y, rect, shade):
+    """A quad lying flat at height y over x0..x1, z0..z1 (x0 < x1, z0 < z1), facing up, showing `rect` whole."""
+    u0, v0, w, h = inset(rect)
+    return {"name": name, "group": 0, "layer": ON_GROUND, "shade": shade,
+            "points": [(x0, y, z1), (x1, y, z1), (x0, y, z0), (x1, y, z0)],
+            "uv": [(u0, v0), (u0 + w - 1, v0), (u0, v0 + h - 1), (u0 + w - 1, v0 + h - 1)]}
+
+
+def table_quads(rects):
+    """The table the cards stand on: the grid's colour under it all, then each zone's picture."""
+    up = shade_of((0, -1, 0))
+    quads = [flat_quad("table:grid", -TABLE_HALF_X, -TABLE_HALF_Z, TABLE_HALF_X, TABLE_HALF_Z, TABLE_GRID_Y,
+                       rects["grid"], up)]
+    for z0, z1, picture in TABLE_Z:
+        for x0, x1 in zip(TABLE_X, TABLE_X[1:]):
+            quads.append(flat_quad("table:" + picture, x0 + TABLE_GAP, z0 + TABLE_GAP, x1 - TABLE_GAP,
+                                   z1 - TABLE_GAP, TABLE_Y, rects[picture], up))
+    return quads
+
+
 def page_picture(folder, materials, rects):
     big = np.full((SIDE * HD, SIDE * HD, 3), 12, np.uint8)
 
@@ -272,7 +308,7 @@ def page_picture(folder, materials, rects):
         big[v * HD:(v + h) * HD, u * HD:(u + w) * HD] = np.asarray(
             picture.convert("RGB").resize((w * HD, h * HD), Image.LANCZOS))
 
-    for name in ("side", "console"):
+    for name in ("side", "console", *TABLE_PICTURES):
         with Image.open(folder / materials[name]["map"]) as picture:
             put(name, picture)
     put("visor", visor_picture())
@@ -287,12 +323,12 @@ def page_picture(folder, materials, rects):
 def convert(model=MODEL):
     vertices, uvs, faces = read_model(model)
     materials = read_materials(model.with_suffix(".mtl"))
-    flat = sorted({name for name, _ in faces if name not in DROPPED and name not in PICTURES} | set(FLAMES))
-    if len(flat) > 32:
-        raise SystemExit(f"fields_3d_arena_model: {len(flat)} flat colours, room for 32")
+    flat = sorted({name for name, _ in faces if name not in DROPPED and name not in PICTURES} | set(FLAMES) | {"grid"})
+    if len(flat) > len(SWATCH_SLOTS):
+        raise SystemExit(f"fields_3d_arena_model: {len(flat)} flat colours, room for {len(SWATCH_SLOTS)}")
     rects = dict(LAYOUT)
     for i, name in enumerate(flat):
-        rects[name] = (SWATCH * (i % 16), SWATCH_TOP + SWATCH * (i // 16), SWATCH, SWATCH)
+        rects[name] = (*SWATCH_SLOTS[i], SWATCH, SWATCH)
 
     triangles = []
     for name, corners in faces:
@@ -330,6 +366,7 @@ def convert(model=MODEL):
             corners, i = [a, c, b, b], i + 1   # a triangle: p2 = p3
         quads.append({"name": t1["name"], "group": GROUPS.index(t1["group"]), "layer": t1["layer"],
                       "shade": t1["shade"], "points": [p for p, _ in corners], "uv": [t for _, t in corners]})
+    quads = table_quads(rects) + quads
     quads.sort(key=lambda q: q["group"])   # stable: the model's order within an object
 
     groups, first = [], 0
@@ -344,7 +381,7 @@ def convert(model=MODEL):
         groups.append({"name": name, "first": first, "count": len(members), "ox": ox, "oz": oz, "box": box})
         first += len(members)
 
-    ground = [p for q in quads if q["group"] == 0 for p in q["points"]]
+    ground = [p for q in quads if q["group"] == 0 and not q["name"].startswith("table:") for p in q["points"]]
     half_x, half_z = max(abs(p[0]) for p in ground), max(abs(p[2]) for p in ground)
     rise = max(p[1] for p in ground)
 
@@ -367,20 +404,30 @@ def convert(model=MODEL):
             continue
         keep_out.append((x0 - MARGIN, z0 - MARGIN, x1 + MARGIN, z1 + MARGIN))
 
-    visors = []
-    for sign in (1, -1):   # outward +x, then -x: right as seen from in front is +z, then -z
-        members = [q for q in quads if q["name"] == "lp_red" and (q["points"][0][0] > 0) == (sign > 0)]
-        xs, ys, zs = zip(*[p for q in members for p in q["points"]])
-        outer = max(xs) if sign > 0 else min(xs)   # the visor's outside face, where the digits go
-        visors.append(panel(outer, (min(zs) + max(zs)) // 2, (max(zs) - min(zs)) // 2, min(ys), max(ys),
-                            (0, sign), shade_of((sign, 0, 0))))
+    def visors_of(name, forward):
+        """The two visors of the pod whose lights are `name`: outward +x, then -x. Right as seen from in front
+        of one is along +z (red pod, facing -z) or -z (blue pod, facing +z)."""
+        panels = []
+        for sign in (1, -1):
+            members = [q for q in quads if q["name"] == name and (q["points"][0][0] > 0) == (sign > 0)]
+            xs, ys, zs = zip(*[p for q in members for p in q["points"]])
+            outer = max(xs) if sign > 0 else min(xs)   # the visor's outside face, where the digits go
+            panels.append(panel(outer, (min(zs) + max(zs)) // 2, (max(zs) - min(zs)) // 2, min(ys), max(ys),
+                                (0, sign * forward), shade_of((sign, 0, 0))))
+        return panels
+
+    visors = visors_of("lp_red", 1)
+    visors_blue = visors_of("lp_blue", -1)
     portrait = panel(half_up(-PORTRAIT["x"] * UNITS), half_up(PORTRAIT["z"] * UNITS),
                      half_up(PORTRAIT["half_width"] * UNITS), half_up((TOP - PORTRAIT["to"]) * UNITS),
                      half_up((TOP - PORTRAIT["from"]) * UNITS), (1, 0), 128)
+    portrait_blue = panel(half_up(-PORTRAIT_BLUE["x"] * UNITS), half_up(PORTRAIT_BLUE["z"] * UNITS),
+                          half_up(PORTRAIT_BLUE["half_width"] * UNITS), half_up((TOP - PORTRAIT_BLUE["to"]) * UNITS),
+                          half_up((TOP - PORTRAIT_BLUE["from"]) * UNITS), (-1, 0), 128)
 
     page = page_picture(model.parent, materials, rects)
     return {"quads": quads, "groups": groups, "keep_out": keep_out, "flames": flames, "visors": visors,
-            "portrait": portrait, "half_x": half_x, "half_z": half_z, "rise": rise, "rects": rects,
+            "visors_blue": visors_blue, "portrait": portrait, "portrait_blue": portrait_blue, "half_x": half_x, "half_z": half_z, "rise": rise, "rects": rects,
             "page": page, "words": texels(page, rects, FLAMES)}
 
 
@@ -410,7 +457,10 @@ def c_source(result):
             for f in result["flames"]]
     out += ["};", "", "const ArenaDkPanel ARENA_DK_VISORS[2] = {"]
     out += ["    %s," % panel_c(p) for p in result["visors"]]
-    out += ["};", "const ArenaDkPanel ARENA_DK_PORTRAIT = %s;" % panel_c(result["portrait"]), ""]
+    out += ["};", "const ArenaDkPanel ARENA_DK_PORTRAIT = %s;" % panel_c(result["portrait"]), "",
+            "const ArenaDkPanel ARENA_DK_VISORS_BLUE[2] = {"]
+    out += ["    %s," % panel_c(p) for p in result["visors_blue"]]
+    out += ["};", "const ArenaDkPanel ARENA_DK_PORTRAIT_BLUE = %s;" % panel_c(result["portrait_blue"]), ""]
     return "\n".join(out)
 
 

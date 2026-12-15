@@ -22,7 +22,7 @@ import fields_3d_atlas  # noqa: E402
 def macros(*names):
     found = {}
     for name in names:
-        found.update((k, int(v)) for k, v in re.findall(r"#define (ARENA_DK_\w+) (-?\d+)\b", (MOD / name).read_text()))
+        found.update((k, int(v)) for k, v in re.findall(r"#define (ARENA_DK_\w+) \(?(-?\d+)\)?(?!\w)", (MOD / name).read_text()))
     return found
 
 
@@ -46,21 +46,14 @@ class ArenaModelTests(unittest.TestCase):
         names = {q["name"] for q in self.result["quads"]}
         self.assertFalse(names & model.DROPPED)
         for q in self.result["quads"]:
-            if q["name"] in model.BOTH_PODS:
-                self.assertTrue(all(p[2] > 0 for p in q["points"]), q["name"])
+            if q["name"] in model.BOTH_PODS:   # each pod's own: z says which
+                blue = self.result["groups"][-1]
+                inside = blue["first"] <= self.result["quads"].index(q) < blue["first"] + blue["count"]
+                self.assertEqual(inside, all(p[2] < 0 for p in q["points"]), q["name"])
             # nothing turned straight down (y grows downward)
             a, b, c = q["points"][:3]
             n = model.cross(model.sub(b, a), model.sub(c, a))   # inward, as terrain_mesh.h orders corners
             self.assertFalse(n[1] < 0 and n[1] * n[1] * 100 > model.dot(n, n) * 98, q["name"])
-
-    def test_the_open_end_has_no_rungs(self):
-        # the player's end is open: past the mat's end nothing rises above the decks' top (y -5)
-        for q in self.result["quads"]:
-            if q["name"] in model.PROJECTOR:
-                continue
-            for x, y, z in q["points"]:
-                if z < -215 and abs(x) <= self.result["half_x"] + 20:
-                    self.assertGreaterEqual(y, -5, q["name"])
 
     def test_decks_lie_over_the_lid(self):
         lids = [q for q in self.result["quads"] if q["name"] == "trim" and q["layer"] == model.ON_GROUND]
@@ -85,6 +78,9 @@ class ArenaModelTests(unittest.TestCase):
         self.assertEqual(h["ARENA_DK_RISE"], self.result["rise"])
         self.assertEqual(h["ARENA_DK_FLAME_COUNT"], len(self.result["flames"]))
         self.assertEqual(h["ARENA_DK_POD"], model.GROUPS.index("pod"))
+        self.assertEqual(h["ARENA_DK_POD_BLUE"], model.GROUPS.index("pod_blue"))
+        self.assertEqual((h["ARENA_DK_TABLE_HALF_X"], h["ARENA_DK_TABLE_HALF_Z"], h["ARENA_DK_TABLE_Y"]),
+                         (model.TABLE_HALF_X, model.TABLE_HALF_Z, model.TABLE_Y))
         self.assertEqual((h["ARENA_DK_DIGIT_U"], h["ARENA_DK_DIGIT_V"], h["ARENA_DK_DIGIT_W"], h["ARENA_DK_DIGIT_H"]),
                          model.LAYOUT["digit0"])
         for d in range(10):
@@ -124,8 +120,50 @@ class ArenaModelTests(unittest.TestCase):
             for x, _, z in panel["points"]:
                 self.assertTrue(x0 <= x <= x1 and z0 <= z <= z1, panel)
 
+    def test_blue_portrait_and_visors_stand_in_the_blue_pod(self):
+        x0, z0, x1, z1 = self.result["groups"][-1]["box"]
+        for panel in [self.result["portrait_blue"], *self.result["visors_blue"]]:
+            for x, _, z in panel["points"]:
+                self.assertTrue(x0 <= x <= x1 and z0 <= z <= z1, panel)
+
+    def test_table_sits_on_the_games_zones(self):
+        table = [q for q in self.result["quads"] if q["name"].startswith("table:")]
+        tiles = [q for q in table if q["name"] != "table:grid"]
+        self.assertEqual(len(tiles), 5 * 8)
+        for column in (-140, -70, 0, 70, 140):
+            for row, picture in ((-161, "zone_spell"), (-95, "zone_monster_blue"), (95, "zone_monster_red"), (161, "zone_spell")):
+                hits = [q for q in tiles if q["name"] == "table:" + picture and
+                        min(p[0] for p in q["points"]) < column < max(p[0] for p in q["points"]) and
+                        min(p[2] for p in q["points"]) < row < max(p[2] for p in q["points"])]
+                self.assertEqual(len(hits), 1, (column, row, picture))
+        for q in table:
+            self.assertEqual(q["layer"], 2)          # TERRAIN_ON_GROUND
+            self.assertEqual(q["group"], 0)          # ground
+            ys = {p[1] for p in q["points"]}
+            self.assertEqual(ys, {-1} if q["name"] == "table:grid" else {-2})
+
+    def test_blue_pod_is_back(self):
+        names = {g["name"] for g in self.result["groups"]}
+        self.assertIn("pod_blue", names)
+        self.assertEqual(self.result["groups"][-1]["name"], "pod_blue")
+        self.assertEqual(self.result["groups"][1]["name"], "pod")       # ARENA_DK_POD stays 1
+        blue = self.result["groups"][-1]["box"]
+        self.assertLess(blue[3], -215)                                   # behind the player's end
+        self.assertEqual(len(self.result["visors_blue"]), 2)
+        self.assertLess(self.result["portrait_blue"]["points"][0][2], -215)
+
+    def test_page_layout_has_the_tables_pictures(self):
+        for name, rect in (("console", (0, 64, 128, 64)), ("zone_spell", (128, 64, 64, 64)),
+                           ("zone_monster_blue", (192, 64, 64, 64)), ("zone_monster_red", (128, 128, 64, 64)),
+                           ("plate", (192, 128, 64, 64))):
+            self.assertEqual(self.result["rects"][name], rect)
+
     def test_budget(self):
-        self.assertLessEqual(len(self.result["quads"]) + 4 * 6, 1500)
+        h = self.header
+        self.assertLessEqual(len(self.result["quads"]) + len(self.result["flames"]) * h["ARENA_DK_FLAME_SIDES"],
+                             h["ARENA_DK_MAX_QUADS"])
+        storage = int(re.search(r"#define ARENA_QUADS (\d+)", (MOD / "terrain.c").read_text()).group(1))
+        self.assertGreaterEqual(storage, h["ARENA_DK_MAX_QUADS"])
 
 
 if __name__ == "__main__":

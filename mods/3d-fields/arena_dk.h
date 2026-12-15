@@ -14,7 +14,7 @@
 #define ARENA_DK_PAGE 6           /* its atlas page's place in the bank (terrain.c) */
 #define ARENA_DK_ATLAS "arena_dk" /* textures/<this>.texels, and .png above 1x */
 #define ARENA_DK_PORTRAIT_PAGE 7  /* the opponent's portrait, written while playing: no picture above 1x */
-#define ARENA_DK_MAX_QUADS 1500
+#define ARENA_DK_MAX_QUADS 1800
 #define ARENA_DK_FLAME_SIDES 6
 
 /* Builds the arena into `mesh`, the platform's top at height ground_y (the

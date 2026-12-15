@@ -4,7 +4,8 @@
 #include "terrain_mesh.h"
 
 /* The Duelist Kingdom arena as tools/pc/fields_3d_arena_model.py makes it
- * (arena_dk_mesh.c, from tools/pc/fields_3d_models/arena_dk/): world units
+ * (arena_dk_mesh.c, from tools/pc/fields_3d_models/arena_dk/), with the table
+ * the cards stand on and both pods: world units
  * (26.5 to the model's metre), y down with the platform's top at y 0
  * (ArenaDk_Build adds the ground's height), the player's end at -z. Its
  * pictures are on its own atlas page (arena_dk.h); every rectangle keeps 2
@@ -16,6 +17,12 @@
 #define ARENA_DK_RISE 46         /* its height: its top over the ground round it */
 #define ARENA_DK_FLAME_COUNT 4
 #define ARENA_DK_POD 1           /* the red pod: ARENA_DK_GROUPS[1], and the object the portrait and the visors fade with */
+#define ARENA_DK_POD_BLUE 11     /* the player's blue pod: ARENA_DK_GROUPS[11], with its portrait and visors */
+/* The table the cards stand on (the model's zone pictures on the game's own zones), lying just over the
+ * platform's top: its grid's colour at y -1 over +-ARENA_DK_TABLE_HALF_X x +-ARENA_DK_TABLE_HALF_Z, each zone at y -2. */
+#define ARENA_DK_TABLE_HALF_X 200
+#define ARENA_DK_TABLE_HALF_Z 276
+#define ARENA_DK_TABLE_Y (-2)
 /* The visors' ten digits: digit d's square at u ARENA_DK_DIGIT_U + d * ARENA_DK_DIGIT_W. */
 #define ARENA_DK_DIGIT_U 64
 #define ARENA_DK_DIGIT_V 224
@@ -58,5 +65,9 @@ extern const ArenaDkFlame ARENA_DK_FLAMES[ARENA_DK_FLAME_COUNT];
 extern const ArenaDkPanel ARENA_DK_VISORS[2];
 /* Where the opponent's portrait stands in the red pod, facing the player. */
 extern const ArenaDkPanel ARENA_DK_PORTRAIT;
+/* The blue pod's two life point visors, on its sides: x > 0 first. */
+extern const ArenaDkPanel ARENA_DK_VISORS_BLUE[2];
+/* Where the player's portrait stands in the blue pod, facing the opponent's end. */
+extern const ArenaDkPanel ARENA_DK_PORTRAIT_BLUE;
 
 #endif
