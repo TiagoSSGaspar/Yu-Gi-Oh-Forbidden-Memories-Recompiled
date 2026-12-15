@@ -1,6 +1,8 @@
 #ifndef FIELDS_3D_ARENA_DK_FLOOR_H
 #define FIELDS_3D_ARENA_DK_FLOOR_H
 
+#include "terrain_mesh.h"
+
 /* The field's own floor on the Duelist Kingdom table. On every field but the plain board, the table's zones
  * show the floor the game draws its gold mat with: the first column of the board's phase, which the game
  * keeps in VRAM at ARENA_DK_FLOOR_X, ARENA_DK_FLOOR_Y, four bits a texel, five pieces each read through its
@@ -27,10 +29,17 @@ typedef struct {
 /* Row `row`'s piece, or 0 for a row the table does not have. */
 const ArenaDkFloorPiece *ArenaDkFloor_Piece(int row);
 /* The texel a corner of the zone at `row`, `column` reads: at its +x edge when `at_right`, at its +z edge
- * when `at_far`. */
-void ArenaDkFloor_Uv(int row, int column, int at_right, int at_far, unsigned char *u, unsigned char *v);
+ * when `at_far`. With `whole_centre` (a mod's field that sets "mirror": false), the rows that show the centre
+ * strip read its one picture once across the middle, as the game's mat then does: the far half its top half,
+ * the near half its bottom half, neither turned round. */
+void ArenaDkFloor_Uv(int row, int column, int at_right, int at_far, int whole_centre, unsigned char *u,
+                     unsigned char *v);
 /* The zone x, z lies in: 1 with its row and column, 0 outside every zone. */
 int ArenaDkFloor_ZoneAt(int x, int z, int *row, int *column);
+/* The zone a quad of the built table is: a piece of the ground (object 0) whose four corners all lie at the
+ * zones' height, ARENA_DK_TABLE_Y over the platform's top at `ground` (the grid lies at -1, the decks at -5),
+ * placed by its middle. 1 with its row and column, 0 for any other quad. */
+int ArenaDkFloor_ZoneOf(const TerrainQuad *q, int ground, int *row, int *column);
 /* Whether a zone `distance` from the board's middle shows the floor: `terrain` the field whose scenery is
  * shown (0 the plain board), `floor` the field whose floor the game has loaded, `ring` the scan ring's radius
  * while a field switch runs, -1 otherwise. */

@@ -14,6 +14,8 @@ static const ArenaDkFloorPiece PIECES[ARENA_DK_ROWS] = {
     {0, 52, 640, 510, 0},   /* the opponent's magic and trap zones: their back row */
     {208, 46, 640, 511, 0}, /* the opponent's end: the centre strip */
 };
+/* The centre strip's first texel row: the rows whose piece starts here show the strip (0, 3, 4 and 7). */
+#define CENTRE_V 208
 static const short ZONE_X[ARENA_DK_COLUMNS + 1] = ARENA_DK_ZONE_X_BOUNDS;
 static const short ZONE_Z[ARENA_DK_ROWS + 1] = ARENA_DK_ZONE_Z_BOUNDS;
 
@@ -30,13 +32,28 @@ static int column_u(int column, int side)
     return column * 51 + side * 51;
 }
 
-void ArenaDkFloor_Uv(int row, int column, int at_right, int at_far, unsigned char *u, unsigned char *v)
+void ArenaDkFloor_Uv(int row, int column, int at_right, int at_far, int whole_centre, unsigned char *u,
+                     unsigned char *v)
 {
     const ArenaDkFloorPiece *p = ArenaDkFloor_Piece(row);
     int right = at_right, top = at_far;
     if (!p || column < 0 || column >= ARENA_DK_COLUMNS) {
         *u = 0;
         *v = 0;
+        return;
+    }
+    if (whole_centre && p->v == CENTRE_V) {
+        /* The strip's one picture read once across the middle, as the game's mat reads a mod's field that sets
+         * "mirror": false (Fields_UnmirrorQuadUV, src/pc/cards/fields.c): the far half (rows 4 and 7) reads the
+         * picture's top half, 208 at its far edge to 230 at the middle line, and the near half (rows 0 and 3) its
+         * bottom half, 231 at the middle line to 253 at its near edge, both with u growing with x. */
+        int half = p->h / 2;
+        *u = (unsigned char)column_u(column, at_right);
+        if (p->turned) {
+            *v = (unsigned char)(at_far ? p->v + half : p->v + p->h - 1);
+        } else {
+            *v = (unsigned char)(at_far ? p->v : p->v + half - 1);
+        }
         return;
     }
     if (p->turned) {
@@ -60,6 +77,18 @@ int ArenaDkFloor_ZoneAt(int x, int z, int *row, int *column)
         }
     }
     return 0;
+}
+
+int ArenaDkFloor_ZoneOf(const TerrainQuad *q, int ground, int *row, int *column)
+{
+    int x = 0, z = 0, j;
+    if (q->object != 0) return 0;
+    for (j = 0; j < 4; j++) {
+        if (q->p[j].y != ARENA_DK_TABLE_Y + ground) return 0;
+        x += q->p[j].x;
+        z += q->p[j].z;
+    }
+    return ArenaDkFloor_ZoneAt(x / 4, z / 4, row, column);
 }
 
 int ArenaDkFloor_Shows(int terrain, int floor, int ring, int distance)

@@ -50,6 +50,7 @@
 #include "game/ai_script.h"
 #include "game/duel_scene.h"
 #include "game/duel_effect_tables.h"
+#include "pc/cards/fields.h"
 #include "pc/free_duel/duelists.h"
 #include "forest.h"
 #include "island.h"
@@ -355,30 +356,23 @@ static int arena_dk_ready(void)
     return arena_dk() && page_in_bank(ARENA_DK_PAGE, ARENA_DK_ATLAS);
 }
 
-/* The table's zones among the arena's quads (zone_row, zone_column): the ground pieces whose four corners all lie
- * at the zones' height, ARENA_DK_TABLE_Y over the platform's top at `ground` (the grid lies at -1, the decks at -5),
- * each placed by its middle. */
+/* The table's zones among the arena's quads (zone_row, zone_column), as ArenaDkFloor_ZoneOf finds them: the
+ * ground pieces at the zones' height over the platform's top at `ground`, each placed by its middle. */
 static void find_zones(int ground)
 {
-    int i, j, found = 0;
+    int i, found = 0;
     memset(zone_row, -1, sizeof(zone_row));
     memset(zone_column, -1, sizeof(zone_column));
     for (i = 0; i < arena.mesh.count; i++) {
-        const TerrainQuad *q = &arena.mesh.quads[i];
-        int flat = q->object == 0, x = 0, z = 0, row, column;
-        for (j = 0; j < 4; j++) {
-            flat = flat && q->p[j].y == ARENA_DK_TABLE_Y + ground;
-            x += q->p[j].x;
-            z += q->p[j].z;
-        }
-        if (!flat || !ArenaDkFloor_ZoneAt(x / 4, z / 4, &row, &column)) continue;
+        int row, column;
+        if (!ArenaDkFloor_ZoneOf(&arena.mesh.quads[i], ground, &row, &column)) continue;
         zone_row[i] = (signed char)row;
         zone_column[i] = (signed char)column;
         found++;
     }
     say("the table's floor: %d zones\n", found);
     if (found != ARENA_DK_ROWS * ARENA_DK_COLUMNS) {
-        /* A changed model whose zones no longer lie where ArenaDkFloor_ZoneAt looks: those it misses keep the
+        /* A changed model whose zones no longer lie where ArenaDkFloor_ZoneOf looks: those it misses keep the
          * arena's grey on every field. */
         say("warning: the table's floor has %d zones, not %d: the model's zones have moved\n", found,
             ARENA_DK_ROWS * ARENA_DK_COLUMNS);
@@ -805,15 +799,16 @@ static int top_of(const TerrainQuad *q)
 }
 
 /* Layer quad i as a zone of the table shows the field's own floor: `out` a copy of it whose corners read the
- * floor's piece for its row (ArenaDkFloor_Uv, each corner by the side of the zone it stands at), lit as the
- * game lights its mat (FLOOR_SHADE), and that piece returned; 0 for a quad that is not a zone, or a zone that
- * keeps its picture on the arena's page this frame (the plain board, a floor the game has not loaded yet, a zone
- * the scan ring has not reached). The ring is 0 at a field switch's turn, between the old scenery gone and the
- * new one rising, when begin_frame's ring is -1. */
+ * floor's piece for its row (ArenaDkFloor_Uv, each corner by the side of the zone it stands at, the centre strip's
+ * one picture read once across the middle when the game's mat reads it so, Fields_UnmirrorCentre in
+ * pc/cards/fields.h), lit as the game lights its mat (FLOOR_SHADE), and that piece returned; 0 for a quad that
+ * is not a zone, or a zone that keeps its picture on the arena's page this frame (the plain board, a floor the
+ * game has not loaded yet, a zone the scan ring has not reached). The ring is 0 at a field switch's turn, between
+ * the old scenery gone and the new one rising, when begin_frame's ring is -1. */
 static const ArenaDkFloorPiece *floor_quad(const Layer *layer, int i, TerrainQuad *out)
 {
     const TerrainQuad *q = &layer->mesh.quads[i];
-    int max_x, max_z, cx = 0, cz = 0, j;
+    int max_x, max_z, cx = 0, cz = 0, j, whole_centre;
     if (layer != &arena || zone_row[i] < 0) return 0;
     max_x = q->p[0].x;   /* the zone's +x and +z edges, from its own corners */
     max_z = q->p[0].z;
@@ -830,9 +825,10 @@ static const ArenaDkFloorPiece *floor_quad(const Layer *layer, int i, TerrainQua
         return 0;
     }
     *out = *q;
+    whole_centre = Fields_UnmirrorCentre();
     for (j = 0; j < 4; j++) {
-        ArenaDkFloor_Uv(zone_row[i], zone_column[i], q->p[j].x == max_x, q->p[j].z == max_z, &out->uv[j][0],
-                        &out->uv[j][1]);
+        ArenaDkFloor_Uv(zone_row[i], zone_column[i], q->p[j].x == max_x, q->p[j].z == max_z, whole_centre,
+                        &out->uv[j][0], &out->uv[j][1]);
         out->shade[j] = FLOOR_SHADE;   /* the zones lie well inside the arena's fog, which leaves them whole */
     }
     return ArenaDkFloor_Piece(zone_row[i]);
