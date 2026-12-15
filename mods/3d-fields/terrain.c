@@ -1,5 +1,5 @@
 /* The 3D Fields mod's drawing: the field's scenery (SCENERIES: arena.c,
- * forest.c and one file a field, on terrain_mesh.c) projected with the duel
+ * forest.c, one file a field and island.c, on terrain_mesh.c) projected with the duel
  * board's own camera and sorted into the game's ordering tables, right after
  * Duel_DrawFieldCards has sorted the board, as the 3D Monsters mod's card-art
  * cutouts are (field_art.c).
@@ -44,6 +44,7 @@
 #include "game/duel_scene.h"
 #include "pc/free_duel/duelists.h"
 #include "forest.h"
+#include "island.h"
 #include "mountain.h"
 #include "sogen.h"
 #include "umi.h"
@@ -64,20 +65,24 @@ typedef struct {
     int (*build)(TerrainMesh *mesh, unsigned seed, int ground_y);
     int page;            /* its atlas page's place in the bank: x (page % 4) * 256, y (page / 4) * 256 */
     const char *atlas;   /* textures/<atlas>.texels, and .png above 1x */
+    int fog;             /* 1: darker toward the horizon, into the black round the board; 0 a day sky, no fog */
 } Scenery;
 
-/* By gDuel_bTerrain. The arena stands for the plain board and for a field a
- * mod adds (Fields_Active), which has no scenery of its own. */
+/* By gDuel_bTerrain, then the island. The arena stands for the plain board and
+ * for a field a mod adds (Fields_Active), which has no scenery of its own; with
+ * the Duelist Kingdom arena, the island does. */
 static const Scenery SCENERIES[] = {
-    {"arena", Arena_Build, ARENA_PAGE, ARENA_ATLAS},                 /* 0 Normal */
-    {"forest", Forest_Build, FOREST_PAGE, FOREST_ATLAS},             /* 1 Forest */
-    {"wasteland", Wasteland_Build, WASTELAND_PAGE, WASTELAND_ATLAS}, /* 2 Wasteland */
-    {"mountain", Mountain_Build, MOUNTAIN_PAGE, MOUNTAIN_ATLAS},     /* 3 Mountain */
-    {"sogen", Sogen_Build, SOGEN_PAGE, SOGEN_ATLAS},                 /* 4 Sogen */
-    {"umi", Umi_Build, UMI_PAGE, UMI_ATLAS},                         /* 5 Umi */
-    {"yami", Yami_Build, YAMI_PAGE, YAMI_ATLAS},                     /* 6 Yami */
+    {"arena", Arena_Build, ARENA_PAGE, ARENA_ATLAS, 1},                 /* 0 Normal */
+    {"forest", Forest_Build, FOREST_PAGE, FOREST_ATLAS, 1},             /* 1 Forest */
+    {"wasteland", Wasteland_Build, WASTELAND_PAGE, WASTELAND_ATLAS, 1}, /* 2 Wasteland */
+    {"mountain", Mountain_Build, MOUNTAIN_PAGE, MOUNTAIN_ATLAS, 1},     /* 3 Mountain */
+    {"sogen", Sogen_Build, SOGEN_PAGE, SOGEN_ATLAS, 1},                 /* 4 Sogen */
+    {"umi", Umi_Build, UMI_PAGE, UMI_ATLAS, 1},                         /* 5 Umi */
+    {"yami", Yami_Build, YAMI_PAGE, YAMI_ATLAS, 1},                     /* 6 Yami */
+    {"island", Island_Build, ISLAND_PAGE, ISLAND_ATLAS, 0},             /* 7 the plain board's, under the Duelist Kingdom arena */
 };
-#define SCENERY_COUNT ((int)(sizeof(SCENERIES) / sizeof(SCENERIES[0])))
+#define FIELD_SCENERIES 7   /* SCENERIES[0..6] by gDuel_bTerrain; a terrain past them is a mod's field */
+#define ISLAND_SCENERY 7
 #define PAGES 16                /* two banks of eight 256 x 256 pages of 16-bit texels */
 #define BASE_PAGE 0             /* the base page: the scan ring's glow */
 
@@ -138,6 +143,7 @@ typedef struct {
     int page;    /* the atlas page its pictures are on */
     int whole;   /* 1: always standing and lit; 0: rises and sinks with `level` */
     int rank;    /* where its ground is drawn: a higher rank over a lower one */
+    int fog;     /* 1: its shades darken toward the horizon (fog) */
 } Layer;
 
 static TerrainQuad scenery_quads[SCENERY_QUADS];
@@ -147,7 +153,7 @@ static Layer scenery = {.facing = scenery_facing};
 #define ARENA_QUADS 1800
 static TerrainQuad arena_quads[ARENA_QUADS];
 static int arena_facing[ARENA_QUADS][3];
-static Layer arena = {.facing = arena_facing, .page = ARENA_DK_PAGE, .whole = 1, .rank = 1};
+static Layer arena = {.facing = arena_facing, .page = ARENA_DK_PAGE, .whole = 1, .rank = 1, .fog = 1};
 static int arena_built = -9999;   /* the ground height the arena was built for */
 
 static int built = -1;           /* the scenery, seed and ground the mesh was built for, -1 none */
@@ -240,7 +246,8 @@ static int fog(int x, int z)
 }
 
 /* What every mesh needs once built: its tall objects, its shades darkened
- * toward the horizon, each quad's turn and each object's bounding sphere. */
+ * toward the horizon (with its `fog`), each quad's turn and each object's
+ * bounding sphere. */
 static void finish_layer(Layer *layer)
 {
     TerrainMesh *mesh = &layer->mesh;
@@ -249,6 +256,7 @@ static void finish_layer(Layer *layer)
     for (i = 0; i < mesh->count; i++) {
         for (j = 0; j < 4; j++) {
             if (mesh->quads[i].p[j].y < TALL) layer->tall[mesh->quads[i].object] = 1;
+            if (!layer->fog) continue;
             mesh->quads[i].shade[j] = (unsigned char)(mesh->quads[i].shade[j] * fog(mesh->quads[i].p[j].x,
                                                                                      mesh->quads[i].p[j].z) / FULL);
         }
@@ -334,6 +342,7 @@ static int build(void)
         turned = TerrainMesh_TurnAround(&scenery.mesh, TURN_FROM_Z, TURN_SHIFT, TURN_ROOM);
         if (dk) say("%d objects cleared off the arena\n", ArenaDk_Clear(&scenery.mesh));
     }
+    scenery.fog = SCENERIES[shown].fog;
     finish_layer(&scenery);
     built = key;
     say("%s of %d quads, %d objects (%d quads turned round)\n", SCENERIES[shown].name, scenery.mesh.count,
@@ -735,7 +744,9 @@ static void emit_ground(const Layer *layer, const TerrainQuad *q, int sign, int 
         return;
     }
     made = make_prim(layer, q, sign, layer->page, &prim, &depth);
-    if (made > 0 && splits > 0 && layer == &arena && too_wide(&prim)) {
+    /* Split when too big to draw: the arena's ground, and the ground of a scenery without fog, where a piece
+     * the GPU dropped would show as a hole rather than as the black the fog fades into. */
+    if (made > 0 && splits > 0 && (layer == &arena || !layer->fog) && too_wide(&prim)) {
         made = -1;   /* in four, as when a corner does not project */
     }
     if (made > 0) {
@@ -917,13 +928,14 @@ static void draw_posts(int sign)
 
 /* The scenery the field asks for (SCENERIES), -1 none: the "force" setting
  * stands in for the field (a scenery's look without its card). The plain
- * board has the stone arena for scenery, unless the Duelist Kingdom arena
- * stands there instead or the "arena" setting is off. */
+ * board has the stone arena for scenery, or, with the Duelist Kingdom arena,
+ * the island round it; neither with the "arena" setting off. */
 static int wanted(void)
 {
     int force = tunable("force", -1), terrain = force >= 0 ? force : gDuel_bTerrain;
-    int which = terrain >= 0 && terrain < SCENERY_COUNT ? terrain : 0;
-    if (which == 0 && (arena_dk_ready() || !tunable("arena", 1))) return -1;
+    int which = terrain >= 0 && terrain < FIELD_SCENERIES ? terrain : 0;
+    if (which == 0 && arena_dk_ready()) return tunable("arena", 1) ? ISLAND_SCENERY : -1;
+    if (which == 0 && !tunable("arena", 1)) return -1;
     return which;
 }
 
@@ -932,7 +944,7 @@ static int wanted(void)
 static int arena_wanted(void)
 {
     int force = tunable("force", -1), terrain = force >= 0 ? force : gDuel_bTerrain;
-    int which = terrain >= 0 && terrain < SCENERY_COUNT ? terrain : 0;
+    int which = terrain >= 0 && terrain < FIELD_SCENERIES ? terrain : 0;
     return arena_dk_ready() && (which != 0 || tunable("arena", 1));
 }
 

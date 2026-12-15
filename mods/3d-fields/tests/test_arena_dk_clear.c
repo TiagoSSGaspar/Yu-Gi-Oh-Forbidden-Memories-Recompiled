@@ -2,6 +2,7 @@
  * the arena keeps clear (the mat does not exist in that mode). */
 #include "arena_dk.h"
 #include "forest.h"
+#include "island.h"
 #include "mountain.h"
 #include "sogen.h"
 #include "umi.h"
@@ -13,7 +14,8 @@ static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
 typedef int (*Build)(TerrainMesh *, unsigned, int);
-static const Build BUILDS[] = {Forest_Build, Wasteland_Build, Mountain_Build, Sogen_Build, Umi_Build, Yami_Build};
+static const Build BUILDS[] = {Forest_Build, Wasteland_Build, Mountain_Build, Sogen_Build, Umi_Build, Yami_Build,
+                               Island_Build};
 
 static int overlaps(int x0, int z0, int x1, int z1)
 {
