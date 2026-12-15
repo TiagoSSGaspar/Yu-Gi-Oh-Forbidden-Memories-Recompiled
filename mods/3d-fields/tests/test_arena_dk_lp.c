@@ -29,10 +29,26 @@ int main(void)
               digit_of(&first[3]) == 0);
         for (i = 0; i < n; i++) {
             CHECK(first[i].object == ARENA_DK_POD && first[i].cull == 1 && first[i].layer == TERRAIN_OBJECT);
-            CHECK(first[i].shade[0] == panel->shade);
+            CHECK(first[i].shade[0] == 128 && first[i].shade[3] == 128);   /* lit by itself */
             for (j = 0; j < 4; j++) {
                 CHECK(first[i].p[j].x == panel->p[0].x);   /* on the visor's plane: the visors stand across x */
                 CHECK(first[i].p[j].y > panel->p[0].y + 64 && first[i].p[j].y < panel->p[2].y + 64);
+            }
+            /* the picture is inset 2 texels from its square, whole */
+            CHECK(first[i].uv[0][0] == ARENA_DK_DIGIT_U + digit_of(&first[i]) * ARENA_DK_DIGIT_W + 2);
+            CHECK(first[i].uv[1][0] == first[i].uv[0][0] + ARENA_DK_DIGIT_W - 5);
+            CHECK(first[i].uv[0][1] == ARENA_DK_DIGIT_V + 2 && first[i].uv[2][1] == ARENA_DK_DIGIT_V + ARENA_DK_DIGIT_H - 3);
+            /* it turns as the visor does: cross(p1 - p0, p2 - p0) the same way (y and x/z components) */
+            {
+                const TerrainQuad *d = &first[i];
+                long dc[3] = {(long)(d->p[1].y - d->p[0].y) * (d->p[2].z - d->p[0].z) - (long)(d->p[1].z - d->p[0].z) * (d->p[2].y - d->p[0].y),
+                              (long)(d->p[1].z - d->p[0].z) * (d->p[2].x - d->p[0].x) - (long)(d->p[1].x - d->p[0].x) * (d->p[2].z - d->p[0].z),
+                              (long)(d->p[1].x - d->p[0].x) * (d->p[2].y - d->p[0].y) - (long)(d->p[1].y - d->p[0].y) * (d->p[2].x - d->p[0].x)};
+                const TerrainPoint *p = panel->p;
+                long pc[3] = {(long)(p[1].y - p[0].y) * (p[2].z - p[0].z) - (long)(p[1].z - p[0].z) * (p[2].y - p[0].y),
+                              (long)(p[1].z - p[0].z) * (p[2].x - p[0].x) - (long)(p[1].x - p[0].x) * (p[2].z - p[0].z),
+                              (long)(p[1].x - p[0].x) * (p[2].y - p[0].y) - (long)(p[1].y - p[0].y) * (p[2].x - p[0].x)};
+                CHECK(dc[0] * pc[0] + dc[1] * pc[1] + dc[2] * pc[2] > 0);
             }
             if (i) CHECK(along(panel, &first[i]) > along(panel, &first[i - 1]));
         }

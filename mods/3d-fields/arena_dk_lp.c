@@ -5,8 +5,8 @@
  * inside its frame. */
 #define LEFT 120
 #define RIGHT 880
-#define TOP 180
-#define BOTTOM 820
+#define TOP 110
+#define BOTTOM 890
 
 static TerrainPoint at(const ArenaDkPanel *panel, int across, int down, int ground_y)
 {
@@ -40,7 +40,7 @@ int ArenaDkLp_Quads(unsigned value, const ArenaDkPanel *panel, int ground_y, Ter
         q->uv[1][0] = q->uv[3][0] = (unsigned char)(u + ARENA_DK_DIGIT_W - 3);
         q->uv[0][1] = q->uv[1][1] = (unsigned char)(ARENA_DK_DIGIT_V + 2);
         q->uv[2][1] = q->uv[3][1] = (unsigned char)(ARENA_DK_DIGIT_V + ARENA_DK_DIGIT_H - 3);
-        for (j = 0; j < 4; j++) q->shade[j] = panel->shade;
+        for (j = 0; j < 4; j++) q->shade[j] = 128;   /* an LED lights itself */
         q->layer = TERRAIN_OBJECT;
         q->cull = 1;
         q->object = ARENA_DK_POD;

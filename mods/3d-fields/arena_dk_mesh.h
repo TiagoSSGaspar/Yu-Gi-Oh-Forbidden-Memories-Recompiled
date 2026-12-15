@@ -20,7 +20,7 @@
 #define ARENA_DK_DIGIT_U 64
 #define ARENA_DK_DIGIT_V 224
 #define ARENA_DK_DIGIT_W 16
-#define ARENA_DK_DIGIT_H 32
+#define ARENA_DK_DIGIT_H 16
 
 /* A rectangle the sceneries keep out of, inclusive. */
 typedef struct {

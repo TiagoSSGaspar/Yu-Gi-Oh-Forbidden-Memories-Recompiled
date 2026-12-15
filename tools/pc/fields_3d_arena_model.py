@@ -62,8 +62,8 @@ STAIRS = {"stairs", "stairs_rail"}
 BODY = {"side", "base_dark"}     # the platform: ground
 DECKS = {"deck_blue", "deck_red"}  # lying on it: ground drawn after the body
 TRIM = {"trim"}
-LID_SPAN = 300                # a flat trim face this wide each way is a lid across the platform
 LIP = -10                     # trim faces above this world y (smaller: y is down) are the pods' rungs
+LID_SPAN = 300                # a flat trim face this wide each way is a lid across the platform
 FLAMES = ("flame_yellow", "flame_green", "flame_pink", "flame_orange")
 GROUPS = ("ground", "pod", "projector-x-z", "projector+x-z", "projector-x+z", "projector+x+z", "stairs",
           "trim-x-z", "trim+x-z", "trim-x+z", "trim+x+z")
@@ -77,7 +77,7 @@ FRAME = (255, 179, 160)       # ...and its frame
 SEGMENTS = {0: "abcdef", 1: "bc", 2: "abged", 3: "abgcd", 4: "fgbc", 5: "afgcd", 6: "afgedc", 7: "abc",
             8: "abcdefg", 9: "abcdfg"}
 LAYOUT = {"side": (0, 0, 256, 64), "console": (0, 64, 256, 128), "visor": (0, 224, 64, 32)}
-LAYOUT.update({f"digit{d}": (64 + 16 * d, 224, 16, 32) for d in range(10)})
+LAYOUT.update({f"digit{d}": (64 + 16 * d, 224, 16, 16) for d in range(10)})
 SWATCH_TOP, SWATCH = 192, 16  # one flat colour a 16 x 16 square, sixteen a row, from v 192
 
 
@@ -248,13 +248,17 @@ def visor_picture():
 
 
 def digit_picture(d):
-    image = Image.new("RGB", (16 * HD, 32 * HD), BACKGROUND)
+    """A seven segment digit for the visor's aspect: the cell is square, the quad it is
+    shown on is about 0.65 as wide as it is tall, so the horizontal bars (th) are drawn
+    0.65 as thick as the vertical ones (tv) to look as thick."""
+    image = Image.new("RGB", (16 * HD, 16 * HD), BACKGROUND)
     draw = ImageDraw.Draw(image)
-    left, right, top, middle, bottom, t = 10, 53, 10, 63, 117, 9
-    bars = {"a": (left, top, right, top + t), "g": (left, middle - t // 2, right, middle + t // 2),
-            "d": (left, bottom - t, right, bottom), "f": (left, top, left + t, middle),
-            "b": (right - t, top, right, middle), "e": (left, middle, left + t, bottom),
-            "c": (right - t, middle, right, bottom)}
+    left, right, top, bottom, tv, th = 9, 51, 9, 51, 12, 8   # inside the 2 texels the sampling keeps off the edge
+    middle = (top + bottom) // 2
+    bars = {"a": (left, top, right, top + th), "g": (left, middle - th // 2, right, middle - th // 2 + th),
+            "d": (left, bottom - th, right, bottom), "f": (left, top, left + tv, middle),
+            "b": (right - tv, top, right, middle), "e": (left, middle, left + tv, bottom),
+            "c": (right - tv, middle, right, bottom)}
     for segment in SEGMENTS[d]:
         draw.rectangle(bars[segment], fill=LIT)
     return image
