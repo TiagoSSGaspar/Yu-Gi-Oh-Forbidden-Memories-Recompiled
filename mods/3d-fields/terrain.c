@@ -19,6 +19,12 @@
  * ground lights up behind a cyan scan ring sweeping out from the board. A
  * duel shows its field's scenery whole from its first frame.
  *
+ * The table's floor. On every field but the plain board, the Duelist Kingdom
+ * table's zones show the field's own floor, the one the game draws its mat
+ * with, read straight from where the game keeps it in VRAM
+ * (arena_dk_floor.h): once the game has loaded that field's floor, and, while
+ * the field changes, behind the scan ring as it sweeps out.
+ *
  * Textures: a scenery's atlas page, textures/<name>.texels
  * (tools/pc/fields_3d_atlas.py, original art), in soft-GPU banks 20 and 21, eight places each, as 16-bit
  * texels at the page's place, and textures/<name>.png over it above 1x; the
@@ -38,6 +44,7 @@
 #include "terrain_mesh.h"
 #include "arena.h"
 #include "arena_dk.h"
+#include "arena_dk_floor.h"
 #include "arena_dk_lp.h"
 #include "arena_dk_portrait.h"
 #include "game/ai_script.h"
@@ -59,6 +66,12 @@
 extern MATRIX gGraphics_LightSourceMatrix; /* GsWSMATRIX: GsSetRefView2's world-screen matrix */
 extern volatile s32 gMain_dwFrameCounter; /* main.h: the game's frame count, kept in save states */
 extern u8 gDuel_bTerrain;  /* 0 the plain board, 1 the Forest, ... */
+/* The card effect's flag word (duel_scene.h). A field card's effect (DuelEffect_ApplyTerrain) sets gDuel_bTerrain
+ * on its first call, asks for the new floor's 16 sectors to be read into VRAM at x 640, y 256 (bit 0x40), and sets
+ * bit 0x20 once that read has finished; the word is cleared when the effect ends, and a new effect writes it
+ * whole when it starts. */
+extern u16 gDuel_wCardEffectFlags;
+#define FLOOR_LOADED 0x20
 
 typedef struct {
     const char *name;
@@ -163,9 +176,19 @@ static int arena_facing[ARENA_QUADS][3];
  * lies on it, such as the island's rings), whatever their heights. */
 static Layer arena = {.facing = arena_facing, .page = ARENA_DK_PAGE, .whole = 1, .rank = 2, .fog = 1};
 static int arena_built = -9999;   /* the ground height the arena was built for */
+/* The table's zones, found when the arena is built (find_zones): arena quad i is the zone at row zone_row[i] and
+ * column zone_column[i] (arena_dk_floor.h), -1 for every other quad. The arena's quads stay where ArenaDk_Build
+ * puts them (only a scenery's are ever dropped or turned round), so a quad's index in the mesh keys it until the
+ * arena is built again, which finds the zones again. Only draw_layer looks a zone up, by the index it walks; the
+ * pieces emit_ground splits a zone into are copies, and get its floor from there (floor_quad). */
+static signed char zone_row[ARENA_QUADS], zone_column[ARENA_QUADS];
 
 static int built = -1;           /* the scenery, seed and ground the mesh was built for, -1 none */
 static int shown = -1;           /* the scenery drawn (SCENERIES), -1 none */
+/* The field `shown` was chosen for (gDuel_bTerrain, or the "force" setting), -1 none: the island stands for the
+ * plain board and for a mod's field alike, so `shown` cannot say which. */
+static int shown_terrain = -1;
+static ArenaDkFloorState floor_state;   /* which field's floor the game has in VRAM */
 static unsigned clock_frames;    /* Terrain_Tick's count */
 static unsigned last_drawn;      /* the count at the last Terrain_Draw */
 static int drawn_before;
@@ -220,6 +243,7 @@ void Terrain_Reset(void)
     int i;
     level = 0;
     shown = -1;
+    shown_terrain = -1;
     drawn_before = 0;
     for (i = 0; i < 2; i++) {
         portraits[i].of = -1;
@@ -322,6 +346,30 @@ static int arena_dk_ready(void)
     return arena_dk() && page_in_bank(ARENA_DK_PAGE, ARENA_DK_ATLAS);
 }
 
+/* The table's zones among the arena's quads (zone_row, zone_column): the ground pieces whose four corners all lie
+ * at the zones' height, ARENA_DK_TABLE_Y over the platform's top at `ground` (the grid lies at -1, the decks at -5),
+ * each placed by its middle. */
+static void find_zones(int ground)
+{
+    int i, j, found = 0;
+    memset(zone_row, -1, sizeof(zone_row));
+    memset(zone_column, -1, sizeof(zone_column));
+    for (i = 0; i < arena.mesh.count; i++) {
+        const TerrainQuad *q = &arena.mesh.quads[i];
+        int flat = q->object == 0, x = 0, z = 0, row, column;
+        for (j = 0; j < 4; j++) {
+            flat = flat && q->p[j].y == ARENA_DK_TABLE_Y + ground;
+            x += q->p[j].x;
+            z += q->p[j].z;
+        }
+        if (!flat || !ArenaDkFloor_ZoneAt(x / 4, z / 4, &row, &column)) continue;
+        zone_row[i] = (signed char)row;
+        zone_column[i] = (signed char)column;
+        found++;
+    }
+    say("the table's floor: %d zones\n", found);
+}
+
 /* The Duelist Kingdom arena, built once for the ground's height. */
 static int build_arena(int ground)
 {
@@ -329,6 +377,7 @@ static int build_arena(int ground)
     TerrainMesh_Init(&arena.mesh, arena_quads, ARENA_QUADS);
     if (!ArenaDk_Build(&arena.mesh, ground)) say("the Duelist Kingdom arena does not fit\n");
     finish_layer(&arena);
+    find_zones(ground);
     arena_built = ground;
     say("the Duelist Kingdom arena: %d quads, %d objects\n", arena.mesh.count, arena.mesh.objects);
     return arena.mesh.count > 0;
@@ -740,10 +789,44 @@ static int top_of(const TerrainQuad *q)
     return top;
 }
 
+/* Layer quad i as a zone of the table shows the field's own floor: `out` a copy of it whose corners read the
+ * floor's piece for its row (ArenaDkFloor_Uv, each corner by the side of the zone it stands at), and that piece
+ * returned; 0 for a quad that is not a zone, or a zone that keeps its picture on the arena's page this frame (the
+ * plain board, a floor the game has not loaded yet, a zone the scan ring has not reached). The ring is 0 at a
+ * field switch's turn, between the old scenery gone and the new one rising, when begin_frame's ring is -1. */
+static const ArenaDkFloorPiece *floor_quad(const Layer *layer, int i, TerrainQuad *out)
+{
+    const TerrainQuad *q = &layer->mesh.quads[i];
+    int max_x, max_z, cx = 0, cz = 0, j;
+    if (layer != &arena || zone_row[i] < 0) return 0;
+    max_x = q->p[0].x;   /* the zone's +x and +z edges, from its own corners */
+    max_z = q->p[0].z;
+    for (j = 0; j < 4; j++) {
+        if (q->p[j].x > max_x) max_x = q->p[j].x;
+        if (q->p[j].z > max_z) max_z = q->p[j].z;
+        cx += q->p[j].x;
+        cz += q->p[j].z;
+    }
+    cx /= 4;
+    cz /= 4;
+    if (!ArenaDkFloor_Shows(shown_terrain, floor_state.floor, level < FULL ? (ring > 0 ? ring : 0) : -1,
+                            isqrt(cx * cx + cz * cz))) {
+        return 0;
+    }
+    *out = *q;
+    for (j = 0; j < 4; j++) {
+        ArenaDkFloor_Uv(zone_row[i], zone_column[i], q->p[j].x == max_x, q->p[j].z == max_z, &out->uv[j][0],
+                        &out->uv[j][1]);
+    }
+    return ArenaDkFloor_Piece(zone_row[i]);
+}
+
 /* A ground tile, split in four (and again) where a corner will not project,
  * so the ground under and beside the camera has no hole: only the pieces
- * really behind it are left out. */
-static void emit_ground(const Layer *layer, const TerrainQuad *q, int sign, int splits)
+ * really behind it are left out. With `piece` (floor_quad), the tile is a zone
+ * showing the field's floor: its pieces are drawn from that piece of the game's
+ * own VRAM, the texture coordinates split with the rest. */
+static void emit_ground(const Layer *layer, const TerrainQuad *q, int sign, int splits, const ArenaDkFloorPiece *piece)
 {
     POLY_GT4 prim;
     int depth, made, i, j, cx = 0, cz = 0, r = 0;
@@ -762,6 +845,12 @@ static void emit_ground(const Layer *layer, const TerrainQuad *q, int sign, int 
         return;
     }
     made = make_prim(layer, q, sign, layer->page, &prim, &depth);
+    if (made > 0 && piece) {
+        /* The floor where the game keeps it, four bits a texel through the piece's own palette: VRAM itself,
+         * no bank. The shades stay the zone's; nothing fades. */
+        prim.tpage = (u16)GetTPage(0, 0, ARENA_DK_FLOOR_X, ARENA_DK_FLOOR_Y);
+        prim.clut = (u16)GetClut(piece->clut_x, piece->clut_y);
+    }
     /* Split when too big to draw: the arena's ground, and the ground of a scenery without fog, where a piece
      * the GPU dropped would show as a hole rather than as the black the fog fades into. */
     if (made > 0 && splits > 0 && (layer == &arena || !layer->fog) && too_wide(&prim)) {
@@ -788,7 +877,7 @@ static void emit_ground(const Layer *layer, const TerrainQuad *q, int sign, int 
             sub_corner(q, &part, 1, i + 1, j, 2);
             sub_corner(q, &part, 2, i, j + 1, 2);
             sub_corner(q, &part, 3, i + 1, j + 1, 2);
-            emit_ground(layer, &part, sign, splits - 1);
+            emit_ground(layer, &part, sign, splits - 1, piece);
         }
     }
 }
@@ -817,7 +906,9 @@ static void draw_layer(Layer *layer, int sign)
         POLY_GT4 prim;
         int depth;
         if (q->layer == TERRAIN_GROUND || q->layer == TERRAIN_ON_GROUND) {
-            emit_ground(layer, q, sign, SPLITS);
+            TerrainQuad zone;
+            const ArenaDkFloorPiece *piece = floor_quad(layer, i, &zone);
+            emit_ground(layer, piece ? &zone : q, sign, SPLITS, piece);
         } else if (!layer->seen[q->object] || faded_out(layer, q->object)) {
             n_culled++;
         } else if (q->cull && (layer->whole || level >= FULL) && faces_away(layer, i)) {
@@ -948,11 +1039,13 @@ static void draw_posts(int sign)
 /* The scenery the field asks for (SCENERIES), -1 none: the "force" setting
  * stands in for the field (a scenery's look without its card). The plain
  * board has the stone arena for scenery, or, with the Duelist Kingdom arena,
- * the island round it; neither with the "arena" setting off. */
-static int wanted(void)
+ * the island round it; neither with the "arena" setting off. `field` gets
+ * the field the choice was made for. */
+static int wanted(int *field)
 {
     int force = tunable("force", -1), terrain = force >= 0 ? force : gDuel_bTerrain;
     int which = terrain >= 0 && terrain < FIELD_SCENERIES ? terrain : 0;
+    *field = terrain;
     if (which == 0 && arena_dk_ready()) return tunable("arena", 1) ? ISLAND_SCENERY : -1;
     if (which == 0 && !tunable("arena", 1)) return -1;
     return which;
@@ -1057,7 +1150,7 @@ int Terrain_HidesMat(void)
 
 void Terrain_Draw(void)
 {
-    int want = wanted(), frames = tunable("frames", 50), step, sign, with_arena, with_scenery;
+    int field, want = wanted(&field), frames = tunable("frames", 50), step, sign, with_arena, with_scenery;
     unsigned gap = clock_frames - last_drawn;
 
     if (frames < 1) frames = 1;
@@ -1065,6 +1158,7 @@ void Terrain_Draw(void)
     if (!drawn_before || gap > GAP_FRAMES) {
         shown = want; /* a new duel or screen: no animation */
         level = want >= 0 ? FULL : 0;
+        ArenaDkFloor_Start(&floor_state, gDuel_bTerrain);   /* its field's floor came with the duel */
     } else if (shown != want) {
         if (shown >= 0 && level > 0) {
             level = level - step < 0 ? 0 : level - step; /* the old one sinks away... */
@@ -1074,6 +1168,18 @@ void Terrain_Draw(void)
         }
     } else if (shown >= 0 && level < FULL) {
         level = level + step > FULL ? FULL : level + step;
+    }
+    /* The field shown, once its scenery is the one drawn: kept while the old one sinks away, and taken up when
+     * the field changes under the same scenery (the island, from the plain board to a mod's field). */
+    if (shown == want) shown_terrain = field;
+    /* Every frame the board is drawn, whether or not the mod draws anything, so the moment the field effect
+     * says the new floor is in VRAM is never missed. */
+    {
+        int was = floor_state.floor, waited = floor_state.waiting + 1;
+        ArenaDkFloor_Step(&floor_state, gDuel_bTerrain, (gDuel_wCardEffectFlags & FLOOR_LOADED) != 0);
+        if (floor_state.floor != was) {
+            say("field %d's floor is in VRAM, %d frames after the field changed\n", floor_state.floor, waited);
+        }
     }
     drawn_before = 1;
     last_drawn = clock_frames;
