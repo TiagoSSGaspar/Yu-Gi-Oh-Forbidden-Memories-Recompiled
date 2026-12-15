@@ -3505,17 +3505,25 @@ platform and at every internal scale.
     its mat: VRAM at 640, 256, the first column of the board's phase, four
     bits a texel, each row of the table its own piece through its own
     palette (VRAM rows 510 and 511), as the mat's rows show theirs. The
-    plain board keeps the arena's grey zones. The zones are lit as the game
-    lights its mat (`FLOOR_SHADE`, 168), so the floor is as bright on the
-    table as on the mat. When the field changes, the zones go grey as the
-    scan ring passes them while the old scenery sinks, and take the new
-    floor as it grows, but only once the game has loaded that floor: the
-    field card's effect sets bit 0x20 of `gDuel_wCardEffectFlags` when the
-    floor's sectors are in VRAM, about 103 frames after the field changed,
-    at the end of the new scenery's rise and under the game's own white
-    glow, so in practice every zone takes the new floor at once. Since the
-    zones read VRAM itself, a texture pack's or a board tint's floor shows on
-    the table too, and a mod's field shows its own floor.
+    table's end rows, beyond where the mat ends, show the centre strip, as
+    the middle rows beside them do. The plain board keeps the arena's grey
+    zones. The zones are lit as the game lights its mat (`FLOOR_SHADE`,
+    168), so the floor is as bright on the table as on the mat. When the
+    field changes, the zones go grey as the scan ring passes them while the
+    old scenery sinks, and take the new floor as it grows, but only once the
+    game has loaded that floor: the field card's effect sets bit 0x40 of
+    `gDuel_wCardEffectFlags` when it starts reading the floor's sectors
+    into VRAM, and bit 0x20 when they are in, about 103 frames after the
+    field changed. With the default 50 frames that is the end of the new
+    scenery's rise, under the game's own white glow, so in practice every
+    zone takes the new floor at once. With more frames the read starts
+    while the old scenery still sinks, and the zones still showing the old
+    floor go grey then, as the read writes over it. A state loaded in the
+    middle of the effect, before the floor is in, waits for it the same
+    way. Since the zones read VRAM itself, a texture pack's or a board
+    tint's floor shows on the table too, and a mod's field shows its own
+    floor, its centre picture read once across the middle rows when the
+    field sets `"mirror": false`, as the mat reads it.
   * Left out: the model's grid and zones (built again as the table), both
     duelists, the model's flames and every face turned down. Both pods go
     in, each with its rungs (the trim faces above the lip, given to the pod
