@@ -27,6 +27,11 @@
 #define ARENA_DK_TABLE_HALF_X 200
 #define ARENA_DK_TABLE_HALF_Z 276
 #define ARENA_DK_TABLE_Y (-2)
+/* The table's zones, as the converter lays them (TABLE_X, TABLE_Z): the bounds of its five columns, -x to +x,
+ * and of its eight rows, the player's end to the opponent's. Each zone keeps 2 units inside its cell, the
+ * grid's lines between. */
+#define ARENA_DK_ZONE_X_BOUNDS {-175, -105, -35, 35, 105, 175}
+#define ARENA_DK_ZONE_Z_BOUNDS {-276, -196, -127, -63, 0, 63, 127, 196, 276}
 /* The visors' ten digits: digit d's square at u ARENA_DK_DIGIT_U + d * ARENA_DK_DIGIT_W. */
 #define ARENA_DK_DIGIT_U 64
 #define ARENA_DK_DIGIT_V 224

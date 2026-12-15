@@ -1,0 +1,51 @@
+#ifndef FIELDS_3D_ARENA_DK_FLOOR_H
+#define FIELDS_3D_ARENA_DK_FLOOR_H
+
+/* The field's own floor on the Duelist Kingdom table. On every field but the plain board, the table's zones
+ * show the floor the game draws its gold mat with: the first column of the board's phase, which the game
+ * keeps in VRAM at ARENA_DK_FLOOR_X, ARENA_DK_FLOOR_Y, four bits a texel, five pieces each read through its
+ * own palette (tools/pc/fm_editor/board_art.py), and which a field card loads again. Nothing here knows the
+ * game, so it is tested on the host (tests/test_arena_dk_floor.c). */
+
+#define ARENA_DK_FLOOR_X 640
+#define ARENA_DK_FLOOR_Y 256
+#define ARENA_DK_ROWS 8       /* the table's rows, the player's end (0) to the opponent's (7) */
+#define ARENA_DK_COLUMNS 5    /* its columns, -x to +x */
+/* Frames a field's floor is waited for after the field changes, when the field effect never says it has
+ * loaded it (a state loaded in the middle of the effect): then it is taken as loaded. */
+#define ARENA_DK_FLOOR_WAIT 600
+
+/* The piece of the floor a row shows: its texel rows v .. v + h - 1, its palette's place in VRAM, and whether
+ * it is turned round (the far side at the piece's bottom), as the game draws the centre strip's near half. */
+typedef struct {
+    unsigned char v, h;
+    short clut_x, clut_y;
+    unsigned char turned;
+} ArenaDkFloorPiece;
+
+/* Row `row`'s piece, or 0 for a row the table does not have. */
+const ArenaDkFloorPiece *ArenaDkFloor_Piece(int row);
+/* The texel a corner of the zone at `row`, `column` reads: at its +x edge when `at_right`, at its +z edge
+ * when `at_far`. */
+void ArenaDkFloor_Uv(int row, int column, int at_right, int at_far, unsigned char *u, unsigned char *v);
+/* The zone x, z lies in: 1 with its row and column, 0 outside every zone. */
+int ArenaDkFloor_ZoneAt(int x, int z, int *row, int *column);
+/* Whether a zone `distance` from the board's middle shows the floor: `terrain` the field whose scenery is
+ * shown (0 the plain board), `floor` the field whose floor the game has loaded, `ring` the scan ring's radius
+ * while a field switch runs, -1 otherwise. */
+int ArenaDkFloor_Shows(int terrain, int floor, int ring, int distance);
+
+/* Which field's floor the game has in VRAM. A duel loads its field's whole package; a field card sets the
+ * terrain first and loads the new floor some frames later, then says so (`loaded`). */
+typedef struct {
+    int floor;      /* the field whose floor is loaded */
+    int waiting;    /* frames since the terrain changed away from `floor`, 0 when it has not */
+    int seen_down;  /* `loaded` has been down since the change, so its next rise is this field's */
+} ArenaDkFloorState;
+
+/* A duel shown from scratch on `terrain`: its floor is loaded. */
+void ArenaDkFloor_Start(ArenaDkFloorState *state, int terrain);
+/* Each frame: `terrain` the duel's field now, `loaded` 1 while the field effect says its floor is loaded. */
+void ArenaDkFloor_Step(ArenaDkFloorState *state, int terrain, int loaded);
+
+#endif

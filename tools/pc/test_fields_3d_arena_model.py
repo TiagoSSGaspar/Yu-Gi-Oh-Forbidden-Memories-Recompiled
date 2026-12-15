@@ -159,6 +159,15 @@ class ArenaModelTests(unittest.TestCase):
             self.assertNotIn(h["ARENA_DK_PAGE"], used)
             self.assertNotIn(h["ARENA_DK_PORTRAIT_PAGE"], used)
 
+    def test_header_zone_bounds(self):
+        text = (MOD / "arena_dk_mesh.h").read_text()
+        def bounds(name):
+            body = re.search(r"#define " + name + r" \{([^}]*)\}", text).group(1)
+            return [int(n) for n in body.split(",")]
+        self.assertEqual(bounds("ARENA_DK_ZONE_X_BOUNDS"), list(model.TABLE_X))
+        self.assertEqual(bounds("ARENA_DK_ZONE_Z_BOUNDS"),
+                         [z0 for z0, _, _ in model.TABLE_Z] + [model.TABLE_Z[-1][1]])
+
     def test_platform_top_faces_up(self):
         tops = [q for q in self.result["quads"] if q["group"] == 0 and all(p[1] == 0 for p in q["points"])]
         self.assertTrue(tops)
