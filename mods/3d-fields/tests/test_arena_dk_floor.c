@@ -10,10 +10,10 @@ static int failures;
 
 static void test_pieces(void)
 {
-    /* row: v, h, clut x, clut y, turned */
+    /* row: v, h, clut x, clut y, turned; the palettes are the column's rows 254 and 255, in VRAM from y 256 */
     static const int want[ARENA_DK_ROWS][5] = {
-        {208, 46, 640, 255, 1}, {156, 52, 688, 254, 0}, {104, 52, 672, 254, 0}, {208, 46, 640, 255, 1},
-        {208, 46, 640, 255, 0}, {52, 52, 656, 254, 0},  {0, 52, 640, 254, 0},   {208, 46, 640, 255, 0},
+        {208, 46, 640, 511, 1}, {156, 52, 688, 510, 0}, {104, 52, 672, 510, 0}, {208, 46, 640, 511, 1},
+        {208, 46, 640, 511, 0}, {52, 52, 656, 510, 0},  {0, 52, 640, 510, 0},   {208, 46, 640, 511, 0},
     };
     int r;
     for (r = 0; r < ARENA_DK_ROWS; r++) {

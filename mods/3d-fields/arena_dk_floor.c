@@ -2,15 +2,17 @@
 #include "arena_dk_floor.h"
 #include "arena_dk_mesh.h"
 
+/* The palettes are the floor column's own rows 254 and 255, and the column lies in VRAM from y 256: they are at
+ * VRAM rows 510 and 511, as the mat's polygons name them (board_model.py, clut_word). */
 static const ArenaDkFloorPiece PIECES[ARENA_DK_ROWS] = {
-    {208, 46, 640, 255, 1}, /* the player's end: the centre strip, turned round as on the near half */
-    {156, 52, 688, 254, 0}, /* the player's magic and trap zones: their back row */
-    {104, 52, 672, 254, 0}, /* the player's monster zones: their front row */
-    {208, 46, 640, 255, 1}, /* the middle's near half: the centre strip turned round, as the game draws it */
-    {208, 46, 640, 255, 0}, /* the middle's far half: the centre strip */
-    {52, 52, 656, 254, 0},  /* the opponent's monster zones: their front row */
-    {0, 52, 640, 254, 0},   /* the opponent's magic and trap zones: their back row */
-    {208, 46, 640, 255, 0}, /* the opponent's end: the centre strip */
+    {208, 46, 640, 511, 1}, /* the player's end: the centre strip, turned round as on the near half */
+    {156, 52, 688, 510, 0}, /* the player's magic and trap zones: their back row */
+    {104, 52, 672, 510, 0}, /* the player's monster zones: their front row */
+    {208, 46, 640, 511, 1}, /* the middle's near half: the centre strip turned round, as the game draws it */
+    {208, 46, 640, 511, 0}, /* the middle's far half: the centre strip */
+    {52, 52, 656, 510, 0},  /* the opponent's monster zones: their front row */
+    {0, 52, 640, 510, 0},   /* the opponent's magic and trap zones: their back row */
+    {208, 46, 640, 511, 0}, /* the opponent's end: the centre strip */
 };
 static const short ZONE_X[ARENA_DK_COLUMNS + 1] = ARENA_DK_ZONE_X_BOUNDS;
 static const short ZONE_Z[ARENA_DK_ROWS + 1] = ARENA_DK_ZONE_Z_BOUNDS;
