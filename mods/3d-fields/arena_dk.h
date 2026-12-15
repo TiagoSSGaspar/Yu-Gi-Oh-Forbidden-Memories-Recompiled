@@ -5,15 +5,15 @@
 #include "board.h"
 #include "terrain_mesh.h"
 
-/* The Duelist Kingdom arena (arena_dk.c): the anime's duel platform under the
- * mat, the opponent's red pod behind the far end, four hologram projectors
- * with their flames and the stairs, in every field; the field's scenery
- * stands round it. The "arena_model" setting picks it or the stone arena
- * (arena.c). */
+/* The Duelist Kingdom arena (arena_dk.c): the anime's duel platform, its
+ * table where the mat was, the opponent's red pod behind the far end and the
+ * player's blue one behind the near end, four hologram projectors with their
+ * flames and the stairs, in every field; the field's scenery stands round
+ * it. The "arena_model" setting picks it or the stone arena (arena.c). */
 
 #define ARENA_DK_PAGE 6           /* its atlas page's place in the bank (terrain.c) */
 #define ARENA_DK_ATLAS "arena_dk" /* textures/<this>.texels, and .png above 1x */
-#define ARENA_DK_PORTRAIT_PAGE 7  /* the opponent's portrait, written while playing: no picture above 1x */
+#define ARENA_DK_PORTRAIT_PAGE 7  /* both duelists' portraits, written while playing: no picture above 1x */
 #define ARENA_DK_MAX_QUADS 1800
 #define ARENA_DK_FLAME_SIDES 6
 

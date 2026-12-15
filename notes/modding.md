@@ -3598,7 +3598,8 @@ Hidden settings, set through the environment:
 
 * `MEMORIES_MOD_3D_FIELDS_FORCE=N` shows terrain N's scenery whatever the field.
 * `..._DEBUG=1` draws posts at the zones' corners.
-* `..._GROUND_Y=N` moves the ground.
+* `..._GROUND_Y=N` moves the ground (stone arena). The Duelist Kingdom arena
+  fixes it at the platform's foot, `ARENA_DK_RISE` below its top.
 
 `python3 tools/pc/test_fields_3d.py` builds and runs every host test in
 `mods/3d-fields/tests`, and checks every atlas page against its header and its

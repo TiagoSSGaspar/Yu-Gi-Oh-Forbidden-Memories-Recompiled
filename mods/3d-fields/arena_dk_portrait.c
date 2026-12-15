@@ -1,4 +1,4 @@
-/* The opponent's portrait from the disc (arena_dk_portrait.h). */
+/* Both pods' portraits from the disc: the player's and the opponent's (arena_dk_portrait.h). */
 #include "arena_dk_portrait.h"
 
 int ArenaDkPortrait_LocateAt(long at, int *sector, int *offset)

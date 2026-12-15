@@ -6,7 +6,6 @@ script (original low-poly shapes, no outside asset):
 writes OUT_DIR/castle.obj and castle.mtl (Y up, -Z forward: the castle's gate faces -Z, toward the duel),
 one Blender unit ten world units. tools/pc/fields_3d_island_model.py turns them into
 mods/3d-fields/island_castle_mesh.c. The same run makes the same file."""
-import math
 import sys
 from pathlib import Path
 

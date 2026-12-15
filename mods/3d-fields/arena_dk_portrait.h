@@ -1,9 +1,10 @@
 #ifndef FIELDS_3D_ARENA_DK_PORTRAIT_H
 #define FIELDS_3D_ARENA_DK_PORTRAIT_H
 
-/* The opponent's portrait for the red pod (arena_dk_portrait.c): Free Duel's
- * portrait bank in WA_MRG.MRG, at 0xF55000, one 0x980-byte record a duelist
- * id (notes/mrg-files.md): a 48 x 48 8-bit picture and its 64 colours. */
+/* The pods' portraits, read from the disc (arena_dk_portrait.c). The
+ * opponent's, for the red pod: Free Duel's portrait bank in WA_MRG.MRG, at
+ * 0xF55000, one 0x980-byte record a duelist id (notes/mrg-files.md): a 48 x 48
+ * 8-bit picture and its 64 colours. */
 #define ARENA_DK_PORTRAIT_SIDE 48
 #define ARENA_DK_PORTRAIT_BYTES 0x980
 #define ARENA_DK_PORTRAIT_BANK 0xF55000

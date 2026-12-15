@@ -40,6 +40,13 @@ int main(void)
         TerrainMesh_Init(&ma, a, 1024);
         made = Island_Build(&ma, (unsigned)seed, ARENA_DK_RISE);
         CHECK(made > 0 && made <= ISLAND_MAX_QUADS);
+        /* Same seed, same island: quad for quad, and the same objects, before anything below changes the first. */
+        memset(b, 0xA5, sizeof(b));
+        TerrainMesh_Init(&mb, b, 1024);
+        CHECK(Island_Build(&mb, (unsigned)seed, ARENA_DK_RISE) == made);
+        CHECK(memcmp(a, b, sizeof(TerrainQuad) * (size_t)made) == 0);
+        CHECK(mb.objects == ma.objects);
+        for (k = 1; k <= ma.objects; k++) CHECK(ma.ox[k] == mb.ox[k] && ma.oz[k] == mb.oz[k] && ma.fixed[k] == mb.fixed[k]);
         castle = sky = 0;
         for (k = 1; k <= ma.objects; k++) {
             int lo_z = 32767, hi_r = 0;
@@ -112,9 +119,6 @@ int main(void)
         count_fixed(&ma, &after_sky, &after_castle);
         CHECK(after_castle == castle_quads);
         CHECK(after_sky == sky_quads);
-        /* Same seed, same island. */
-        TerrainMesh_Init(&mb, b, 1024);
-        CHECK(Island_Build(&mb, (unsigned)seed, ARENA_DK_RISE) == made);
     }
     TerrainMesh_Init(&mb, b, 100);
     CHECK(Island_Build(&mb, 1, ARENA_DK_RISE) == 0 && mb.count == 0);
