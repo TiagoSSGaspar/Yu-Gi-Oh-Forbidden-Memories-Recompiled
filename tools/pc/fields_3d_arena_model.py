@@ -4,19 +4,20 @@ an OBJ, its MTL and the PNGs it names) for the 3D Fields mod. Writes
 
   mods/3d-fields/arena_dk_mesh.c   its faces as TerrainQuads with their
                                    objects, the boxes the sceneries keep out
-                                   of, the projectors' flames, the life point
-                                   visors and the portrait's place
+                                   of, the projectors' flames, both pods' life
+                                   point visors and their portraits' places
                                    (arena_dk_mesh.h);
   mods/3d-fields/textures/arena_dk.texels and .png
                                    its atlas page, as fields_3d_atlas.py
                                    writes the others.
 
-What the camera never sees is left out: the zone grid (under the mat), the
-player's pod with its rungs (the open end: the camera does see that end on
-the CPU's turn, and it is left open), both duelists (the opponent's portrait
-stands in the red pod instead, terrain.c), the model's flames (cones stand
-in, arena_dk.c) and every face turned straight down. The trim's lids, flat
-across the whole platform, are marked as lying on the ground. Model metres become world units at 26.5 a metre,
+Left out: the model's own grid and zones (the table is built again on the
+game's zones, board.h), both duelists (each pod shows its duelist's portrait
+instead, terrain.c), the model's flames (cones stand in, arena_dk.c) and
+every face turned straight down. Both pods go in, each with its rungs: the
+red one at the opponent's end, the blue one at the player's, which the CPU's
+turn looks back at. The trim's lids, flat across the whole platform, are
+marked as lying on the ground. Model metres become world units at 26.5 a metre,
 turned half round z (world x = -x, y down from the platform's top, z kept), so
 nothing is mirrored and the player's end stays at -z. Two triangles that share
 an edge, lie in one plane and map their picture as one parallelogram become
@@ -404,20 +405,20 @@ def convert(model=MODEL):
             continue
         keep_out.append((x0 - MARGIN, z0 - MARGIN, x1 + MARGIN, z1 + MARGIN))
 
-    def visors_of(name, forward):
-        """The two visors of the pod whose lights are `name`: outward +x, then -x. Right as seen from in front
-        of one is along +z (red pod, facing -z) or -z (blue pod, facing +z)."""
+    def visors_of(name):
+        """The two visors of the pod whose lights are `name`: outward +x, then -x. Each is read from outside
+        its side of the pod, whichever way the pod faces: right is along +z on the +x side, -z on the -x side."""
         panels = []
         for sign in (1, -1):
             members = [q for q in quads if q["name"] == name and (q["points"][0][0] > 0) == (sign > 0)]
             xs, ys, zs = zip(*[p for q in members for p in q["points"]])
             outer = max(xs) if sign > 0 else min(xs)   # the visor's outside face, where the digits go
             panels.append(panel(outer, (min(zs) + max(zs)) // 2, (max(zs) - min(zs)) // 2, min(ys), max(ys),
-                                (0, sign * forward), shade_of((sign, 0, 0))))
+                                (0, sign), shade_of((sign, 0, 0))))
         return panels
 
-    visors = visors_of("lp_red", 1)
-    visors_blue = visors_of("lp_blue", -1)
+    visors = visors_of("lp_red")
+    visors_blue = visors_of("lp_blue")
     portrait = panel(half_up(-PORTRAIT["x"] * UNITS), half_up(PORTRAIT["z"] * UNITS),
                      half_up(PORTRAIT["half_width"] * UNITS), half_up((TOP - PORTRAIT["to"]) * UNITS),
                      half_up((TOP - PORTRAIT["from"]) * UNITS), (1, 0), 128)

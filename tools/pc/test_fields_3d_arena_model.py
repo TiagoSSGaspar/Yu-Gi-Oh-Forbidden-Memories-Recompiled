@@ -126,6 +126,29 @@ class ArenaModelTests(unittest.TestCase):
             for x, _, z in panel["points"]:
                 self.assertTrue(x0 <= x <= x1 and z0 <= z <= z1, panel)
 
+    def test_visors_and_portraits_face_their_viewer(self):
+        """A panel's p0 to p1 is left to right and p0 to p2 top to bottom as its viewer sees it,
+        so right crossed with down (y is down) is the way that viewer looks. A visor must be
+        looked at from outside its pod's side, or its digits are mirrored and culled; a
+        portrait from the board, looking out to its pod."""
+        def looks(panel):
+            p0, p1, p2 = panel["points"][:3]
+            r = [p1[i] - p0[i] for i in range(3)]
+            d = [p2[i] - p0[i] for i in range(3)]
+            return (r[1] * d[2] - r[2] * d[1], r[2] * d[0] - r[0] * d[2], r[0] * d[1] - r[1] * d[0])
+
+        def middle(panel):
+            return [sum(p[i] for p in panel["points"]) / 4 for i in (0, 2)]
+
+        for visors, portrait, pod in (("visors", "portrait", "pod"), ("visors_blue", "portrait_blue", "pod_blue")):
+            group = self.result["groups"][model.GROUPS.index(pod)]
+            for panel in self.result[visors]:
+                x, z = middle(panel)
+                lx, _, lz = looks(panel)
+                self.assertLess(lx * (x - group["ox"]) + lz * (z - group["oz"]), 0, (visors, panel))
+            lx, _, lz = looks(self.result[portrait])
+            self.assertGreater(lx * group["ox"] + lz * group["oz"], 0, (portrait, self.result[portrait]))
+
     def test_table_sits_on_the_games_zones(self):
         table = [q for q in self.result["quads"] if q["name"].startswith("table:")]
         tiles = [q for q in table if q["name"] != "table:grid"]

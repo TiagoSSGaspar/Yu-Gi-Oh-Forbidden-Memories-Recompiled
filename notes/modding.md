@@ -3462,7 +3462,8 @@ platform and at every internal scale.
   * The card zones stay empty. Nothing on the mat is taller than 14 units or stands
     on its sloping rail.
   * Nothing tall stands at the player's end, where the camera sits.
-  * A scenery stays under 800 quads.
+  * A scenery stays under 800 quads. The Duelist Kingdom arena, a layer of its
+    own, stays under 1800 (`ARENA_DK_MAX_QUADS`, `arena_dk.h`).
   * `terrain.c` then turns a copy of the far end's objects (z 400 and beyond)
     half round, 300 farther out, behind the hand view's camera: the opponent's
     turn, which looks back at the player's end, sees the same horizon. Up to 250
