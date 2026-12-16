@@ -137,6 +137,9 @@ static void sync(DuelEffectChannel *box, int card, int show)
 void CardPassword_UpdateViewer(void)
 {
     u8 flags;
+    /* The viewer's opening frame (the handler's flags are zero): a state load or a teardown without COMPLETE
+     * leaves no page behind. */
+    if (!gDuel_bEffectHandlerFlags) CardPages_Reset();
     DuelEffect_UpdateCardViewerState();
     /* The viewer closed: the next card opens on its text's first page. */
     if (gDuel_bEffectState & DUEL_EFFECT_STATE_FLAG_COMPLETE) CardPages_Reset();

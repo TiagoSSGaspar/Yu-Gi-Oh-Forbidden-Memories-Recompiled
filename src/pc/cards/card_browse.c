@@ -209,6 +209,8 @@ static void show(u16 id)
     DuelEffectChannel *channel = gText_aChannels;
     int i;
 
+    /* A card's text opens on its first page, even when the row is another copy of the same card. */
+    CardPages_Reset();
     DuelEffect_ReleaseResourceObjects(VIEWER_SLOT);
     if (gDuel_pCardViewerTextBox) TextBox_Destroy(gDuel_pCardViewerTextBox);
     gDuel_pCardViewerTextBox = 0;
