@@ -13,6 +13,7 @@
 #include "card_layout.h"
 #include "card_layout_art.h"
 #include "card_notes.h"
+#include "card_pages.h"
 #include "monster_effects.h"
 #include "fields.h"
 #include "tables.h"
@@ -589,6 +590,16 @@ static unsigned char *encode_description(const char *mod, const char *text, int 
         }
     }
     glyphs[n] = 0xFF;
+    /* A text past the view's eight lines is paged (card_pages.h); one the pager cannot step over stays on one page
+     * and the view cuts it after eight lines. Say so. */
+    {
+        int lines = 1;
+        size_t i;
+        for (i = 0; i < n; i++) lines += glyphs[i] == 0xFE;
+        if (lines > 8 && !CardPages_Lines(glyphs))
+            Mods_Note(mod, "card %d: its text has %d lines and cannot be shown a page at a time (a glyph or code "
+                           "numbered FF); the card view shows only 8", id, lines);
+    }
     return glyphs;
 }
 
