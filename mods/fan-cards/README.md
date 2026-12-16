@@ -29,17 +29,27 @@ A card is won from the duelists who drop its base, in the base's place, and
 dealt to the opponents whose deck has the base, in its place. Each base was
 chosen for a theme and for who holds it:
 
-- Mike Lucco Kraken, base Eternal Draught: a sea card. Deck of Isis and Ocean
-  Mage; dropped by Shadi, Isis, Ocean Mage and Nitemare.
-- João Servo, base Dian Keto the Cure Master: a rare card. Deck of Heishin,
-  High Mage Martis, Seto (2nd) and DarkNite; dropped, rarely, by Mountain
-  Mage, Nitemare and Heishin.
-- Azura, base Ookazi: deck of Seto and Mage Soldier, a few times in 2048;
-  dropped only by the mages (duelist ids 21, 23, 27 and 28).
+- Mike Lucco Kraken, base Eternal Draught: a sea card. Deck of Ocean Mage;
+  dropped by Ocean Mage and Nitemare.
+- João Servo, base Dian Keto the Cure Master: a rare card. Deck of High Mage
+  Martis, Seto (2nd) and DarkNite; dropped, rarely, by Mountain Mage, Heishin
+  (2nd) and Nitemare.
+- Azura, base Ookazi: deck of Mage Soldier; dropped by Ocean Mage, Forest
+  Mage, Desert Mage and High Mage Martis.
 - Morgana, base Stain Storm: deck of Labyrinth Mage; dropped by Bandit Keith
   and Guardian Sebek.
 - Giltia, base Warrior Elimination: deck of Meadow Mage; dropped by Yami
   Bakura, Kaiba, Secmeton, Kepura and Seto (2nd and 3rd).
+
+The three strong cards (João 3050, Azura 3000 and Mike Lucco Kraken 2500) are
+kept from the opponents before Mage Soldier, the first of the late game, so a
+new game does not meet them with a starter deck. No magic card of the disc is
+held only by late opponents, so the mod takes their bases out of the pools of
+the early ones that hold them: Seto (deck, Ookazi), Heishin (deck and TEC
+drops, Dian Keto the Cure Master), Isis (deck and TEC drops, Eternal Draught)
+and Shadi (TEC drops, Eternal Draught). While the mod is on, those four
+opponents do not deal or drop those three magic cards at all; the rest of
+their pools share the weight.
 
 ## Long texts
 

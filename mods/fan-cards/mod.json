@@ -103,6 +103,34 @@
       "art": "art/giltia.png"
     }
   ],
+  "decks": {
+    "Seto": {
+      "Ookazi": 0
+    },
+    "Heishin": {
+      "Dian Keto the Cure Master": 0
+    },
+    "Isis": {
+      "Eternal Draught": 0
+    }
+  },
+  "drops": {
+    "Heishin": {
+      "tec": {
+        "Dian Keto the Cure Master": 0
+      }
+    },
+    "Shadi": {
+      "tec": {
+        "Eternal Draught": 0
+      }
+    },
+    "Isis": {
+      "tec": {
+        "Eternal Draught": 0
+      }
+    }
+  },
   "passwords": {
     "fan-cards:mike-lucco-kraken:1": {
       "starchips": 750
