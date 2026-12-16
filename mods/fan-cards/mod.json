@@ -3,7 +3,7 @@
   "name": "Fan Cards",
   "version": "0.1.0",
   "author": "DecompRecomp",
-  "description": "Five cards made by fans of the game (fan cards), as Normal Monsters, with no effects and no 3D model. Each keeps its fan's own text, effects included, shown a page at a time (L1/R1). Won from duelists in place of a magic card, dealt to opponents' decks in its place, and sold on the Password screen.",
+  "description": "Six cards made by fans of the game (fan cards), as Normal Monsters, with no effects and no 3D model. Each keeps its fan's own text, effects included, shown a page at a time (L1/R1). Won from duelists in place of a magic card, dealt to opponents' decks in its place, and sold on the Password screen.",
   "enabled": false,
   "min_api": 37,
   "cards": [
@@ -101,6 +101,25 @@
       "drops": true,
       "opponents": true,
       "art": "art/giltia.png"
+    },
+    {
+      "id": "centelha",
+      "copy": "Breath of Light",
+      "name": "Centelha o Sábio das Mil Línguas",
+      "description": "Dizem que Centelha leu todos os livros já escritos e aprendeu mil línguas só para conversar com quem se perdeu. Nunca ataca primeiro, mas protege os aliados até o fim. Efeito: enquanto estiver no campo, seus outros monstros ganham 300 de ATK e DEF.",
+      "type": "Spellcaster",
+      "attribute": "Light",
+      "level": 7,
+      "stars": [
+        "Mercury",
+        "Sun"
+      ],
+      "attack": 2100,
+      "defense": 2700,
+      "password": "24122606",
+      "drops": true,
+      "opponents": true,
+      "art": "art/centelha.png"
     }
   ],
   "decks": {
@@ -127,7 +146,8 @@
     },
     "Isis": {
       "tec": {
-        "Eternal Draught": 0
+        "Eternal Draught": 0,
+        "Breath of Light": 0
       }
     }
   },
@@ -146,6 +166,9 @@
     },
     "fan-cards:giltia:1": {
       "starchips": 680
+    },
+    "fan-cards:centelha:1": {
+      "starchips": 810
     }
   }
 }

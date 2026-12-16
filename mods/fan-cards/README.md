@@ -1,6 +1,6 @@
 # Fan cards
 
-A data-only mod that adds five cards made by fans of the game ("carta de
+A data-only mod that adds six cards made by fans of the game ("carta de
 fã"), as Normal Monsters, each with its own picture and its own text.
 
 The mod is **off by default**. Turn it on in Game > Mods. The cards are made
@@ -13,6 +13,7 @@ when the game starts, so they appear after a restart.
 | Azura o Devorador de Tempestades | Dragon | 3000 / 2500 | 24122603 | 900 |
 | Morgana, Feiticeira das Águas | Spellcaster | 700 / 3200 | 24122604 | 960 |
 | Giltia o Cavaleiro das Chamas | Warrior | 2250 / 1800 | 24122605 | 680 |
+| Centelha o Sábio das Mil Línguas | Spellcaster | 2100 / 2700 | 24122606 | 810 |
 
 The passwords are made up (they are not any official card's) and are free on
 the disc and in every shipped mod. Prices are in starchips, on the Password
@@ -45,16 +46,18 @@ chosen for a theme and for who holds it:
   and Guardian Sebek.
 - Giltia, base Warrior Elimination: deck of Meadow Mage; dropped by Yami
   Bakura, Kaiba, Secmeton, Kepura and Seto (2nd and 3rd).
+- Centelha, base Breath of Light: a light card. Deck of Desert Mage; dropped
+  by Nitemare.
 
-The three strong cards (João 3050, Azura 3000 and Mike Lucco Kraken 2500) are
-kept from the opponents before Mage Soldier, the first of the late game, so a
+The four strong cards (João 3050, Azura 3000, Centelha 2700 DEF and Mike
+Lucco Kraken 2500) are kept from the opponents before Mage Soldier, the first of the late game, so a
 new game does not meet them with a starter deck. No magic card of the disc is
 held only by late opponents, so the mod takes their bases out of the pools of
 the early ones that hold them: Seto (deck, Ookazi), Heishin (deck and TEC
-drops, Dian Keto the Cure Master), Isis (deck and TEC drops, Eternal Draught)
-and Shadi (TEC drops, Eternal Draught). While the mod is on, those four
-opponents do not deal or drop those three magic cards at all; the rest of
-their pools share the weight.
+drops, Dian Keto the Cure Master), Isis (deck and TEC drops, Eternal Draught;
+TEC drops, Breath of Light) and Shadi (TEC drops, Eternal Draught). While the
+mod is on, those four opponents do not deal or drop those four magic cards at
+all; the rest of their pools share the weight.
 
 ## Long texts
 
