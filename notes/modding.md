@@ -3372,7 +3372,7 @@ the reason beside any that failed to load.
 
 | Mod | What it is |
 |---|---|
-| `mods/3d-monsters` | face-up monsters on the duel field stand on their cards, either as animated models (`notes/pc-build.md`) or, its `style` setting turned to "Card art", as an enlarged, glowing cutout of the card's own art instead |
+| `mods/3d-monsters` | face-up monsters on the duel field stand on their cards, either as animated models (`notes/pc-build.md`) or, its `style` setting turned to "Card art", as an enlarged, glowing cutout of the card's own art instead; with models, a monster that has none stands as that cutout (`art_fallback`) |
 | `mods/hand-camera` | L1/R1 turn and L3/R3 zoom the duel camera while the hand is up, not while the card viewer is open (its L1/R1 turn a long text's pages) |
 | `mods/ai-hard-mode` | optional stronger opponent decisions |
 | `mods/yamyi-mods` | return-to-title confirmation and Library drop odds, with independent switches |
@@ -3384,7 +3384,7 @@ the reason beside any that failed to load.
 
 The first two were part of the executable until they became mods; they are the worked
 examples of a code mod that reaches deep into the game. 3D Monsters' knobs
-are its declared settings `style`, `scale`, `pixels`, `lift`, `pitch`, `depth`,
+are its declared settings `style`, `art_fallback`, `scale`, `pixels`, `lift`, `pitch`, `depth`,
 `battle`, `battle_pixels`, `battle_dim`, `attack`, `attack_speed`, `glow`, `glow_r`, `glow_g`, `glow_b`,
 `glow_reach` and `glow_period`, in
 the Mods window (`MEMORIES_MOD_3D_MONSTERS_SCALE=5000` for one run; they were
@@ -3395,9 +3395,23 @@ fit and place their own cutout or model by the same target height, lift,
 field-pitch threshold and depth offset, so one setting means the same thing
 either way, and `field_art.c` simply reads the settings `field_models.c`
 already declares rather than repeating them. Everything else belongs to one
-style alone: `scale`, `battle`, `battle_pixels`, `battle_dim`, `attack`, `attack_speed` and `effects` are 3D
+style alone: `art_fallback`, `scale`, `battle`, `battle_pixels`, `battle_dim`, `attack`, `attack_speed` and `effects` are 3D
 models only (down to their own labels saying so in the manifest); `glow` and
-the rest are Card art only, the same way. One more, `test`, is read but not
+the rest are Card art's, the same way: they style its cutout, which the 3D
+models style draws only for `art_fallback`. That one (on by default) stands
+a face-up monster that has no model as its card art cutout, drawn as Card
+art draws it (the frame's one fitted height, the glow, the same sorting:
+`FieldArt_DrawRecords` in `field_art.c`), while every other monster keeps
+its model: a card with no model of its own (a card a mod added as a copy of
+a magic card, as `fan-cards` does), or one whose model could not be loaded
+(no arena, its record unreadable, its setup unfinished) or drawn (no room
+left in the frame's packets). `draw_frame` draws those cutouts after the
+standing models and before a fight's, under the projection it set up, so a
+monster with a model is drawn exactly as before. Only on the field seen
+across, as Card art: the overhead field shows nothing for such a monster,
+and the battle presentation is unchanged (a card without a model plays the
+classic attack cards, as it always did). Off, nothing stands on its card,
+as before. One more, `test`, is read but not
 declared, so the window does not show it: `MEMORIES_MOD_3D_MONSTERS_TEST=<card>` stands a
 different monster in every zone from that card on, for measuring the cache
 and the arenas. `attack_test` (1-4, forcing the attack's destroyed, guarded,

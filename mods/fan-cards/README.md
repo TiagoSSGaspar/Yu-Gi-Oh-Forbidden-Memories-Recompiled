@@ -22,7 +22,12 @@ screen.
 
 The cards have no effects: they are Normal Monsters, and the text of a card
 that describes an effect is only text. Each card is a *copy* of a magic card
-of the disc, its *base*, and a copy of a magic card fights without a 3D model.
+of the disc, its *base*, and a copy of a magic card fights without a 3D model:
+a battle shows the classic attack cards. With the 3D Monsters mod in its 3D
+models style, the card face up on the field stands as an enlarged cutout of
+its picture, as in the Card art style, while the other monsters stand as
+their models (3D Monsters' "Card art for a monster without a model" setting,
+on by default; off, nothing stands on the card).
 The picture is the fan's own, cropped to the card's picture box.
 
 A card is won from the duelists who drop its base, in the base's place, and
