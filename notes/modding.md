@@ -3373,7 +3373,7 @@ the reason beside any that failed to load.
 | Mod | What it is |
 |---|---|
 | `mods/3d-monsters` | face-up monsters on the duel field stand on their cards, either as animated models (`notes/pc-build.md`) or, its `style` setting turned to "Card art", as an enlarged, glowing cutout of the card's own art instead |
-| `mods/hand-camera` | L1/R1 turn and L3/R3 zoom the duel camera while the hand is up |
+| `mods/hand-camera` | L1/R1 turn and L3/R3 zoom the duel camera while the hand is up, not while the card viewer is open (its L1/R1 turn a long text's pages) |
 | `mods/ai-hard-mode` | optional stronger opponent decisions |
 | `mods/yamyi-mods` | return-to-title confirmation and Library drop odds, with independent switches |
 | `mods/drop-missing-cards` | off by default: gives the 82 cards no duelist drops a duelist to win them from, as the old static recomp's option did; a data-only `drops` table |

@@ -3,6 +3,7 @@
 #include "cards.h"
 #include "stars.h"
 #include "card_view_box.h"
+#include "card_pages_view.h"
 #include "pc/platform/settings.h"
 #include "pc/debug/log.h"
 #include "pc/text/glyphs.h"
@@ -137,6 +138,8 @@ void CardPassword_UpdateViewer(void)
 {
     u8 flags;
     DuelEffect_UpdateCardViewerState();
+    /* The viewer closed: the next card opens on its text's first page. */
+    if (gDuel_bEffectState & DUEL_EFFECT_STATE_FLAG_COMPLETE) CardPages_Reset();
     flags = gDuel_bEffectHandlerFlags;
     /* Past the opening (the description box is there, gDuel_pCardViewerTextBox), with
      * 0x20 once the face has turned up; 0x40 the slides, 0x10 the closing
@@ -152,6 +155,8 @@ void CardPassword_RunLibraryMenu(void)
     const u8 *state = (const u8 *)&gLibrary_State;
     DuelEffectChannel *box = &gText_aChannels[0];
     Main_RunLibraryMenu();
+    /* Off the card page (the grid, the way out): the next one opens on page 1. */
+    if ((state[0] & 0xF) != 2) CardPages_Reset();
     /* The card page (Library_UpdateCardView), with its description box on channel
      * 0, at rest at step 5: after the card has turned and the grid has
      * gone, until Circle (6, the way back) or the 3D model (4). */

@@ -1,7 +1,7 @@
 {
     "id": "hand-camera",
     "name": "Hand camera",
-    "version": "1.0",
+    "version": "1.1",
     "author": "DecompRecomp",
     "description": "Turns and zooms the duel camera with the shoulder buttons while the hand is up, where the console left them unused.",
     "library": "hand-camera",

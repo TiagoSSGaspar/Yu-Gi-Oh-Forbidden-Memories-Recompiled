@@ -12,7 +12,9 @@
  * nothing resets it when the hand closes: every camera move the game makes
  * from there (placing a card, the turn switch, an attack) is a tween from
  * the current view to an absolute target, so the game's own moves carry the
- * camera back to its usual places smoothly. */
+ * camera back to its usual places smoothly. While the card viewer is open
+ * over the hand the mod leaves L1 and R1 alone, as they turn a long card
+ * text's pages there. */
 #include "types.h"
 #include "psyq/libgte.h"
 #include "psyq/libgpu.h"
@@ -24,9 +26,11 @@
 
 extern ViewState gViewState_Current;
 extern u16 gDuel_wSceneStateFlags;
+extern u8 gDuel_bEffectState;
 extern void Duel_DrawFieldCards(void);
 
 #define HAND_STATE 4
+#define CARD_VIEWER 2   /* DUEL_EFFECT_STATE_CARD_VIEWER (duel_effect_states.h); 0x40 and 0x80 are flags */
 #define STATE_MASK 0xF
 #define TURN 0x1000
 #define TURN_STEP 20   /* units a frame while a button is held: a turn in 3.4 s */
@@ -38,7 +42,10 @@ static const MemoriesModHost *host;
 
 static int hand_up(void)
 {
-    return gMain_apFrameServiceCallbacks[3] == Duel_DrawFieldCards && (gDuel_wSceneStateFlags & STATE_MASK) == HAND_STATE;
+    /* Not while the card viewer is open over the hand: L1 and R1 turn its
+     * text's pages there (card_pages_view.h). */
+    return gMain_apFrameServiceCallbacks[3] == Duel_DrawFieldCards && (gDuel_wSceneStateFlags & STATE_MASK) == HAND_STATE &&
+           (gDuel_bEffectState & 0x3F) != CARD_VIEWER;
 }
 
 static void frame(void)
