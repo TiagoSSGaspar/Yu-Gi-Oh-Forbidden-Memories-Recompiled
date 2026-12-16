@@ -50,6 +50,30 @@ def text_lines(text: str) -> int:
     return 1 + card_text.encode(text).count("\n")
 
 
+CARD_VIEW_LINES = 8     # what the card view shows; a longer text is paged
+PAGE_LINES = 7          # a page's text lines, with the footer "L1 n/m R1" on the eighth
+
+
+def text_pages(text: str) -> int:
+    """How many pages the card view turns a text into (card_pages.c
+    CardPages_Count): 1 up to its eight lines, then pages of seven."""
+    lines = text_lines(text)
+    return 1 if lines <= CARD_VIEW_LINES else -(-lines // PAGE_LINES)
+
+
+def text_cannot_page(text: str) -> bool:
+    """A code the pager will not step over: a byte 0xFF cannot follow another
+    byte of a code, so a color or icon number FF, or a numbered glyph past 0xEF
+    whose low byte is FF, keeps a long text on one page (card_pages.c item)."""
+    for m in card_text.CODE.finditer(text):
+        if m.group(2) is not None:
+            if int(m.group(2), 16) == 0xFF:
+                return True
+        elif int(m.group(3), 16) >= 0xF0 and int(m.group(3), 16) & 0xFF == 0xFF:
+            return True
+    return False
+
+
 def _check_info(project: Project, out: list):
     info = project.info
     if not MOD_ID_RE.match(info.id or ""):
@@ -145,9 +169,9 @@ def _check_card(project: Project, cid: int, out: list):
         add("warning", "the card has no name")
     elif len(card.name) > 32:
         add("warning", f"a long name ({len(card.name)} letters): its plate squeezes it")
-    lines = text_lines(card.description)
-    if lines > 8:
-        add("warning", f"its text runs to {lines} lines; the card view shows 8")
+    if text_lines(card.description) > CARD_VIEW_LINES and text_cannot_page(card.description):
+        add("warning", f"its text runs to {text_lines(card.description)} lines and cannot be paged (a code with the "
+                       f"number FF), so the card view shows only {CARD_VIEW_LINES}")
     if any(ord(c) < 32 and c != "\n" for c in card.name + card.description):
         add("error", "a control character in its name or text")
     _check_password(project, cid, add)

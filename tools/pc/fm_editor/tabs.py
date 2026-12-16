@@ -925,8 +925,12 @@ class CardsTab(Tab):
     def count_lines(self):
         text = self.text.get("1.0", "end-1c")
         lines = validate.text_lines(text)
-        self.lines.configure(text=f"{lines} of 8 lines (20 letters a line, as the game wraps it)",
-                             style="Error.TLabel" if lines > 8 else "Hint.TLabel")
+        pages = validate.text_pages(text)
+        shown = f"{lines} lines" if pages == 1 else f"{lines} lines, {pages} pages (L1/R1 turn them)"
+        stuck = lines > validate.CARD_VIEW_LINES and validate.text_cannot_page(text)
+        self.lines.configure(text=f"{shown}; 20 letters a line, as the game wraps it"
+                                  + (" (cannot be paged: only 8 lines show)" if stuck else ""),
+                             style="Error.TLabel" if stuck else "Hint.TLabel")
         if self.app.text_preview is not None:
             self.app.text_preview.later()
         self.card_view.later()

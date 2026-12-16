@@ -1122,6 +1122,24 @@ class ValidateTest(unittest.TestCase):
         self.assertEqual(validate.text_lines("x" * 16 + " {f8 0B 04} y"), 2)
         self.assertEqual(validate.text_lines("{f8 0A 02}" + "x" * 18 + " y"), 1)
 
+    def test_long_text_is_paged_not_warned(self):
+        # Past the card view's eight lines the game turns pages of seven (card_pages.c).
+        eight, nine, long = "\n".join("a" * 3 for _ in range(8)), "\n".join("a" * 3 for _ in range(9)), \
+            "\n".join("a" * 3 for _ in range(15))
+        self.assertEqual([validate.text_pages(t) for t in (eight, nine, long, "\n".join("a" * 3 for _ in range(16)))],
+                         [1, 2, 3, 3])
+        self.assertFalse(validate.text_cannot_page(long))
+        # A number FF cannot follow a code byte, so the pager leaves such a text alone.
+        self.assertTrue(validate.text_cannot_page(long + " {f8 0A FF}"))
+        self.assertTrue(validate.text_cannot_page(long + " {g 1FF}"))
+        self.assertFalse(validate.text_cannot_page(long + " {g 1FE} {f8 0B 04}"))
+        # validate_card: nothing for a long text that pages, a warning for one that cannot.
+        p = Project(fixture().game())
+        p.cards[1].description = long
+        self.assertFalse([i for i in validate.validate_card(p, 1) if "lines" in i.message])
+        p.cards[1].description = long + " {f8 0A FF}"
+        self.assertTrue([i for i in validate.validate_card(p, 1) if "cannot be paged" in i.message])
+
 
 
 class StarchipTest(unittest.TestCase):
