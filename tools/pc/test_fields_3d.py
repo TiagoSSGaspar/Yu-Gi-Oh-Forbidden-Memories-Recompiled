@@ -61,7 +61,7 @@ class AtlasTests(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(len(places), len(set(places)))
         for place in places:
-            self.assertTrue(0 <= place <= 7)
+            self.assertTrue(0 <= place <= 15)   # terrain.c: places 0-7 in bank 20, 8-15 in bank 21
 
     def test_sizes_and_bits(self):
         for module in self.pages:

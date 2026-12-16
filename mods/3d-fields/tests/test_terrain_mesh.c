@@ -56,6 +56,12 @@ static int uv_inside(const TerrainQuad *q, TerrainTexture t)
     return 1;
 }
 
+static int keep_left_of_500(const TerrainBox *box, void *context)
+{
+    (void)context;
+    return box->x1 < 500;
+}
+
 int main(void)
 {
     static TerrainQuad storage[1024];
@@ -200,6 +206,60 @@ int main(void)
     CHECK(TerrainMesh_Random(&state) == first);
     for (i = 0; i < 1000; i++) {
         CHECK(TerrainMesh_Random(&state) != 0);
+    }
+
+    {
+        /* Add: a quad joins the current object. Drop: whole objects the
+         * test refuses go, the ground and the rest stay, in order. */
+        static TerrainQuad store[64];
+        TerrainMesh m;
+        TerrainQuad q;
+        int dropped, k;
+        TerrainMesh_Init(&m, store, 64);
+        CHECK(TerrainMesh_Ground(&m, -100, -100, 100, 100, 64, 100, (TerrainTexture){0, 0, 8, 8}, 0, 0) == 4);
+        CHECK(TerrainMesh_BeginObject(&m, 0, 300) == 1);
+        CHECK(TerrainMesh_Prism(&m, 0, 300, 3, 10, 0, 64, 0, 0, (TerrainTexture){0, 0, 8, 8}, 0) == 3);
+        CHECK(TerrainMesh_BeginObject(&m, 600, 0) == 2);
+        q = m.quads[4];
+        CHECK(TerrainMesh_Add(&m, &q) == 1);
+        CHECK(m.quads[m.count - 1].object == 2);
+        for (k = 0; k < 4; k++) m.quads[m.count - 1].p[k].x = (short)(m.quads[m.count - 1].p[k].x + 600);
+        TerrainMesh_EndObject(&m);
+        dropped = TerrainMesh_Drop(&m, keep_left_of_500, NULL);
+        CHECK(dropped == 1);
+        CHECK(m.count == 7);
+        for (k = 0; k < m.count; k++) CHECK(m.quads[k].object != 2);
+        CHECK(m.quads[4].object == 1);
+        m.capacity = m.count;
+        CHECK(TerrainMesh_Add(&m, &q) == 0);
+    }
+
+    {   /* A fixed object is never turned round; another beside it is. */
+        static TerrainQuad q[256];
+        static TerrainMesh m;
+        int before;
+        TerrainMesh_Init(&m, q, 256);
+        CHECK(TerrainMesh_BeginObject(&m, 0, 1500) == 1);
+        TerrainMesh_Fix(&m);
+        CHECK(TerrainMesh_Prism(&m, 0, 1500, 4, 40, 40, 0, -100, 0, (TerrainTexture){2, 2, 60, 60}, 0) > 0);
+        CHECK(TerrainMesh_BeginObject(&m, 300, 900) == 2);
+        CHECK(TerrainMesh_Prism(&m, 300, 900, 4, 40, 40, 0, -100, 0, (TerrainTexture){2, 2, 60, 60}, 0) > 0);
+        TerrainMesh_EndObject(&m);
+        CHECK(m.fixed[1] == 1 && m.fixed[2] == 0);
+        before = m.count;
+        CHECK(TerrainMesh_TurnAround(&m, 400, 300, 250) == 4);   /* only object 2's four sides */
+        CHECK(m.count == before + 4 && m.objects == 3 && m.fixed[3] == 0);
+    }
+    {   /* The helpers the island uses: the sine, and a quad shaded like the rest. */
+        static TerrainQuad q[2];
+        static TerrainMesh m;
+        TerrainPoint p[4] = {{-100, 0, 100}, {100, 0, 100}, {-100, 0, -100}, {100, 0, -100}};   /* facing up */
+        CHECK(TerrainMesh_Sin(0) == 0 && TerrainMesh_Sin(1024) == 4096 && TerrainMesh_Cos(0) == 4096);
+        CHECK(TerrainMesh_Sin(3072) == -4096);
+        TerrainMesh_Init(&m, q, 1);
+        CHECK(TerrainMesh_Quad(&m, p, (TerrainTexture){2, 2, 60, 60}, TERRAIN_GROUND, 1) == 1);
+        CHECK(m.count == 1 && q[0].uv[3][0] == 61 && q[0].uv[3][1] == 61 && q[0].shade[0] > 0);
+        CHECK(TerrainMesh_Quad(&m, p, (TerrainTexture){2, 2, 60, 60}, TERRAIN_GROUND, 1) == 0 && m.count == 1);
     }
 
     printf("%d failures\n", failures);

@@ -3442,7 +3442,7 @@ a range with a meaningful limit, so it now wraps around instead, the same way
 ## 3D Fields
 
 `mods/3d-fields` stands the duel board in a 3D scenery for the field in play
-(`gDuel_bTerrain`). The plain board (Normal) stands in a stone arena. The arena
+(`gDuel_bTerrain`). By default every field stands on the Duelist Kingdom's duel platform (`arena_dk.c`), with the scenery round it, and the plain board's scenery is the Duelist Kingdom's island (`island.c`); the `arena_model` setting brings back the stone arena, which stands only under the plain board. The island, or the stone arena,
 also stands in for a field that has no scenery of its own, such as one a mod adds.
 It hooks `Duel_DrawFieldCards` and, after the original, projects its quads with the
 board's own camera (`GsSetRefView2` on the duel's view, the board's light matrix,
@@ -3451,19 +3451,25 @@ platform and at every internal scale.
 
 * `terrain_mesh.c` builds the quads, integer math only, so x87 and ARM agree:
   * ground tiles with a hole for the mat;
-  * prisms and cones for trunks, crowns, pillars and stones.
+  * prisms and cones for trunks, crowns, pillars and stones;
+  * single quads (`TerrainMesh_Quad`), shaded by the prisms' light, for a
+    converted model's faces and the sky.
 * Each scenery is a pair of files with a `Build(mesh, seed, ground_y)` function:
-  `arena.c`, `forest.c`, `wasteland.c`, `mountain.c`, `sogen.c`, `umi.c` and
-  `yami.c`. `terrain.c`'s `SCENERIES` table lists them by terrain.
+  `arena.c`, `forest.c`, `wasteland.c`, `mountain.c`, `sogen.c`, `umi.c`,
+  `yami.c` and `island.c`. `terrain.c`'s `SCENERIES` table lists them by
+  terrain, with the island last.
   * `board.h` has the mat's and the zones' geometry, which every scenery keeps clear.
   * The card zones stay empty. Nothing on the mat is taller than 14 units or stands
     on its sloping rail.
   * Nothing tall stands at the player's end, where the camera sits.
-  * A scenery stays under 800 quads.
+  * A scenery stays under 800 quads. The Duelist Kingdom arena, a layer of its
+    own, stays under 1800 (`ARENA_DK_MAX_QUADS`, `arena_dk.h`).
   * `terrain.c` then turns a copy of the far end's objects (z 400 and beyond)
     half round, 300 farther out, behind the hand view's camera: the opponent's
     turn, which looks back at the player's end, sees the same horizon. Up to 250
-    quads of them, the ones nearest the middle line first.
+    quads of them, the ones nearest the middle line first. An object marked
+    fixed (`TerrainMesh_Fix`), such as a far landmark or the sky, is never
+    copied: it stands where it is for both ends.
 * `terrain.c` draws the quads.
   * The ground goes into the back table's last entry, sorted far to near, so it sits
     under the mat. A ground tile with a corner the camera cannot project is split in
@@ -3473,11 +3479,124 @@ platform and at every internal scale.
     swing goes by.
   * The ground sits `GROUND_Y` (64) below the mat's top, where the mat's own walls
     end.
-* The textures are atlas pages of 256x256 texels in soft GPU bank 20, eight places,
-  each with a 1024x1024 picture for internal scales above 1x.
+* The Duelist Kingdom arena is a model the fork's maintainer made
+  (`tools/pc/fields_3d_models/arena_dk/`), turned once into
+  `arena_dk_mesh.c` and atlas page 6 by `tools/pc/fields_3d_arena_model.py`
+  (its test: `tools/pc/test_fields_3d_arena_model.py`).
+  * Model metres become world units at 26.5 a metre, turned half round z.
+    The platform's top is the cards' own plane (`DK_TOP`, 0, in
+    `terrain.c`), so the cards lie on its table as they lay on the mat; the
+    scenery stands `ARENA_DK_RISE` (46) lower, at its foot.
+  * The model's table takes the place of the game's mat. The model spaces
+    its zones wider than the game does, so the converter leaves its grid and
+    zone faces out and builds the table again on the game's own zones
+    (`board.h`): each zone's picture, and the grid's colour in strips
+    between the zones and round them, each strip reaching a little under
+    the zones beside it so no crack shows. `fields_3d.c` hooks
+    `Model_DrawSlot`: while `Duel_DrawFieldCards` draws the board and the
+    arena stands (`Terrain_HidesMat`), model slot 2, the gold mat, is drawn with its
+    `hmd_unit_count` at 0, so none of its units show, and the count is put
+    back afterwards. Clearing `is_active` instead would hide the mat too, but
+    the slot's draw would then return before it sets the lights the cards are
+    shaded with, and both 3D Fields and 3D Monsters read `is_active` as "the
+    board is up".
+  * On every field but the plain board, the table's zones show the field's
+    own floor (`arena_dk_floor.c`), read from where the game keeps it for
+    its mat: VRAM at 640, 256, the first column of the board's phase, four
+    bits a texel, each row of the table its own piece through its own
+    palette (VRAM rows 510 and 511), as the mat's rows show theirs. The
+    table's end rows, beyond where the mat ends, show the centre strip, as
+    the middle rows beside them do. The plain board keeps the arena's grey
+    zones. The zones are lit as the game lights its mat (`FLOOR_SHADE`,
+    168), so the floor is as bright on the table as on the mat. When the
+    field changes, the zones go grey as the scan ring passes them while the
+    old scenery sinks, and take the new floor as it grows, but only once the
+    game has loaded that floor: the field card's effect sets bit 0x40 of
+    `gDuel_wCardEffectFlags` when it starts reading the floor's sectors
+    into VRAM, and bit 0x20 when they are in, about 103 frames after the
+    field changed. With the default 50 frames that is the end of the new
+    scenery's rise, under the game's own white glow, so in practice every
+    zone takes the new floor at once. With more frames the read starts
+    while the old scenery still sinks, and the zones still showing the old
+    floor go grey then, as the read writes over it. A state loaded in the
+    middle of the effect, before the floor is in, waits for it the same
+    way. Since the zones read VRAM itself, a texture pack's or a board
+    tint's floor shows on the table too, and a mod's field shows its own
+    floor, its centre picture read once across the middle rows when the
+    field sets `"mirror": false`, as the mat reads it.
+  * Left out: the model's grid and zones (built again as the table), both
+    duelists, the model's flames and every face turned down. Both pods go
+    in, each with its rungs (the trim faces above the lip, given to the pod
+    at their end): the red one at the opponent's end and the blue one at the
+    player's end, just in front of the hand view's camera, where the CPU's
+    turn looks back at it. The trim's lid, flat across the platform, lies on
+    the ground at the platform's top (y 0), lower than the table (the grid at
+    y -1, the zones at y -2) and the decks (y -5), and is cut away beneath
+    the table: a frame round it. The ground's pieces of one rank are drawn
+    lowest first, so the lid, the grid, the zones and the decks are drawn in
+    that order whatever the camera. The body's own flat top lies wholly
+    under the lid and is left out, and its base's top is cut down to the
+    rim showing round the body: the software picture pass above 1x pays for
+    every layer drawn. Triangles making a flat quad are merged, and a lone
+    triangle is a quad with p2 = p3.
+  * The arena is a second layer drawn with the scenery's camera, always
+    whole. Its ground has ranks of its own (2, and 3 for what lies on it)
+    above the scenery's (0, and 1 for what lies on it, such as the island's
+    rings), so it goes after the scenery's whatever their heights, and its
+    decks after its body.
+  * `ArenaDk_Clear` takes out of any scenery the objects that would stand on
+    the platform, its table included, the projectors or the stairs.
+  * Each pod shows a portrait and, on its two visors, the life points the
+    game's panel shows for its duelist. The red pod shows the opponent's
+    portrait, read from Free Duel's bank in `WA_MRG.MRG`. The blue pod shows
+    the player's: record 9 of the campaign's dialogue portraits (`WA_MRG.MRG`
+    0xF35000, `notes/dialog-portrait-bank.md`), the prince as the Pharaoh,
+    as the story shows him. Both are written into page 7 while playing, the
+    opponent's at u 0 and the player's at u 64. A pod between the camera and
+    the board fades as tall objects do, so the blue one never covers the
+    cards on the player's turn; unlike a scenery's trees, which keep a trace,
+    it fades all the way and is then not drawn at all, portrait and life
+    points included, so no ghost of its faces is left over the near zones.
+    The flames are additive cones breathing by `gMain_dwFrameCounter`, so a
+    loaded state draws the same frame.
+* The Duelist Kingdom's island (`island.c`) is the plain board's scenery
+  under the Duelist Kingdom arena, and that of a field with no scenery of
+  its own. From the middle out: a grassy clearing under the platform, laid
+  in rings of tile-sized pieces, a beach whose shore wobbles by the seed, the
+  sea out past the sky in fine tiles near and coarse ones far, rocks along
+  the shore, trees at the sides and beyond the opponent's end, and a ring of
+  day sky. Pegasus's castle stands small on its crag far beyond the
+  opponent's end, left of the red pod as the hand view sees it, and no rock
+  or tree stands on the line from that camera to it.
+  * The island has no fog (`Scenery.fog` 0): the far sea pales into the
+    sky's haze instead of darkening into the black. Its ground pieces too big
+    for the GPU are split, as the arena's are, since a dropped piece would
+    show as a hole in the bright sea.
+  * The castle and the sky are fixed objects (`TerrainMesh_Fix`): the
+    player's end sees the open sea behind it, not a second castle.
+  * The castle is an original low-poly model built in Blender from
+    primitives by `tools/pc/fields_3d_models/island/castle_blender.py`,
+    which writes the committed `castle.obj` and `castle.mtl` (see that
+    folder's `README.md`). `tools/pc/fields_3d_island_model.py` turns it
+    once into `island_castle_mesh.c`, each face showing its material's
+    square of the island's page (its test:
+    `tools/pc/test_fields_3d_island_model.py`).
+  * Its pictures are on page 8, `textures/island.*`, painted by
+    `tools/pc/fields_3d_pages/island.py`: the first page in bank 21.
+* The textures are atlas pages of 256x256 texels in soft GPU banks 20 and 21,
+  eight places each, each page with a 1024x1024 picture for internal scales
+  above 1x.
+
+  | Pages | Bank |
+  |---|---|
+  | 0-7 | 20 |
+  | 8-15 | 21 |
+
   * Page 0, `textures/base.*` (`atlas.h`), holds the Forest's, the arena's and the
     scan ring's pictures.
   * Every other scenery has a page of its own, with its rectangles in its own header.
+    The Duelist Kingdom arena has page 6, its portraits page 7 (written while
+    playing, so with no picture above 1x), and the island page 8.
   * `tools/pc/fields_3d_atlas.py` paints them procedurally: the base page itself, and
     one page for each module in `tools/pc/fields_3d_pages/`, with the helpers in
     `fields_3d_paint.py`. `--page NAME` makes one.
@@ -3485,12 +3604,16 @@ platform and at every internal scale.
   change starts when `gDuel_bTerrain` changes, about 100 frames before the game
   swaps the board's texture.
   * A cyan scan ring sweeps out from the board, and the ground lights up behind it.
+    It reaches 1700 units, past which fog has darkened the ground; on the
+    island, which has no fog, it sweeps out to the sky (2600), so the far
+    sea does not show all at once at the end.
   * The objects grow out of the ground, tinted and fading in, nearer ones first.
   * Sinking runs the same backwards.
 
 | Setting | Effect |
 |---|---|
-| `arena` | the stone arena for the plain board and fields without a scenery (default on) |
+| `arena_model` | Duelist Kingdom (default) or Stone |
+| `arena` | the arena chosen above for the plain board and fields without a scenery of their own: the Duelist Kingdom arena on its island, or the stone arena (default on); off: the board stays in the dark |
 | `frames` | how long a rise or a sinking takes (default 50) |
 | `seed` | which trees, stones and pillars |
 | `pitch` | hide the scenery from this camera pitch up (default 4096: never) |
@@ -3499,16 +3622,18 @@ Hidden settings, set through the environment:
 
 * `MEMORIES_MOD_3D_FIELDS_FORCE=N` shows terrain N's scenery whatever the field.
 * `..._DEBUG=1` draws posts at the zones' corners.
-* `..._GROUND_Y=N` moves the ground.
+* `..._GROUND_Y=N` moves the ground (stone arena). The Duelist Kingdom arena
+  fixes it at the platform's foot, `ARENA_DK_RISE` below its top.
 
 `python3 tools/pc/test_fields_3d.py` builds and runs every host test in
 `mods/3d-fields/tests`, and checks every atlas page against its header and its
-committed files.
+committed files. `python3 tools/pc/test_fields_3d_arena_model.py` checks the converted arena against its model and header,
+and `python3 tools/pc/test_fields_3d_island_model.py` the converted castle against its model and header.
 
 To add a scenery:
 
 1. Write its `.h`/`.c` and a `tests/test_NAME.c`, the way `arena.c` is written.
-2. Give it a free page in its header.
+2. Give it a free page in its header (0-15).
 3. Add its page module under `tools/pc/fields_3d_pages/`, named after it, and run the atlas tool with `--page NAME`.
 4. Put its `Build` in `SCENERIES`.
 

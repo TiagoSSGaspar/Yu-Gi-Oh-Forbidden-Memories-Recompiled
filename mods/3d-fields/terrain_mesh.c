@@ -22,6 +22,7 @@ void TerrainMesh_Init(TerrainMesh *mesh, TerrainQuad *storage, int capacity)
     mesh->current = 0;
     mesh->ox[0] = 0;
     mesh->oz[0] = 0;
+    mesh->fixed[0] = 0;
 }
 
 int TerrainMesh_BeginObject(TerrainMesh *mesh, int x, int z)
@@ -32,6 +33,7 @@ int TerrainMesh_BeginObject(TerrainMesh *mesh, int x, int z)
     mesh->objects++;
     mesh->ox[mesh->objects] = (short)x;
     mesh->oz[mesh->objects] = (short)z;
+    mesh->fixed[mesh->objects] = 0;
     mesh->current = mesh->objects;
     return mesh->current;
 }
@@ -39,6 +41,59 @@ int TerrainMesh_BeginObject(TerrainMesh *mesh, int x, int z)
 void TerrainMesh_EndObject(TerrainMesh *mesh)
 {
     mesh->current = 0;
+}
+
+void TerrainMesh_Fix(TerrainMesh *mesh)
+{
+    if (mesh->current > 0) {
+        mesh->fixed[mesh->current] = 1;
+    }
+}
+
+int TerrainMesh_Add(TerrainMesh *mesh, const TerrainQuad *quad)
+{
+    if (mesh->count >= mesh->capacity) {
+        return 0;
+    }
+    mesh->quads[mesh->count] = *quad;
+    mesh->quads[mesh->count].object = (unsigned short)mesh->current;
+    mesh->count++;
+    return 1;
+}
+
+int TerrainMesh_Drop(TerrainMesh *mesh, int (*keep)(const TerrainBox *box, void *context), void *context)
+{
+    TerrainBox box[TERRAIN_MAX_OBJECTS + 1];
+    unsigned char gone[TERRAIN_MAX_OBJECTS + 1];
+    int i, j, k, kept = 0, dropped = 0;
+    for (k = 0; k <= mesh->objects; k++) {
+        box[k].x0 = box[k].z0 = 32767;
+        box[k].x1 = box[k].z1 = -32768;
+        gone[k] = 0;
+    }
+    for (i = 0; i < mesh->count; i++) {
+        const TerrainQuad *q = &mesh->quads[i];
+        TerrainBox *b = &box[q->object];
+        for (j = 0; j < 4; j++) {
+            if (q->p[j].x < b->x0) b->x0 = q->p[j].x;
+            if (q->p[j].x > b->x1) b->x1 = q->p[j].x;
+            if (q->p[j].z < b->z0) b->z0 = q->p[j].z;
+            if (q->p[j].z > b->z1) b->z1 = q->p[j].z;
+        }
+    }
+    for (k = 1; k <= mesh->objects; k++) {
+        if (box[k].x0 <= box[k].x1 && !keep(&box[k], context)) {
+            gone[k] = 1;
+            dropped++;
+        }
+    }
+    for (i = 0; i < mesh->count; i++) {
+        if (!gone[mesh->quads[i].object]) {
+            mesh->quads[kept++] = mesh->quads[i];
+        }
+    }
+    mesh->count = kept;
+    return dropped;
 }
 
 int TerrainMesh_TurnAround(TerrainMesh *mesh, int from_z, int shift, int room)
@@ -49,7 +104,7 @@ int TerrainMesh_TurnAround(TerrainMesh *mesh, int from_z, int shift, int room)
 
     for (k = 0; k <= objects; k++) {
         quads[k] = 0;
-        beyond[k] = k > 0;
+        beyond[k] = k > 0 && !mesh->fixed[k];
     }
     for (i = 0; i < count; i++) {
         const TerrainQuad *q = &mesh->quads[i];
@@ -99,7 +154,7 @@ unsigned TerrainMesh_Random(unsigned *state)
 
 /* sin of `angle` (4096 a turn), times 4096: Bhaskara I's rational
  * approximation over each half turn, within 0.2%. */
-static int isin(int angle)
+int TerrainMesh_Sin(int angle)
 {
     long long t, num, den;
     int sign = 1;
@@ -114,9 +169,9 @@ static int isin(int angle)
     return sign * (int)(num * 4096 / den);
 }
 
-static int icos(int angle)
+int TerrainMesh_Cos(int angle)
 {
-    return isin(angle + 1024);
+    return TerrainMesh_Sin(angle + 1024);
 }
 
 static long long isqrt64(long long v)
@@ -188,6 +243,15 @@ static void put(TerrainMesh *mesh, const TerrainPoint p[4], TerrainTexture t, in
     q->object = (unsigned short)mesh->current;
 }
 
+int TerrainMesh_Quad(TerrainMesh *mesh, const TerrainPoint p[4], TerrainTexture texture, int layer, int cull)
+{
+    if (mesh->count >= mesh->capacity) {
+        return 0;
+    }
+    put(mesh, p, texture, layer, cull);
+    return 1;
+}
+
 static TerrainPoint point(int x, int y, int z)
 {
     TerrainPoint p;
@@ -251,10 +315,10 @@ int TerrainMesh_Prism(TerrainMesh *mesh, int x, int z, int sides, int r_bottom, 
         TerrainPoint p[4];
         /* angle grows from +x toward +z; p0 p1 along the top, p2 p3 along
          * the bottom: cross points in, toward the axis. */
-        p[0] = point(x + r_top * icos(a) / 4096, y_top, z + r_top * isin(a) / 4096);
-        p[1] = point(x + r_top * icos(b) / 4096, y_top, z + r_top * isin(b) / 4096);
-        p[2] = point(x + r_bottom * icos(a) / 4096, y_bottom, z + r_bottom * isin(a) / 4096);
-        p[3] = point(x + r_bottom * icos(b) / 4096, y_bottom, z + r_bottom * isin(b) / 4096);
+        p[0] = point(x + r_top * TerrainMesh_Cos(a) / 4096, y_top, z + r_top * TerrainMesh_Sin(a) / 4096);
+        p[1] = point(x + r_top * TerrainMesh_Cos(b) / 4096, y_top, z + r_top * TerrainMesh_Sin(b) / 4096);
+        p[2] = point(x + r_bottom * TerrainMesh_Cos(a) / 4096, y_bottom, z + r_bottom * TerrainMesh_Sin(a) / 4096);
+        p[3] = point(x + r_bottom * TerrainMesh_Cos(b) / 4096, y_bottom, z + r_bottom * TerrainMesh_Sin(b) / 4096);
         put(mesh, p, texture, TERRAIN_OBJECT, 1);
     }
     if (with_cap) {
@@ -264,8 +328,8 @@ int TerrainMesh_Prism(TerrainMesh *mesh, int x, int z, int sides, int r_bottom, 
             /* the centre, then the next corner before this one: cross
              * points down, into the prism. */
             p[0] = point(x, y_top, z);
-            p[1] = point(x + r_top * icos(b) / 4096, y_top, z + r_top * isin(b) / 4096);
-            p[2] = point(x + r_top * icos(a) / 4096, y_top, z + r_top * isin(a) / 4096);
+            p[1] = point(x + r_top * TerrainMesh_Cos(b) / 4096, y_top, z + r_top * TerrainMesh_Sin(b) / 4096);
+            p[2] = point(x + r_top * TerrainMesh_Cos(a) / 4096, y_top, z + r_top * TerrainMesh_Sin(a) / 4096);
             p[3] = p[2];
             put(mesh, p, texture, TERRAIN_OBJECT, 1);
         }
