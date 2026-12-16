@@ -8,7 +8,9 @@
  * the software GPU (src/pc/render/soft_gpu.h), exactly as field_models.c
  * holds a model's textures. field_models.c's own draw_frame calls
  * FieldArt_DrawFrame (below) instead of drawing a model, when the style
- * setting says to; this file has no MemoriesModInit of its own.
+ * setting says to, and, in the 3D models style, FieldArt_DrawRecords for
+ * a monster it has no model to stand (its "art_fallback" setting); this
+ * file has no MemoriesModInit of its own.
  *
  * Unlike a model, a cutout has no size of its own to measure: every card's
  * art is the same 102x96 record, so one world-space height serves every
@@ -544,6 +546,27 @@ void FieldArt_DrawFrame(void)
         }
     }
     SetGeomOffset(0, 0);
+}
+
+/* The cutouts of field records `records`, `count` of them, whose face-up
+ * monsters the 3D models style has no model standing for (field_models.c's
+ * draw_frame, its "art_fallback" setting): each exactly as Card art draws
+ * it above, at the frame's one fitted height, with its glow, sorted the same
+ * way. It is called in the middle of draw_frame's pass, which has already
+ * set up the field's projection just as FieldArt_DrawFrame does (the same
+ * view, screen and offset), and leaves it so for the models still to come. */
+void FieldArt_DrawRecords(const int *records, int count)
+{
+    int i, world_height;
+
+    if (count <= 0) {
+        return;
+    }
+    frame++;
+    world_height = fit_height();
+    for (i = 0; i < count; i++) {
+        draw_one(records[i], world_height);
+    }
 }
 
 void FieldArt_Init(const MemoriesModHost *from)

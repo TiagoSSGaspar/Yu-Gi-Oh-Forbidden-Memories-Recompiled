@@ -757,7 +757,9 @@ static u8 *scratch;
  * flickered as the animation carried them across entries.
  *
  * The run goes into `into` at entry `at`, or, when `at` is negative, at the
- * depth just described; draw_battle puts it over a big card that way. */
+ * depth just described; draw_battle puts it over a big card that way.
+ * Returns 0 when nothing went in: no room for its packets (packets_fit), or
+ * none sorted at all. */
 #define LINK_MASK 0xFFFFFFu
 #define LINK_END LINK_MASK
 #define GUEST_LINK(link) ((u32 *)(uintptr_t)(0x80000000u | (link)))
@@ -858,7 +860,7 @@ static void tint_packets(const u32 *from, const u32 *to)
     }
 }
 
-static void sort_monster(Monster *monster, GsOT *into, int at)
+static int sort_monster(Monster *monster, GsOT *into, int at)
 {
     const u32 *from = (const u32 *)(uintptr_t)gGraphics_pPacketWorkCursor;
     GsOT *live = gGraphics_apOrderingTables[2];
@@ -871,7 +873,7 @@ static void sort_monster(Monster *monster, GsOT *into, int at)
 #endif
 
     if (!packets_fit(monster)) {
-        return;
+        return 0;
     }
     table->length = 14;
     table->org = (GsOT_TAG *)scratch;
@@ -916,7 +918,7 @@ static void sort_monster(Monster *monster, GsOT *into, int at)
     }
 #endif
     if (!last) {
-        return;
+        return 0;
     }
     if (at < 0) {
         at = nearest / 4 - tunable("depth", DEPTH_STEPS);
@@ -929,6 +931,7 @@ static void sort_monster(Monster *monster, GsOT *into, int at)
     if (tinted) {
         tint_packets(from, (const u32 *)(uintptr_t)gGraphics_pPacketWorkCursor);
     }
+    return 1;
 }
 
 
@@ -1115,12 +1118,13 @@ static int lift(void)
  * (0 opaque to 255 gone) and `lifted` field units above the card: the summon
  * grows it from its card; whole, opaque and at lift() it is drawn as ever.
  * Sorted at its own depth, or at entry `at` when that is not negative (over a
- * flat card on the overhead field). */
-static void draw_monster(Monster *monster, int x, int z, int yaw, int share, int fade, int lifted, int at,
-                         int height)
+ * flat card on the overhead field). Returns sort_monster's answer: 0 when it
+ * was left out. */
+static int draw_monster(Monster *monster, int x, int z, int yaw, int share, int fade, int lifted, int at,
+                        int height)
 {
     ModelSlot *slot = &gModel_aSlots[0];
-    int turned = yaw == MODEL_ANGLE_HALF_TURN;
+    int turned = yaw == MODEL_ANGLE_HALF_TURN, sorted;
     int body_x = monster->body_x * share / MODEL_FIXED_ONE;
     int body_y = monster->body_y * share / MODEL_FIXED_ONE * height / MODEL_FIXED_ONE;
     int body_z = monster->body_z * share / MODEL_FIXED_ONE;
@@ -1139,7 +1143,7 @@ static void draw_monster(Monster *monster, int x, int z, int yaw, int share, int
     }
     place_flat(slot, x, -body_y - lifted, z, yaw, monster->scale * share / MODEL_FIXED_ONE, height);
     monster->fade = fade;
-    sort_monster(monster, gGraphics_apOrderingTables[2], at);
+    sorted = sort_monster(monster, gGraphics_apOrderingTables[2], at);
     monster->fade = 0;
     if (!monster->stepped) {
         Model_UpdateSlotAnimation(0);
@@ -1147,6 +1151,7 @@ static void draw_monster(Monster *monster, int x, int z, int yaw, int share, int
     }
     monster->slot = *slot;
     monster->used = frame;
+    return sorted;
 }
 
 /* The duel field seen from above is the one place this draws. Its own
@@ -3101,13 +3106,45 @@ static void draw_copies(const Standing *standing, const Ready *r, int height)
     }
 }
 
+/* A face-up monster this style has no model to stand on its card for stands
+ * as its card art cutout instead ("art_fallback", on by default), drawn as
+ * the Card art style draws it (field_art.c), while every other monster keeps
+ * its model: one whose card has no model (a card a mod added as a copy of a
+ * magic card, say: record_sector finds no record for it), or whose model
+ * could not be had (acquire: no arena, its record unreadable, its setup
+ * unfinished) or drawn (sort_monster: no room left in the frame's packets,
+ * or nothing sorted). `modelless` is draw_frame's, by summon zone. Only on
+ * the field seen across, where Card art draws its cutouts; the overhead
+ * field and the battle presentation (draw_battle, the fight, which a card
+ * without a model never starts) are as they were. Drawn after the standing
+ * models and before the fight's, whose camera (fight_camera) is the next
+ * frame's: the projection is still the one draw_frame set up, which is the
+ * one FieldArt_DrawFrame sets up. Each cutout and its glow are two
+ * primitives of 40 bytes, so ten come to 800, under the PACKET_SLACK the
+ * models leave behind them. Returns how many it drew for. */
+static int draw_modelless(const u8 *modelless)
+{
+    int records[DUEL_SIDE_COUNT * MONSTER_ZONES], count = 0, i;
+    for (i = 0; i < DUEL_SIDE_COUNT * MONSTER_ZONES; i++) {
+        if (modelless[i]) {
+            records[count++] = SIDE_ZONE(i / MONSTER_ZONES, i % MONSTER_ZONES);
+        }
+    }
+    if (!count || packet_room() < PACKET_SLACK) {
+        return 0;
+    }
+    FieldArt_DrawRecords(records, count);
+    return count;
+}
+
 static void draw_frame(void)
 {
     static ModelSlot borrowed;
     Standing standing[DUEL_SIDE_COUNT * MONSTER_ZONES];
+    u8 modelless[DUEL_SIDE_COUNT * MONSTER_ZONES]; /* draw_modelless */
     u32 work_base;
     int count = 0, i, side, zone, summoning, frames, field, overhead, board_share = MODEL_FIXED_ONE;
-    int standing_count;
+    int standing_count, fallback;
     int height = MODEL_FIXED_ONE;
 
     if (inside) {
@@ -3137,6 +3174,8 @@ static void draw_frame(void)
     if (!field && !overhead) {
         return;
     }
+    fallback = field && tunable("art_fallback", 1);
+    memset(modelless, 0, sizeof(modelless));
     frame++;
     inside = 1;
     if (overhead) {
@@ -3202,6 +3241,7 @@ static void draw_frame(void)
              * defence, which is the one the battle presentation would use. */
             monster = acquire(id, (card->status.f.flags & DUEL_CARD_FLAG_DEFENSE_POSITION) ? 1 : 0, 0);
             if (!monster) {
+                modelless[side * MONSTER_ZONES + zone] = 1;
                 continue;
             }
             /* Loaded while its card comes down, so landing costs nothing;
@@ -3257,8 +3297,10 @@ static void draw_frame(void)
         share = share * board_share / MODEL_FIXED_ONE;
         lifted = lifted * board_share / MODEL_FIXED_ONE;
         draw_tinted(SIDE_ZONE(standing[i].summon / MONSTER_ZONES, standing[i].summon % MONSTER_ZONES));
-        draw_monster(standing[i].monster, standing[i].x, standing[i].z, standing[i].yaw, share, fade, lifted,
-                     standing[i].at, height);
+        if (!draw_monster(standing[i].monster, standing[i].x, standing[i].z, standing[i].yaw, share, fade, lifted,
+                          standing[i].at, height)) {
+            modelless[standing[i].summon] = 1;
+        }
         tinted = 0;
         standing[i].share = share;
         standing[i].fade = fade;
@@ -3268,6 +3310,9 @@ static void draw_frame(void)
         }
     }
     standing_count = count;
+    if (fallback) {
+        count += draw_modelless(modelless);
+    }
     if (field) {
         fight_begin();
         count += draw_fighters();
