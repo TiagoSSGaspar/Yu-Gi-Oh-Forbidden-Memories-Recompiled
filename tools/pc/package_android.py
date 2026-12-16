@@ -520,7 +520,7 @@ def package(build, abi, library, game, assets):
     unaligned = os.path.join(work, "unaligned.apk")
     run([tool(build_tools, "aapt2"), "link", "-o", unaligned, resources, "-I", android_jar, "--manifest",
          os.path.join(work, "AndroidManifest.xml"), "--min-sdk-version", str(build_android_deps.API),
-         "--target-sdk-version", str(TARGET_SDK), resources])
+         "--target-sdk-version", str(TARGET_SDK)])
     deps_lib = os.path.join(build_android_deps.OUT, abi, "lib")
     with zipfile.ZipFile(unaligned, "a", zipfile.ZIP_DEFLATED) as apk:
         apk.write(os.path.join(work, "dex", "classes.dex"), "classes.dex")
