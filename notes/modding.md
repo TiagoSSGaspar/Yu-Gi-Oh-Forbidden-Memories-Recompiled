@@ -3407,7 +3407,12 @@ a magic card, as `fan-cards` does), or one whose model could not be loaded
 (no arena, its record unreadable, its setup unfinished) or drawn (no room
 left in the frame's packets). `draw_frame` draws those cutouts after the
 standing models and before a fight's, under the projection it set up, so a
-monster with a model is drawn exactly as before. Only on the field seen
+monster with a model is drawn exactly as before, and only while the frame's
+packets keep room for them with `PACKET_SLACK` still whole after them. A
+model that has no record at all is noted the first time it is asked for
+(`has_no_record`), so such a card no longer takes an entry of the model
+cache, and with it a live model, every frame it stands; a load that fails
+otherwise is tried again as before. Only on the field seen
 across, as Card art: the overhead field shows nothing for such a monster,
 and the battle presentation is unchanged (a card without a model plays the
 classic attack cards, as it always did). Off, nothing stands on its card,
