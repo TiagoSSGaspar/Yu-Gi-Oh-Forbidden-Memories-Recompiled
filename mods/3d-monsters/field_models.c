@@ -199,6 +199,10 @@ static struct {
     u8 *bytes;
 } records[RECORDS];
 static unsigned record_loads;
+/* Models known to have no record (has_no_record). */
+#define NO_RECORDS 16
+static int no_record[NO_RECORDS];
+static unsigned no_records; /* how many were ever noted; the oldest goes first */
 static int mrg_start = -2;
 static unsigned frame;
 static int inside;
@@ -263,6 +267,7 @@ static void reset(void)
     for (i = 0; i < CACHE; i++) {
         cache[i].card = 0;
     }
+    no_records = 0;
     dimmed[0] = dimmed[1] = NULL; /* a state was loaded over them */
     memset(summons, 0, sizeof(summons));
     fight_moved = 0; /* the state brought its own camera */
@@ -623,6 +628,32 @@ static int own_room(Monster *monster)
     return 1;
 }
 
+/* Models with no record at all (record_sector -1): the model of a card a mod
+ * added as a copy of a magic card, say. Asked for every frame it stands,
+ * such a card took an entry of the cache each time (the least recently
+ * drawn: a live model once every entry is in use) only for load_monster to
+ * refuse it, and the model put out was read again the frame after. Noted
+ * here the first time, it is refused at once and takes nothing. Only a
+ * missing record is noted, which is so for the whole run (the disc's
+ * MODEL.MRG, and a mod's models, which need a restart); a load that fails
+ * otherwise (no arena, its record unreadable, its setup unfinished) is
+ * tried again, as ever. reset and applied forget them (no_record, above). */
+static int has_no_record(int card)
+{
+    unsigned i, kept = no_records < NO_RECORDS ? no_records : NO_RECORDS;
+    for (i = 0; i < kept; i++) {
+        if (no_record[i] == card) {
+            return 1;
+        }
+    }
+    if (record_sector(card - 1) >= 0) {
+        return 0;
+    }
+    no_record[no_records++ % NO_RECORDS] = card;
+    say("card %d has no model record\n", card);
+    return 1;
+}
+
 static Monster *acquire(int card, int position, int tag)
 {
     Monster *monster = NULL;
@@ -632,6 +663,9 @@ static Monster *acquire(int card, int position, int tag)
             cache[i].used = frame;
             return &cache[i];
         }
+    }
+    if (has_no_record(card)) {
+        return NULL;
     }
     for (i = 0; i < CACHE; i++) {
         if (!cache[i].card) {
@@ -2183,6 +2217,7 @@ static int draw_battle(void)
 
 static void applied(int on)
 {
+    no_records = 0;
     if (!on) {
         undim(0);
         undim(1);
