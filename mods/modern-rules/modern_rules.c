@@ -156,18 +156,21 @@ static int turn_draws(int side, int turn, int room)
     (void)turn;
     Arrow_TurnStarts(side);
     Spells_TurnStarts(side);
-    Mirror_TurnStarts();
     if (!draw_one()) return -1;
     if (gDuel_aSideStates[side].deck_draw_cursor != 0) return 1;
     return api->version >= 4 ? OPENING_HAND + 1 : room;
 }
 
 /* State 1, the duel's start: on its first frame what the last duel left
- * goes (spells.c's graveyard), then the startup runs as before (Extra hand
- * plays', then the disc's). A duel resumed after its 3D battle has none. */
+ * goes (spells.c's graveyard, what the CPU learnt of Mirror Force), then the
+ * startup runs as before (Extra hand plays', then the disc's). A duel
+ * resumed after its 3D battle has none. */
 static void startup(void)
 {
-    if (!(gDuel_wSceneStateFlags & STATE_STARTED)) Spells_DuelStarts();
+    if (!(gDuel_wSceneStateFlags & STATE_STARTED)) {
+        Spells_DuelStarts();
+        Mirror_DuelStarts();
+    }
     ((void (*)(void))original_startup)();
 }
 

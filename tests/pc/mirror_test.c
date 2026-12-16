@@ -117,10 +117,11 @@ int main(void)
     objects[MONSTER_RECORD(0, 2)].kind_index.card_record_index = MONSTER_RECORD(0, 2);
     select_trap((u8 *)&objects[MONSTER_RECORD(0, 2)]);
     assert(hold_all() > 0 && removed == 1 && !occupied(MONSTER_RECORD(0, 2)) && occupied(MONSTER_RECORD(1, 1)));
-    /* A new duel: forgotten. */
+    /* A new duel (modern_rules.c, the startup): forgotten. */
     assert(M.burned[0] == 1);
-    Mirror_TurnStarts();
-    assert(!M.burned[0] && !M.burned[1]);
+    M.wary_turn[1] = 3;
+    Mirror_DuelStarts();
+    assert(!M.burned[0] && !M.burned[1] && !M.wary_turn[0] && !M.wary_turn[1]);
     puts("Mirror Force: the attack turned back as battles (damage over each weaker one), the attacker's monsters in attack position destroyed one at a time, defense spared, other traps and off untouched, both sides");
     return 0;
 }
