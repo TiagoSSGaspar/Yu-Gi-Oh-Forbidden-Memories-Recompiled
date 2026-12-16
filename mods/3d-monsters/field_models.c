@@ -3119,9 +3119,12 @@ static void draw_copies(const Standing *standing, const Ready *r, int height)
  * without a model never starts) are as they were. Drawn after the standing
  * models and before the fight's, whose camera (fight_camera) is the next
  * frame's: the projection is still the one draw_frame set up, which is the
- * one FieldArt_DrawFrame sets up. Each cutout and its glow are two
- * primitives of 40 bytes, so ten come to 800, under the PACKET_SLACK the
- * models leave behind them. Returns how many it drew for. */
+ * one FieldArt_DrawFrame sets up. The cutouts go in only while the frame's
+ * packets keep room for them and PACKET_SLACK whole after them: the reserve
+ * packets_fit and copy_room keep behind every model, for the packets the
+ * game still sorts this frame. As many as have that room are drawn, in
+ * record order. Returns how many it drew. */
+#define CUTOUT_BYTES (2u * (u32)sizeof(POLY_FT4)) /* a cutout and its glow, as GsSortPoly writes them */
 static int draw_modelless(const u8 *modelless)
 {
     int records[DUEL_SIDE_COUNT * MONSTER_ZONES], count = 0, i;
@@ -3130,11 +3133,10 @@ static int draw_modelless(const u8 *modelless)
             records[count++] = SIDE_ZONE(i / MONSTER_ZONES, i % MONSTER_ZONES);
         }
     }
-    if (!count || packet_room() < PACKET_SLACK) {
-        return 0;
+    while (count && packet_room() < PACKET_SLACK + (u32)count * CUTOUT_BYTES) {
+        count--;
     }
-    FieldArt_DrawRecords(records, count);
-    return count;
+    return FieldArt_DrawRecords(records, count);
 }
 
 static void draw_frame(void)

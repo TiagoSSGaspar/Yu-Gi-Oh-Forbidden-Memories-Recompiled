@@ -9,8 +9,9 @@
 void FieldArt_Init(const MemoriesModHost *host);
 void FieldArt_DrawFrame(void);
 /* The cutouts of these field records alone, in draw_frame's own pass: a
- * monster the 3D models style has no model for ("art_fallback"). */
-void FieldArt_DrawRecords(const int *records, int count);
+ * monster the 3D models style has no model for ("art_fallback"). Returns
+ * how many it drew. */
+int FieldArt_DrawRecords(const int *records, int count);
 void FieldArt_Reset(void);
 /* Its frame counter, which a save state keeps. */
 unsigned FieldArt_Frame(void);

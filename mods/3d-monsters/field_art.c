@@ -439,7 +439,8 @@ static void draw_glow(GsOT *table, unsigned short depth, int cx, int cy, int wid
     GsSortPoly(&prim, table, depth);
 }
 
-static void draw_one(int index, int world_height)
+/* 1 when the cutout went into the table, 0 when there was none to draw. */
+static int draw_one(int index, int world_height)
 {
     DuelCardRecord *card = &gDuel_aCardRecords[index];
     Art *art;
@@ -451,11 +452,11 @@ static void draw_one(int index, int world_height)
 
     if (!(card->status.f.flags & DUEL_CARD_FLAG_OCCUPIED) || (card->status.f.flags & DUEL_CARD_FLAG_FACE_DOWN) || id <= 0 ||
         ((gDuel_adwCardStats[id - 1] >> 0x1A) & 0x1F) >= 0x14) {
-        return; /* empty, face down, or a magic or trap card */
+        return 0; /* empty, face down, or a magic or trap card */
     }
     art = acquire(id);
     if (!art) {
-        return;
+        return 0;
     }
 
     wx = gDuel_aCardSlotGroundPositions[index].x;
@@ -465,7 +466,7 @@ static void draw_one(int index, int world_height)
 
     height_px = base_sy - top_sy;
     if (height_px <= 0) {
-        return; /* behind the camera, or degenerate */
+        return 0; /* behind the camera, or degenerate */
     }
     width_px = height_px * CARD_ART_WIDTH / CARD_ART_HEIGHT;
     cx = (base_sx + top_sx) / 2;
@@ -512,6 +513,7 @@ static void draw_one(int index, int world_height)
     depth = depth < 0 ? 0 : depth >= (1 << table->length) ? (1 << table->length) - 1 : depth;
     GsSortPoly(&prim, table, (unsigned short)depth);
     draw_glow(table, (unsigned short)depth, cx, (top_sy + base_sy) / 2, width_px, height_px);
+    return 1;
 }
 
 /* Called from field_models.c's own draw_frame when "style" (mod.json) is
@@ -554,19 +556,21 @@ void FieldArt_DrawFrame(void)
  * it above, at the frame's one fitted height, with its glow, sorted the same
  * way. It is called in the middle of draw_frame's pass, which has already
  * set up the field's projection just as FieldArt_DrawFrame does (the same
- * view, screen and offset), and leaves it so for the models still to come. */
-void FieldArt_DrawRecords(const int *records, int count)
+ * view, screen and offset), and leaves it so for the models still to come.
+ * Returns how many cutouts went into the table. */
+int FieldArt_DrawRecords(const int *records, int count)
 {
-    int i, world_height;
+    int i, world_height, drawn = 0;
 
     if (count <= 0) {
-        return;
+        return 0;
     }
     frame++;
     world_height = fit_height();
     for (i = 0; i < count; i++) {
-        draw_one(records[i], world_height);
+        drawn += draw_one(records[i], world_height);
     }
+    return drawn;
 }
 
 void FieldArt_Init(const MemoriesModHost *from)
