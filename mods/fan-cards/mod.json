@@ -1,0 +1,123 @@
+{
+  "id": "fan-cards",
+  "name": "Fan Cards",
+  "version": "0.1.0",
+  "author": "DecompRecomp",
+  "description": "Five cards made by fans of the game (fan cards), as Normal Monsters, with no effects and no 3D model. Each keeps its fan's own text, effects included, shown a page at a time (L1/R1). Won from duelists in place of a magic card, dealt to opponents' decks in its place, and sold on the Password screen.",
+  "enabled": false,
+  "min_api": 37,
+  "cards": [
+    {
+      "id": "mike-lucco-kraken",
+      "copy": "Eternal Draught",
+      "name": "Mike Lucco Kraken",
+      "description": "Um lendário pirata amaldiçoado pelo mar, que domina as profundezas com o poder do Kraken. Quando esta carta for invocada, invoque 1 \"Fantasma do Kraken\" do seu Cemitério. Se esta carta for destruída, você pode invocar por Invocação-Especial 1 monstro do Tipo Spell Fantasma do seu Deck. Seus inimigos tremem diante do seu poder.\n\"Nas sombras do mar, eu retorno... com o Kraken em minhas mãos!\"",
+      "type": "Spellcaster",
+      "attribute": "Water",
+      "level": 7,
+      "stars": [
+        "Neptune",
+        "Moon"
+      ],
+      "attack": 2500,
+      "defense": 1200,
+      "password": "24122601",
+      "drops": true,
+      "opponents": true,
+      "art": "art/mike-lucco-kraken.png"
+    },
+    {
+      "id": "joao-servo",
+      "copy": "Dian Keto the Cure Master",
+      "name": "João Servo do Deus de Israel",
+      "description": "Servo do Deus de Israel, luta incansavelmente contra o pecado, busca todos os dias novas almas para levar ao senhor Jesus Cristo.\nEfeito: Jamais perde uma batalha contra o tipo Trevas, ganha pontos equivalentes a +1 do valor de ataque do oponente.",
+      "type": "Warrior",
+      "attribute": "Light",
+      "level": 9,
+      "stars": [
+        "Sun",
+        "Jupiter"
+      ],
+      "attack": 3050,
+      "defense": 2000,
+      "password": "24122602",
+      "drops": true,
+      "opponents": true,
+      "art": "art/joao-servo.png"
+    },
+    {
+      "id": "azura",
+      "copy": "Ookazi",
+      "name": "Azura o Devorador de Tempestades",
+      "description": "Seu corpo é ouro divino rachado por raios azuis, suas asas são lâminas de prata que cortam o céu e sua cauda arrasta tempestades por onde passa. Cada rugido seu não é som, é trovão.",
+      "type": "Dragon",
+      "attribute": "Wind",
+      "level": 8,
+      "stars": [
+        "Jupiter",
+        "Sun"
+      ],
+      "attack": 3000,
+      "defense": 2500,
+      "password": "24122603",
+      "drops": true,
+      "opponents": true,
+      "art": "art/azura.png"
+    },
+    {
+      "id": "morgana",
+      "copy": "Stain Storm",
+      "name": "Morgana, Feiticeira das Águas Profundas",
+      "description": "Morgana possui três habilidades:\nA. Com custo de 1000 pontos de vida seu ataque vai para 1700 e sua defesa para 4800 entrando em posição de defesa automaticamente (não pode ser anulada).\nB. Com custo de 1000, a cada rodada que ela fica em campo aumenta o atk e def dos aliados em 100.\nC. diminuindo seu atk e def pela metade, transforma todo o campo em oceano aumentando o atk e def dos monstros tipo água e/ou elétricos em 300 e +100 a cada rodada (reduz em 200 de vida do jogador a cada rodada extra que esse efeito estiver em campo).",
+      "type": "Spellcaster",
+      "attribute": "Water",
+      "level": 4,
+      "stars": [
+        "Mercury",
+        "Venus"
+      ],
+      "attack": 700,
+      "defense": 3200,
+      "password": "24122604",
+      "drops": true,
+      "opponents": true,
+      "art": "art/morgana.png"
+    },
+    {
+      "id": "giltia",
+      "copy": "Warrior Elimination",
+      "name": "Giltia o Cavaleiro das Chamas",
+      "description": "Este Guerreiro forjou suas habilidades ao unir-se com um mestre das chamas douradas, nenhum inimigo sobrevive ao seu ataque de chamas douradas.",
+      "type": "Warrior",
+      "attribute": "Fire",
+      "level": 6,
+      "stars": [
+        "Mars",
+        "Sun"
+      ],
+      "attack": 2250,
+      "defense": 1800,
+      "password": "24122605",
+      "drops": true,
+      "opponents": true,
+      "art": "art/giltia.png"
+    }
+  ],
+  "passwords": {
+    "fan-cards:mike-lucco-kraken:1": {
+      "starchips": 750
+    },
+    "fan-cards:joao-servo:1": {
+      "starchips": 920
+    },
+    "fan-cards:azura:1": {
+      "starchips": 900
+    },
+    "fan-cards:morgana:1": {
+      "starchips": 960
+    },
+    "fan-cards:giltia:1": {
+      "starchips": 680
+    }
+  }
+}

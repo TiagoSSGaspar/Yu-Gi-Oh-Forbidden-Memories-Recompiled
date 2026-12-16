@@ -1,0 +1,52 @@
+# Fan cards
+
+A data-only mod that adds five cards made by fans of the game ("carta de
+fã"), as Normal Monsters, each with its own picture and its own text.
+
+The mod is **off by default**. Turn it on in Game > Mods. The cards are made
+when the game starts, so they appear after a restart.
+
+| Card | Type | ATK / DEF | Password | Price |
+|---|---|---|---|---|
+| Mike Lucco Kraken | Spellcaster | 2500 / 1200 | 24122601 | 750 |
+| João Servo do Deus de Israel | Warrior | 3050 / 2000 | 24122602 | 920 |
+| Azura o Devorador de Tempestades | Dragon | 3000 / 2500 | 24122603 | 900 |
+| Morgana, Feiticeira das Águas Profundas | Spellcaster | 700 / 3200 | 24122604 | 960 |
+| Giltia o Cavaleiro das Chamas | Warrior | 2250 / 1800 | 24122605 | 680 |
+
+The passwords are made up (they are not any official card's) and are free on
+the disc and in every shipped mod. Prices are in starchips, on the Password
+screen.
+
+## No effects, no 3D model
+
+The cards have no effects: they are Normal Monsters, and the text of a card
+that describes an effect is only text. Each card is a *copy* of a magic card
+of the disc, its *base*, and a copy of a magic card fights without a 3D model.
+The picture is the fan's own, cropped to the card's picture box.
+
+A card is won from the duelists who drop its base, in the base's place, and
+dealt to the opponents whose deck has the base, in its place. Each base was
+chosen for a theme and for who holds it:
+
+- Mike Lucco Kraken, base Eternal Draught: a sea card. Deck of Isis and Ocean
+  Mage; dropped by Shadi, Isis, Ocean Mage and Nitemare.
+- João Servo, base Dian Keto the Cure Master: a rare card. Deck of Heishin,
+  High Mage Martis, Seto (2nd) and DarkNite; dropped, rarely, by Mountain
+  Mage, Nitemare and Heishin.
+- Azura, base Ookazi: deck of Seto and Mage Soldier, a few times in 2048;
+  dropped only by the mages (duelist ids 21, 23, 27 and 28).
+- Morgana, base Stain Storm: deck of Labyrinth Mage; dropped by Bandit Keith
+  and Guardian Sebek.
+- Giltia, base Warrior Elimination: deck of Meadow Mage; dropped by Yami
+  Bakura, Kaiba, Secmeton, Kepura and Seto (2nd and 3rd).
+
+## Long texts
+
+The fans' texts keep their full length, effects included. A text longer than
+the card view's eight lines is shown a page at a time: L1 and R1 turn the
+pages, with the page number at the foot.
+
+The texts are in Portuguese. The effects and 3D models may come in another mod
+that adds them to these same cards (`fan-cards:<id>:1`, for example
+`fan-cards:azura:1`).
