@@ -274,7 +274,10 @@ static void monster(MemoriesModEvent *e)
         e->a <= 0 || S.grave_count >= SPELLS_GRAVE_MAX || Hats_IsDecoy(e->a))
         return;
     deck = deck_of(&gDuel_aCardRecords[r]);
-    if (deck == 0xFF) return;
+    /* Only a monster its deck card holds (every way a monster comes to a
+     * zone writes the two alike): revived, the card is written onto that
+     * deck card, whose picture would otherwise be another card's. */
+    if (deck == 0xFF || gDuel_aDeckCardRecords[deck].id != e->a) return;
     S.grave_card[S.grave_count] = (s16)e->a;
     S.grave_deck[S.grave_count] = (u8)deck;
     S.grave_owner[S.grave_count] = (u8)owner_of(r);

@@ -246,6 +246,21 @@ int main(void)
     hand[4] = REBORN;
     assert(Spells_Cpu() && gDuel_aCardRecords[21].card_id == 260 && gDuel_aCardRecords[21].data == deck_card(46));
 
+    /* A monster its record's deck card does not hold is in no graveyard:
+     * Monster Reborn writes the card onto that deck card, whose picture is
+     * another card's. */
+    {
+        int before = S.grave_count;
+        MemoriesModEvent e = {MEMORIES_EVENT_MONSTER, MEMORIES_AFTER, 212, 24, MEMORIES_MONSTER_DESTROYED, 0, 0};
+        put(24, 212, 47, 0);
+        deck_card(47)->id = 221;
+        on_monster(&e);
+        assert(S.grave_count == before);
+        deck_card(47)->id = 212;
+        on_monster(&e);
+        assert(S.grave_count == before + 1 && S.grave_card[before] == 212 && S.grave_deck[before] == 47);
+    }
+
     /* A new duel. A turn's start never empties the graveyard: the first of
      * a duel is the second side's, the first side dealt its five and the
      * second side's turn already counted (the disc's draw counts it). */
