@@ -26,6 +26,7 @@
 #include "pc/cards/card_text_colors.h"
 #include "pc/cards/duel_ui.h"
 #include "pc/cards/type_icons.h"
+#include "pc/cards/card_pages_view.h"
 
 /* A star's second name, left out: an empty string in the names bank. */
 static const u8 no_star_name[] = {0xFF};
@@ -2737,6 +2738,7 @@ void Text_ExpandSelectedCardInfo(DuelEffectChannel *object)
     s32 star = 0;   /* the guardian star an icon stands for (stars.h) */
     s32 naming = 0; /* the card's name: its letters are the card bar's "name" (duel_ui.h) */
     s32 full_type = 0; /* kind 0's real type (cards.h), past the Dragon stats keep for it */
+    s32 describing = 0; /* the card's text: a page of it when it is long (card_pages_view.h) */
 #endif
 
     text.index = object->stream_index;
@@ -2782,6 +2784,7 @@ void Text_ExpandSelectedCardInfo(DuelEffectChannel *object)
     case 0:
             if (op & 0x40) {
 #ifdef MEMORIES_PC
+                describing = 1;
                 CardTextColors_Apply(object, CARD_TEXT_COLOR_DESCRIPTION, 0);
 #endif
 #ifdef MEMORIES_PC
@@ -2890,6 +2893,9 @@ void Text_ExpandSelectedCardInfo(DuelEffectChannel *object)
 #ifdef MEMORIES_PC
         text.string = (u8 *)Text_Resolve(id, text.string);   /* a translation's (text.h) */
     store:
+        if (describing) {
+            text.string = (u8 *)CardPages_Current(text.string, gDuel_wSelectedCardID);   /* its page */
+        }
 #endif
         object->streams[object->stream_index] = text.string;
 #ifdef MEMORIES_PC

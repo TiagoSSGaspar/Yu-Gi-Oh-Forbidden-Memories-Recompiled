@@ -511,9 +511,9 @@ static unsigned char *encode_name(const char *mod, const char *pattern, int n, i
 }
 
 /* Card text, wrapped as the retail texts are: lines of twenty letters at
- * most, broken at spaces (0xFE between them); "\n" breaks where it stands. */
+ * most, broken at spaces (0xFE between them); "\n" breaks where it stands.
+ * A text past the view's eight lines is shown a page at a time (card_pages.h). */
 #define TEXT_LINE_LETTERS 20
-#define TEXT_LINES 8
 
 /* A code in card text, spelled as the FM Editor and the text listing show
  * it: "{f8 0B NN}" an icon (two letters wide: the card view draws it 16
@@ -541,13 +541,13 @@ static unsigned char *encode_description(const char *mod, const char *text, int 
     size_t length = strlen(text), n = 0;
     unsigned char *glyphs = Memories_LowAlloc(length * 2 + 2);
     const char *word = text;
-    int column = 0, lines = 1, warned = 0;
+    int column = 0, warned = 0;
     if (!glyphs) return NULL;
     while (*word) {
         const char *end = word;
         int letters;
         if (*word == '\n') {
-            glyphs[n++] = 0xFE; lines++; column = 0; word++;
+            glyphs[n++] = 0xFE; column = 0; word++;
             continue;
         }
         if (*word == ' ') { word++; continue; }
@@ -560,7 +560,7 @@ static unsigned char *encode_description(const char *mod, const char *text, int 
             else letters += ((unsigned char)*end++ & 0xC0) != 0x80;
         }
         if (column && column + 1 + letters > TEXT_LINE_LETTERS) {
-            glyphs[n++] = 0xFE; lines++; column = 0;
+            glyphs[n++] = 0xFE; column = 0;
         } else if (column) {
             glyphs[n++] = 0; column++;   /* glyph 0 is the space */
         }
@@ -589,7 +589,6 @@ static unsigned char *encode_description(const char *mod, const char *text, int 
         }
     }
     glyphs[n] = 0xFF;
-    if (lines > TEXT_LINES) Mods_Note(mod, "card %d: its text runs to %d lines; the card view shows %d", id, lines, TEXT_LINES);
     return glyphs;
 }
 
