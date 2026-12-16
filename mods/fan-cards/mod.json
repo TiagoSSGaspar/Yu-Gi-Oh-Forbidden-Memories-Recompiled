@@ -67,7 +67,7 @@
     {
       "id": "morgana",
       "copy": "Stain Storm",
-      "name": "Morgana, Feiticeira das Águas Profundas",
+      "name": "Morgana, Feiticeira das Águas",
       "description": "Morgana possuí três habilidades:\nA. Com custo de 1000 pontos de vida seu ataque vai para 1700 e sua defesa para 4800 entrando em posição de defesa automaticamente (não pode ser anulada).\nB. Com custo de 1000, a cada rodada que ela fica em campo aumenta o atk e def dos aliados em 100.\nC. diminuindo seu atk e def pela metade, transforma todo o campo em oceano aumentando o atk e def dos monstros tipo água e/ou elétricos em 300 e +100 a cada rodada (reduz em 200 de vida do jogador a cada rodada extra que esse efeito estiver em campo).",
       "type": "Spellcaster",
       "attribute": "Water",

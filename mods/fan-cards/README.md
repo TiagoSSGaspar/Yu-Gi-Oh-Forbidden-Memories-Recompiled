@@ -11,7 +11,7 @@ when the game starts, so they appear after a restart.
 | Mike Lucco Kraken | Spellcaster | 2500 / 1200 | 24122601 | 750 |
 | João Servo do Deus de Israel | Warrior | 3050 / 2000 | 24122602 | 920 |
 | Azura o Devorador de Tempestades | Dragon | 3000 / 2500 | 24122603 | 900 |
-| Morgana, Feiticeira das Águas Profundas | Spellcaster | 700 / 3200 | 24122604 | 960 |
+| Morgana, Feiticeira das Águas | Spellcaster | 700 / 3200 | 24122604 | 960 |
 | Giltia o Cavaleiro das Chamas | Warrior | 2250 / 1800 | 24122605 | 680 |
 
 The passwords are made up (they are not any official card's) and are free on
