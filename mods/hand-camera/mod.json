@@ -3,7 +3,7 @@
     "name": "Hand camera",
     "version": "1.1",
     "author": "DecompRecomp",
-    "description": "Turns and zooms the duel camera with the shoulder buttons while the hand is up, where the console left them unused.",
+    "description": "Turns and zooms the duel camera with the shoulder buttons while the hand is up, where the console left them unused. Leaves L1 and R1 to the card viewer while a long card text is open.",
     "library": "hand-camera",
     "enabled": false,
     "legacy_setting": "hand_camera",

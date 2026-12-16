@@ -16,8 +16,10 @@ of these cards, so wherever the game goes to the disc, or to a table laid out
 by the disc, it asks for the base instead, and lays the card's own art and
 text over what comes back.
 
-The release ships no card mod; the checks below were made with test mods
-(a thousand made-up names, and a card with its own picture).
+The release ships three mods with a `cards` table: `card-game-colors` (frames
+only), and `anime-normal-monsters` and `fan-cards`, which add cards. The checks
+below were made with test mods (a thousand made-up names, and a card with its
+own picture).
 
 ## The manifest
 
@@ -235,8 +237,8 @@ the mod whose keys are used and the one whose are dropped
 
 ## Long texts, a page at a time
 
-The card view has room for eight lines, which is the most any retail text
-has. A card's text that runs past them is cut into pages of seven lines,
+The card view has room for eight lines, which is the most any US text has
+(the German retail texts run to nine). A card's text that runs past them is cut into pages of seven lines,
 and the eighth line of each page reads `L1 n/m R1`. L1 turns back a page
 and R1 turns forward, in the card viewer and
 on the Library's card page; in Trade either player's pad turns it, as
@@ -682,8 +684,9 @@ its base's place instead: when a duel's reward roll lands on the base, the
 game picks evenly among the base and every such copy. The base's family is
 won exactly as often as the base was, and without such copies the game's
 random numbers go exactly as before. `opponents` does the same for the cards
-an opponent's deck is dealt. Starter decks and passwords are the disc's, so a
-new card is never in a starter deck and has no password.
+an opponent's deck is dealt. Starter decks are the disc's, so a
+new card is never in a starter deck, and it has no password unless its entry
+gives one (`password`).
 
 `MEMORIES_DEBUG_CHEST=3` (every card, three copies, new ones included) and
 `MEMORIES_DEBUG_DECK="723-762"` (the deck, as ids and ranges) are the

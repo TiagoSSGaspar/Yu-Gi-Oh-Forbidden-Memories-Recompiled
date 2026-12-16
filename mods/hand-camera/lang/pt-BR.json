@@ -1,6 +1,6 @@
 {
     "name": "Câmera da mão",
-    "description": "Gira e aproxima a câmera do duelo com os botões L/R enquanto a mão está aberta, momento em que o console os deixava sem uso.",
+    "description": "Gira e aproxima a câmera do duelo com os botões L/R enquanto a mão está aberta, momento em que o console os deixava sem uso. Deixa L1 e R1 para o visualizador de cartas enquanto um texto longo está aberto.",
     "settings": {
         "turn_speed": {"label": "Velocidade de giro"},
         "zoom_speed": {"label": "Velocidade de zoom"},
