@@ -322,6 +322,12 @@ def main():
             [None],
         ),
         (
+            "card-pages",
+            ["tests/pc/card_pages_test.c", "src/pc/cards/card_pages.c"],
+            [],
+            [None],
+        ),
+        (
             "entry-layout",
             ["tests/pc/entry_layout_test.c", "src/pc/text/entry_layout.c"],
             [],
