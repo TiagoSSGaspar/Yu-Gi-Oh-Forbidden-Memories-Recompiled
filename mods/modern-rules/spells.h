@@ -13,6 +13,9 @@ int Spells_Install(const MemoriesModHost *host, MemoriesMod *mod, const ExtraHan
 int Spells_Refuses(int card, int side);
 /* A side's turn starts: the monsters taken by Change of Heart go back. */
 void Spells_TurnStarts(int side);
+/* A duel starts (its startup's first frame, modern_rules.c): the graveyard
+ * and the monsters lent are the last duel's, and go. */
+void Spells_DuelStarts(void);
 /* 1 while the monsters taken go back, at the hand's or the field's start. */
 int Spells_Hold(void);
 /* The CPU's hand decision: Change of Heart or Monster Reborn played. */

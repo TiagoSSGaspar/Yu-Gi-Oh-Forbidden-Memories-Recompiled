@@ -47,6 +47,8 @@ void Mirror_TurnStarts(void) {}
 int Spells_Install(const MemoriesModHost *h, MemoriesMod *m, const ExtraHandApi *a) { (void)h; (void)m; (void)a; return 1; }
 int Spells_Refuses(int card, int side) { (void)card; (void)side; return 0; }
 void Spells_TurnStarts(int side) { (void)side; }
+static int duels_started;
+void Spells_DuelStarts(void) { duels_started++; }
 int Spells_Hold(void) { return 0; }
 int Spells_Cpu(void) { return 0; }
 /* Magical Hats too (hats_test.c). */
@@ -109,6 +111,8 @@ s32 Duel_CheckEquip(s32 equip, s32 monster)
 }
 void SD_SEPlayFull(u32 id) { (void)id; sounds++; }
 void DuelScene_UpdateHandActions(void) { seen_pressed = gInput_awPadPressed[0]; }
+static int startups;
+void DuelScene_UpdateStartup(void) { startups++; }
 void DuelScene_UpdateFieldActions(void) { seen_pressed = gInput_awPadPressed[0]; }
 /* The CPU's hand decision the stand-in script makes: picks, then [6] the
  * zone (1-5 the monster zones), [8] face down. */
@@ -650,6 +654,21 @@ int main(void)
         ai_choice[0] = 13; ai_choice[6] = 2;
     }
 
-    printf("Duelist Kingdom rules: optional play, turn draws, hand limits, fusion guard on the hand, the field and the CPU, the equips' zones and equips in use, phases passed\n");
+    /* A duel's start (state 1, its first frame): what the last duel left
+     * is forgotten (spells.c), before the disc's startup runs; not on the
+     * startup's later frames, nor applied or not. */
+    gDuel_wSceneStateFlags = 1;
+    startup();
+    assert(duels_started == 1 && startups == 1);
+    gDuel_wSceneStateFlags = 1 | STATE_STARTED;
+    startup();
+    assert(duels_started == 1 && startups == 2);
+    applied_flag = 0;
+    gDuel_wSceneStateFlags = 1;
+    startup();
+    assert(duels_started == 2 && startups == 3);
+    applied_flag = 1;
+
+    printf("Duelist Kingdom rules: optional play, turn draws, hand limits, fusion guard on the hand, the field and the CPU, the equips' zones and equips in use, phases passed, a duel's start\n");
     return 0;
 }
