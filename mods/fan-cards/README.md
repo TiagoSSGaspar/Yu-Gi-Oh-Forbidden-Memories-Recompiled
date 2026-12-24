@@ -6,19 +6,21 @@ fã"), as Normal Monsters, each with its own picture and its own text.
 The mod is **off by default**. Turn it on in Game > Mods. The cards are made
 when the game starts, so they appear after a restart.
 
-| Card | Type | ATK / DEF | Password | Price |
-|---|---|---|---|---|
-| Mike Lucco Kraken | Spellcaster | 2500 / 1200 | 24122601 | 750 |
-| João Servo do Deus de Israel | Warrior | 3050 / 2000 | 24122602 | 920 |
-| Azura o Devorador de Tempestades | Dragon | 3000 / 2500 | 24122603 | 900 |
-| Morgana, Feiticeira das Águas | Spellcaster | 700 / 3200 | 24122604 | 960 |
-| Giltia o Cavaleiro das Chamas | Warrior | 2250 / 1800 | 24122605 | 680 |
-| Centelha o Sábio das Mil Línguas | Spellcaster | 2100 / 2700 | 24122606 | 810 |
-| Cavaleiro do Eclipse Abissal | Warrior | 4000 / 3500 | 24122607 | 1200 |
+| Card | Type | ATK / DEF | Price |
+|---|---|---|---|
+| Mike Lucco Kraken | Spellcaster | 2500 / 1200 | 750 |
+| João Servo do Deus de Israel | Warrior | 3050 / 2000 | 920 |
+| Azura o Devorador de Tempestades | Dragon | 3000 / 2500 | 900 |
+| Morgana, Feiticeira das Águas | Spellcaster | 700 / 3200 | 960 |
+| Giltia o Cavaleiro das Chamas | Warrior | 2250 / 1800 | 680 |
+| Centelha o Sábio das Mil Línguas | Spellcaster | 2100 / 2700 | 810 |
+| Cavaleiro do Eclipse Abissal | Warrior | 4000 / 3500 | 1200 |
 
-The passwords are made up (they are not any official card's) and are free on
-the disc and in every shipped mod. Prices are in starchips, on the Password
-screen.
+Each card also has a password, listed on
+[the site](https://gasparjs.com.br/en/lab/forbidden-memories/passwords) (tap
+New). The passwords are made up (they are not any official card's) and are
+free on the disc and in every shipped mod. Prices are in starchips, on the
+Password screen.
 
 ## No effects, no 3D model
 
