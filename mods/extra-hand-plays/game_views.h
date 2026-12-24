@@ -73,10 +73,10 @@ typedef struct {
 } HandCardObject;
 
 typedef char DuelCardDisplayObject_card_index_must_be_at_0x6A[
-    (u32)&((DuelCardDisplayObject *)0)->card_index == 0x6A ? 1 : -1
+    __builtin_offsetof(DuelCardDisplayObject, card_index) == 0x6A ? 1 : -1
 ];
 typedef char HandCardObject_card_index_must_be_at_0x6A[
-    (u32)&((HandCardObject *)0)->card_index == 0x6A ? 1 : -1
+    __builtin_offsetof(HandCardObject, card_index) == 0x6A ? 1 : -1
 ];
 
 #endif
