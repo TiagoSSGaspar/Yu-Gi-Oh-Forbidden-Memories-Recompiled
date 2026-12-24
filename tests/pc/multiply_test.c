@@ -78,7 +78,7 @@ void Duel_SetupFieldCardFromDeck(s32 record, s32 deck_index)
     card->card_id = deck_cards[side][deck_index].id;
     card->status.f.flags = DUEL_CARD_FLAG_OCCUPIED | DUEL_CARD_FLAG_FACE_DOWN | DUEL_CARD_FLAG_USED_THIS_TURN;
     card->stat_modifier = 300;
-    card->object = objects[record];
+    card->object = (void *)objects[record];
 }
 static int multiply_setting = 1, identity_asks;
 static void *hooked;
@@ -101,7 +101,7 @@ static void put(int r, int id, int deck)
     gDuel_aCardRecords[r].card_id = (s16)id;
     gDuel_aCardRecords[r].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     gDuel_aCardRecords[r].data = &deck_cards[side][deck];
-    gDuel_aCardRecords[r].object = objects[r];
+    gDuel_aCardRecords[r].object = (void *)objects[r];
 }
 static void empty(int r) { gDuel_aCardRecords[r].status.f.flags = 0; }
 static int defending(int r)
