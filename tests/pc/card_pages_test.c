@@ -10,11 +10,15 @@ static int failures;
  * below 0xF0), 0xFE between them, 0xFF at the end. */
 static size_t lines_text(unsigned char *out, int lines)
 {
+    char line[16];
     size_t n = 0;
+    size_t length;
     int i;
     for (i = 1; i <= lines; i++) {
         if (i > 1) out[n++] = 0xFE;
-        n += (size_t)sprintf((char *)out + n, "A%d", i);
+        length = (size_t)snprintf(line, sizeof(line), "A%d", i);
+        memcpy(out + n, line, length);
+        n += length;
     }
     out[n++] = 0xFF;
     return n;

@@ -13,6 +13,7 @@ const u8 *Cards_TypeNameText(int type) { (void)type; abort(); }
 const u8 *Cards_NameText(int id) { (void)id; abort(); }
 const u8 *Cards_RowNameText(int id) { (void)id; abort(); }
 const u8 *Cards_DescriptionText(int id) { (void)id; abort(); }
+const u8 *CardPages_Current(const u8 *text, int card) { (void)text; (void)card; abort(); }
 int Stars_CardSingle(int id) { (void)id; abort(); }
 int Stars_NoStarUsed(void) { abort(); }
 void Stars_MarkIcon(int id) { (void)id; abort(); }
