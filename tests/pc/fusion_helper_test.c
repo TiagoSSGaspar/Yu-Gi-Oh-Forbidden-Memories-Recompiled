@@ -89,7 +89,7 @@ static void deal(int count)
         objects[slot].kind_index.card_record_index = (u8)record;
         objects[slot].xy.h.x = (u16)(14 + 240 * slot / (count - 1));
         objects[slot].xy.h.y = 170;
-        pick->object = (u8 *)&objects[slot];
+        pick->object = (void *)&objects[slot];
         gDuel_aCardRecords[record].card_id = (s16)(slot + 1);
         gDuel_aCardRecords[record].attack = 1000;
         gDuel_aCardRecords[record].defense = 1000;
@@ -99,7 +99,7 @@ static void deal(int count)
 static void mark(int slot, int order)
 {
     DuelHandSlot *pick = (DuelHandSlot *)slot_at(slot);
-    pick->order_marker = (u8 *)&objects[9];
+    pick->order_marker = (void *)&objects[9];
     pick->selection_order = (u8)order;
 }
 static void draw(void)

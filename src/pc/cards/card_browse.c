@@ -46,6 +46,7 @@
 #include "stars.h"
 #include "cards.h"
 #include "build_deck_fold.h"
+#include "card_pages_view.h"
 #include "pc/platform/settings.h"
 #include "types.h"
 #include <stddef.h>
@@ -208,6 +209,8 @@ static void show(u16 id)
     DuelEffectChannel *channel = gText_aChannels;
     int i;
 
+    /* A card's text opens on its first page, even when the row is another copy of the same card. */
+    CardPages_Reset();
     DuelEffect_ReleaseResourceObjects(VIEWER_SLOT);
     if (gDuel_pCardViewerTextBox) TextBox_Destroy(gDuel_pCardViewerTextBox);
     gDuel_pCardViewerTextBox = 0;
@@ -263,7 +266,12 @@ static int step_on(int pad)
 int CardBrowse_Poll(void)
 {
     int mode = gMain_bActiveModeState & 0x1F, pad, step, at_end = 0;
+    unsigned pressed;
     size_t i;
+    /* L1 and R1 turn a long text's pages (card_pages_view.h); in Trade
+     * either player's pad, as Circle closes the viewer there. */
+    pressed = gInput_awPadPressed[0] | (mode == MAIN_MODE_TRADE ? gInput_awPadPressed[1] : 0);
+    if (CardPages_Poll(gDuel_pCardViewerTextBox, pressed)) return 1;
     for (i = 0; i < sizeof(screens) / sizeof(screens[0]); i++) {
         if (screens[i].mode != mode) continue;
         if (gInput_awPadPressed[0] & PAD_BUTTON_L3_R3_MASK) {

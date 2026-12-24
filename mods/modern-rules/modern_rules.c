@@ -118,7 +118,7 @@ extern u8 gAiScript_abFieldScript[];   /* the CPU's field script */
 ModernRulesState gModernRules_State;
 static const MemoriesModHost *host;
 static const ExtraHandApi *api;
-static void *original_hand, *original_run, *original_field;
+static void *original_hand, *original_run, *original_field, *original_startup;
 
 static int setting(const char *key, int fallback)
 {
@@ -156,10 +156,22 @@ static int turn_draws(int side, int turn, int room)
     (void)turn;
     Arrow_TurnStarts(side);
     Spells_TurnStarts(side);
-    Mirror_TurnStarts();
     if (!draw_one()) return -1;
     if (gDuel_aSideStates[side].deck_draw_cursor != 0) return 1;
     return api->version >= 4 ? OPENING_HAND + 1 : room;
+}
+
+/* State 1, the duel's start: on its first frame what the last duel left
+ * goes (spells.c's graveyard, what the CPU learnt of Mirror Force), then the
+ * startup runs as before (Extra hand plays', then the disc's). A duel
+ * resumed after its 3D battle has none. */
+static void startup(void)
+{
+    if (!(gDuel_wSceneStateFlags & STATE_STARTED)) {
+        Spells_DuelStarts();
+        Mirror_DuelStarts();
+    }
+    ((void (*)(void))original_startup)();
 }
 
 /* Up to forty cards in hand, and no limit at the end of a turn. */
@@ -564,7 +576,8 @@ int MemoriesModInit(const MemoriesModHost *from, MemoriesMod *mod)
     if (api->version >= 2) api->set_optional_play(optional_play);
     if (api->version >= 4) api->set_hand_limits(hand_limits);
     if (api->version >= 5) api->set_phases(gx_phases);
-    return host->hook(host, (void *)DuelScene_UpdateHandActions, (void *)hand, &original_hand) &&
+    return host->hook(host, (void *)DuelScene_UpdateStartup, (void *)startup, &original_startup) &&
+        host->hook(host, (void *)DuelScene_UpdateHandActions, (void *)hand, &original_hand) &&
         host->hook(host, (void *)DuelScene_UpdateFieldActions, (void *)field, &original_field) &&
         host->hook(host, (void *)AiScript_Run, (void *)run, &original_run) &&
         Moth_Install(host, mod) && Equips_Install(host, mod) && Swamp_Install(host, mod) && Multiply_Install(host, mod) &&

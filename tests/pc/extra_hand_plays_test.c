@@ -168,7 +168,7 @@ void DuelScene_UpdateDrawPhase(void)
     for (i = 0; i < HAND_SIZE; i++)
         if (kept[i] >= 0) {
             side->hand[n] = kept[i];
-            gDuelHand_aSlots[n].object = (u8 *)&objects[n];
+            gDuelHand_aSlots[n].object = (void *)&objects[n];
             n++;
         }
     gDuel_wDisplayTransitionFlags = 2;
@@ -225,7 +225,7 @@ static u8 *setup_record(s32 index, s32 position)
     if (position & 0x80) position = (position & 0x7F) + DECK_SIZE;
     assert(position >= 0 && position < 2 * DECK_SIZE);
     deck[position].deck_index = (s8)position;
-    gDuel_aCardRecords[record].data = (u8 *)&deck[position];
+    gDuel_aCardRecords[record].data = (void *)&deck[position];
     gDuel_aCardRecords[record].card_id = deck[position].id;
     gDuel_aCardRecords[record].status.f.flags = DUEL_CARD_FLAG_OCCUPIED;
     return (u8 *)&gDuel_aCardRecords[record];
@@ -817,7 +817,7 @@ int main(void)
     gDuel_aSideStates[0].deck_draw_cursor = 10;
     to_hand();
     assert(gDuel_aSideStates[0].deck_draw_cursor == 11 && Ehp_Count(0) == 6 && Ehp_Extras(0) == 1);
-    assert(S.xhand[0][0] == 10 && Ehp_Record(0, 5) == 15 && gDuel_aCardRecords[15].data == (u8 *)&deck[10]);
+    assert(S.xhand[0][0] == 10 && Ehp_Record(0, 5) == 15 && gDuel_aCardRecords[15].data == (void *)&deck[10]);
     assert(S.layout == 6 && S.xslot[0].object && provided->hand_slots() == 6 && provided->hand_card(5) == 110);
     assert(helper_hand(4) == &gDuelHand_aSlots[4] && helper_hand(5) == &S.xslot[0] && !helper_hand(6));
     assert(Ehp_Record(1, 7) == 2);                       /* the second side borrows the first's */
@@ -847,9 +847,9 @@ int main(void)
      * to give the first side's card back; anything else passes as is. */
     gDuel_bActiveSide = 0;
     setup(15, 7);
-    assert(setup_seen == 7 - DECK_SIZE && gDuel_aCardRecords[15].data == (u8 *)&deck[7]);
+    assert(setup_seen == 7 - DECK_SIZE && gDuel_aCardRecords[15].data == (void *)&deck[7]);
     setup(0x80 | 4, 9);
-    assert(setup_seen == 9 - DECK_SIZE && gDuel_aCardRecords[19].data == (u8 *)&deck[9]);
+    assert(setup_seen == 9 - DECK_SIZE && gDuel_aCardRecords[19].data == (void *)&deck[9]);
     setup(15, 45);
     assert(setup_seen == 45);
     setup(5, 7);
@@ -858,9 +858,9 @@ int main(void)
     assert(setup_seen == 7);                             /* a field record of the second side */
     gDuel_bActiveSide = 1;
     setup(15, 7);
-    assert(setup_seen == 7 && gDuel_aCardRecords[15].data == (u8 *)&deck[47]);
+    assert(setup_seen == 7 && gDuel_aCardRecords[15].data == (void *)&deck[47]);
     setup(2, 45);
-    assert(setup_seen == 45 && gDuel_aCardRecords[2].data == (u8 *)&deck[45]);
+    assert(setup_seen == 45 && gDuel_aCardRecords[2].data == (void *)&deck[45]);
 
     /* The CPU's snapshot: the cards past the fifth right after the hand,
      * numbered like deck cards, the deck and its terminator moved down. */
@@ -929,7 +929,7 @@ int main(void)
         turn_switch();
         assert(switches == 0 && S.discard && S.discard_left == 2 && S.layout == 8);
         assert(gDuel_wDisplayTransitionFlags == 2 && gDuel_pActiveSelectionRecord == (DuelSelectionRecord *)record && record->hand == gDuelHand_aSlots);
-        assert(gDuelHand_aSlots[4].object && S.xslot[2].object && gDuel_aCardRecords[17].data == (u8 *)&deck[7]);
+        assert(gDuelHand_aSlots[4].object && S.xslot[2].object && gDuel_aCardRecords[17].data == (void *)&deck[7]);
         turn_switch();                                   /* the panel still sliding in */
         assert(switches == 0 && !record->cursor_object);
         gDuel_wDisplayTransitionFlags = 0;

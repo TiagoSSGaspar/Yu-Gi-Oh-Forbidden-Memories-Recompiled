@@ -2635,7 +2635,9 @@ On by default (`mod.hand-camera=0` in `settings.txt` in the user directory
 turns it off; older files' `hand_camera=0` is still read). While
 the hand is up (duel scene state 4, the human's hand actions), where the
 console ignores the shoulder buttons, L1 and R1 turn the camera around the
-mat and L3 and R3 (T and Y, or the stick clicks) zoom it in and out; L2 and
+mat and L3 and R3 (T and Y, or the stick clicks) zoom it in and out; while
+the card viewer shows a long text, L1 and R1 turn its pages instead and the camera
+leaves them alone; L2 and
 R2 stay the game's own top-down look at the opponent's field: `mods/hand-camera/hand_camera.c` moves the
 view state's own heading and distance (`D_800F2848.angle`, 20 units of a
 0x1000 turn a frame; `field_00`, 6 units a frame between 200 and 1400, the

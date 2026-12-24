@@ -12,6 +12,7 @@
 #ifdef MEMORIES_PC
 #include "pc/cards/cards.h"
 #include "pc/cards/stars.h"
+#include "pc/cards/card_pages_view.h"
 #endif
 
 /* Zero-initialized storage this unit owns at 0x8009B258-0x8009B260, defined in
@@ -1293,6 +1294,13 @@ void Library_UpdateCardView(LibraryState *state)
         if ((gInput_awPadPressed[0] & PAD_BUTTON_L3_R3_MASK) && state->motion.card_view_slide_phase == 0 &&
             state->motion.model_load_phase == 0 &&
             Library_ShowVariant(state, (gInput_awPadPressed[0] & PAD_BUTTON_R3) ? 1 : -1)) {
+            return;
+        }
+#endif
+#ifdef MEMORIES_PC
+        /* L1 and R1 turn a long text's pages (card_pages_view.h). */
+        if ((gInput_awPadPressed[0] & PAD_BUTTON_L1_R1_MASK) && state->motion.card_view_slide_phase == 0 &&
+            state->motion.model_load_phase == 0 && CardPages_Poll(&gText_aChannels[0], gInput_awPadPressed[0])) {
             return;
         }
 #endif

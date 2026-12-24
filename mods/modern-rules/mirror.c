@@ -116,14 +116,11 @@ int Mirror_Hold(void)
     return 0;
 }
 
-void Mirror_TurnStarts(void)
+void Mirror_DuelStarts(void)
 {
     /* A new duel: nothing learnt yet. */
-    if (!gDuel_aSideStates[0].rank.turns_taken && !gDuel_aSideStates[1].rank.turns_taken && !gDuel_aSideStates[0].deck_draw_cursor &&
-        !gDuel_aSideStates[1].deck_draw_cursor) {
-        M.burned[0] = M.burned[1] = 0;
-        M.wary_turn[0] = M.wary_turn[1] = 0;
-    }
+    M.burned[0] = M.burned[1] = 0;
+    M.wary_turn[0] = M.wary_turn[1] = 0;
 }
 
 int Mirror_Install(const MemoriesModHost *from)

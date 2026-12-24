@@ -7,6 +7,10 @@
             "description": "Modelos 3D mostra cada monstro de pé sobre a carta como o seu modelo de batalha. Arte da carta mostra em vez disso um recorte ampliado da arte da própria carta, com um brilho opcional. Monstros nas cartas de ataque só funciona em Modelos 3D.",
             "choices": ["Modelos 3D", "Arte da carta"]
         },
+        "art_fallback": {
+            "label": "Arte da carta no monstro sem modelo (Modelos 3D)",
+            "description": "Um monstro com a face para cima sem modelo 3D fica de pé como o recorte ampliado da arte da carta, como no estilo Arte da carta (com o brilho também), enquanto os outros continuam com seus modelos: uma carta que um mod adicionou sem modelo (uma cópia de uma carta mágica, por exemplo), ou uma cujo modelo não pode ser lido ou desenhado. Só no campo visto de lado, onde Arte da carta desenha; as cartas de ataque e os ataques mostram essa carta como sempre. Desligado: nada fica de pé sobre a carta. Só no estilo Modelos 3D."
+        },
         "scale": {"label": "Escala do modelo (Modelos 3D)", "description": "4096 é a escala original do modelo."},
         "pixels": {"label": "Altura desejada", "description": "Altura do modelo em pixels do jogo."},
         "lift": {"label": "Elevação vertical"},
@@ -59,7 +63,7 @@
         },
         "glow": {
             "label": "Brilho difuso (Arte da carta)",
-            "description": "Um brilho suave e pulsante, somado à imagem, que se espalha para fora de cada recorte. Só no estilo Arte da carta."
+            "description": "Um brilho suave e pulsante, somado à imagem, que se espalha para fora de cada recorte: os do estilo Arte da carta e, em Modelos 3D, o de um monstro sem modelo (Arte da carta no monstro sem modelo)."
         },
         "glow_r": {"label": "Cor do brilho: vermelho (Arte da carta)"},
         "glow_g": {"label": "Cor do brilho: verde (Arte da carta)"},

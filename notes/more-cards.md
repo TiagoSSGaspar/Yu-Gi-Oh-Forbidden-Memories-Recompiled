@@ -16,8 +16,10 @@ of these cards, so wherever the game goes to the disc, or to a table laid out
 by the disc, it asks for the base instead, and lays the card's own art and
 text over what comes back.
 
-The release ships no card mod; the checks below were made with test mods
-(a thousand made-up names, and a card with its own picture).
+The release ships three mods with a `cards` table: `card-game-colors` (frames
+only), and `anime-normal-monsters` and `fan-cards`, which add cards. The checks
+below were made with test mods (a thousand made-up names, and a card with its
+own picture).
 
 ## The manifest
 
@@ -43,10 +45,10 @@ The release ships no card mod; the checks below were made with test mods
 | `count` | how many cards this entry adds (default 1) |
 | `count_setting` | read `count` from one of the mod's settings instead, so `MEMORIES_MOD_<ID>_COUNT=5000` or `mod.<id>.count=5000` in the settings file changes it without editing the manifest |
 | `name` | the cards' own name; `{n}` is the card's number within the entry and `{id}` its card id. Without one a card has its base's name. Letters, digits, spaces and ``!"#$%&'()*+,-./:<>?`` are what the game's font has; accented letters and others the port adds ([translations](translation.md)) work too |
-| `description` | the card's own text (UTF-8: accented letters work, [translations](translation.md)), wrapped as the retail texts are (lines of up to twenty letters, broken at spaces; `\n` breaks a line where it stands). The codes the FM Editor shows work too: `{f8 0B NN}` an icon (two letters wide), `{f8 0A NN}` a color ([the tables](#card-text-codes)), `{g X}` a glyph by number. Eight lines is the most any retail text has. Without one a card has its base's text |
+| `description` | the card's own text (UTF-8: accented letters work, [translations](translation.md)), wrapped as the retail texts are (lines of up to twenty letters, broken at spaces; `\n` breaks a line where it stands). The codes the FM Editor shows work too: `{f8 0B NN}` an icon (two letters wide), `{f8 0A NN}` a color ([the tables](#card-text-codes)), `{g X}` a glyph by number. The card view shows eight lines; a longer text is shown seven lines at a time, with `L1 n/m R1` on the eighth ([Long texts](#long-texts-a-page-at-a-time)). Without one a card has its base's text |
 | `art` | a PNG in the mod (a path relative to its directory): the card's picture and, made from the same image, the small one the hand and field show. Any size: the middle of it at the card's shape is taken and scaled to 102x96 and 40x32, and its colors reduced to the 255 and 63 each has. An image bigger than that is also drawn at its own resolution when View > Console resolution is set above 1x (Internal 2x, 4x), as a texture pack's image is ([HD pictures](#hd-pictures)), so 408x384 (4x) or 816x768 (8x) looks best |
 | `thumbnail` | a PNG for the small picture alone, when the scaled-down `art` does not read well at 40x32; bigger than 40x32, it is drawn at its own resolution too |
-| `field_art` | a PNG (same sizing rule as `art`) for the 3D Monsters mod's Card art style cutout alone, on top of the card on the duel field: never patched into the card's own record, so the Library, hand, trade screen and detail panel keep showing `art` (or the base's own picture) untouched. Without one the cutout shows the same picture everything else does |
+| `field_art` | a PNG (same sizing rule as `art`) for the 3D Monsters mod's card art cutout alone (its Card art style's, and in its 3D models style that of a monster without a model), on top of the card on the duel field: never patched into the card's own record, so the Library, hand, trade screen and detail panel keep showing `art` (or the base's own picture) untouched. Without one the cutout shows the same picture everything else does |
 | `art_transparent` | `true`: a part of the `art` PNG that is mostly transparent (under half alpha) stays see-through, so what is behind the picture (a frame style's frame) shows there, in the `thumbnail` too; the default `false` draws the picture over black. Needs a `card_layout` frame style to show anything behind it |
 | `title` | a PNG for the name plate at the top of the card's picture (96x14; dark ink on white, or on a transparent background). Without one, a card with its own name gets a plate with that name set in Times at the retail plates' size (Times New Roman on Windows, fontconfig's match for `Times` elsewhere, Liberation Serif on most Linux systems), or a blank plate when there is none |
 | `attack`, `defense` | 0 to 5110, in tens, as the game stores them |
@@ -232,6 +234,28 @@ earlier one's place whether it gives them or not: left out, the card's own
 come back. Notes add up ([below](#notes-on-a-card)). The Mods window names
 the mod whose keys are used and the one whose are dropped
 ([When mods overlap](modding.md#when-mods-overlap)).
+
+## Long texts, a page at a time
+
+The card view has room for eight lines, which is the most any US text has
+(the German retail texts run to nine). A card's text that runs past them is cut into pages of seven lines,
+and the eighth line of each page reads `L1 n/m R1`. L1 turns back a page
+and R1 turns forward, in the card viewer and
+on the Library's card page; in Trade either player's pad turns it, as
+Circle closes the viewer there. A page turn plays the Free Duel grid's sound (6); a press at either end
+plays its "no page there" sound (9). Another card, or the view
+closing, puts the text back on its first page.
+
+A text of eight lines or fewer is shown whole, as before. Two kinds of text
+never page: the German texts that close the view themselves
+(`CARD_VIEW_CLOSE`), and a text with a code the pager does not step over.
+
+The cutting is `card_pages.c`, which `card_pages_view.c` turns into the page
+on view and the L1/R1 poll; the description op 0x40 in
+`Text_ExpandSelectedCardInfo` stores that page where the box reads it. The
+page number is a game unit's state (`zzzz_card_pages.c`), so save states
+carry it. The Hand camera mod leaves L1 and R1 alone while the viewer is
+open over the hand ([modding.md](modding.md)).
 
 ## Frame color
 
@@ -660,8 +684,9 @@ its base's place instead: when a duel's reward roll lands on the base, the
 game picks evenly among the base and every such copy. The base's family is
 won exactly as often as the base was, and without such copies the game's
 random numbers go exactly as before. `opponents` does the same for the cards
-an opponent's deck is dealt. Starter decks and passwords are the disc's, so a
-new card is never in a starter deck and has no password.
+an opponent's deck is dealt. Starter decks are the disc's, so a
+new card is never in a starter deck, and it has no password unless its entry
+gives one (`password`).
 
 `MEMORIES_DEBUG_CHEST=3` (every card, three copies, new ones included) and
 `MEMORIES_DEBUG_DECK="723-762"` (the deck, as ids and ranges) are the

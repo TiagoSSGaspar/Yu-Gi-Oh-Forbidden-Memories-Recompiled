@@ -65,7 +65,7 @@ static void put(int side, int col, int id, int deck, int face_down)
     decks[deck].deck_index = (u8)deck;
     card->data = &decks[deck];
     objects[MONSTER_RECORD(side, col)].color = DUEL_DISPLAY_COLOR_NORMAL;
-    card->object = &objects[MONSTER_RECORD(side, col)];
+    card->object = (void *)&objects[MONSTER_RECORD(side, col)];
 }
 static void swords(int side)
 {

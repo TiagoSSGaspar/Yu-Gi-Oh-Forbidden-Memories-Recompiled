@@ -223,14 +223,19 @@ void Spells_TurnStarts(int side)
 {
     (void)side;
     if (S.lent_count) S.lent_due = 1;
-    /* A new duel: nothing in the graveyard, nothing lent. */
-    if (!gDuel_aSideStates[0].rank.turns_taken && !gDuel_aSideStates[1].rank.turns_taken &&
-        !gDuel_aSideStates[0].deck_draw_cursor && !gDuel_aSideStates[1].deck_draw_cursor) {
-        S.grave_count = 0;
-        S.lent_count = 0;
-        S.lent_due = 0;
-        S.picking = 0;
-    }
+}
+
+/* A new duel: nothing in the graveyard, nothing lent. A turn's start cannot
+ * tell: the first of a duel is the second side's, the first side already
+ * dealt its five and the second side's turn already counted, so a graveyard
+ * kept from the last duel would give Monster Reborn a monster of it, written
+ * onto the deck card that is another card in this one. */
+void Spells_DuelStarts(void)
+{
+    S.grave_count = 0;
+    S.lent_count = 0;
+    S.lent_due = 0;
+    S.picking = 0;
 }
 
 int Spells_Hold(void)
@@ -269,7 +274,10 @@ static void monster(MemoriesModEvent *e)
         e->a <= 0 || S.grave_count >= SPELLS_GRAVE_MAX || Hats_IsDecoy(e->a))
         return;
     deck = deck_of(&gDuel_aCardRecords[r]);
-    if (deck == 0xFF) return;
+    /* Only a monster its deck card holds (every way a monster comes to a
+     * zone writes the two alike): revived, the card is written onto that
+     * deck card, whose picture would otherwise be another card's. */
+    if (deck == 0xFF || gDuel_aDeckCardRecords[deck].id != e->a) return;
     S.grave_card[S.grave_count] = (s16)e->a;
     S.grave_deck[S.grave_count] = (u8)deck;
     S.grave_owner[S.grave_count] = (u8)owner_of(r);

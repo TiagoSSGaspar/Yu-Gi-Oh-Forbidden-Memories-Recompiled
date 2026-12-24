@@ -245,10 +245,42 @@ int main(void)
     gDuel_aCardRecords[19].status.f.flags = 0;
     hand[4] = REBORN;
     assert(Spells_Cpu() && gDuel_aCardRecords[21].card_id == 260 && gDuel_aCardRecords[21].data == deck_card(46));
-    /* A new duel: the graveyard is empty. */
+
+    /* A monster its record's deck card does not hold is in no graveyard:
+     * Monster Reborn writes the card onto that deck card, whose picture is
+     * another card's. */
+    {
+        int before = S.grave_count;
+        MemoriesModEvent e = {MEMORIES_EVENT_MONSTER, MEMORIES_AFTER, 212, 24, MEMORIES_MONSTER_DESTROYED, 0, 0};
+        put(24, 212, 47, 0);
+        deck_card(47)->id = 221;
+        on_monster(&e);
+        assert(S.grave_count == before);
+        deck_card(47)->id = 212;
+        on_monster(&e);
+        assert(S.grave_count == before + 1 && S.grave_card[before] == 212 && S.grave_deck[before] == 47);
+    }
+
+    /* A new duel. A turn's start never empties the graveyard: the first of
+     * a duel is the second side's, the first side dealt its five and the
+     * second side's turn already counted (the disc's draw counts it). */
+    put(24, 212, 47, 0);
+    destroyed(24);
     memset(gDuel_aSideStates, 0, sizeof gDuel_aSideStates);
-    Spells_TurnStarts(0);
-    assert(!S.grave_count && !S.lent_count);
+    gDuel_aSideStates[0].deck_draw_cursor = 5;
+    gDuel_aSideStates[1].rank.turns_taken = 1;
+    S.lent_count = 1;
+    Spells_TurnStarts(1);
+    assert(S.grave_count && S.lent_count && S.lent_due);
+    /* The duel's start (modern_rules.c, the startup) empties it, and
+     * forgets what was lent and picked: on the first turn Monster Reborn
+     * has nothing to revive, so it is refused. */
+    S.picking = 1;
+    Spells_DuelStarts();
+    assert(!S.grave_count && !S.lent_count && !S.lent_due && !S.picking);
+    gDuel_bActiveSide = 0;
+    memset(gDuel_aCardRecords, 0, sizeof gDuel_aCardRecords);
+    assert(Spells_Refuses(REBORN, 0));
     /* Off: the cards do nothing and are not refused. */
     settings_on = 0;
     assert(!Spells_Refuses(HEART, 0) && !Spells_Refuses(REBORN, 0) && !Spells_Cpu());

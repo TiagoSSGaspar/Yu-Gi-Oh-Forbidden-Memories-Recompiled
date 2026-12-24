@@ -1,7 +1,7 @@
 {
     "id": "3d-monsters",
     "name": "3D Monsters",
-    "version": "1.0",
+    "version": "1.1",
     "author": "DecompRecomp",
     "description": "Face-up monsters stand on their cards, either as the models the battle presentation uses (animating on the spot, and able to stand on the big cards facing each other when one attacks another -- the console had neither the RAM nor the VRAM for it), or, at no model-loading or VRAM cost at all, as an enlarged cutout of their own card art, always facing the camera.",
     "library": "3d-monsters",
@@ -15,6 +15,13 @@
             "default": 0,
             "choices": ["3D models", "Card art"],
             "description": "3D models shows each monster standing on its card as its battle model. Card art shows an enlarged cutout of the card's own art instead, with an optional glow. Monsters on attack cards works in 3D models only."
+        },
+        {
+            "key": "art_fallback",
+            "label": "Card art for a monster without a model (3D models)",
+            "type": "bool",
+            "default": 1,
+            "description": "A face-up monster with no 3D model stands as the enlarged cutout of its card art, as in the Card art style (its glow too), while the others keep their models: a card a mod added without a model (a copy of a magic card, say), or one whose model cannot be read or drawn. Only on the field seen across, where Card art draws; the attack cards and the attacks show such a card as ever. Off: nothing stands on its card. Only in the 3D models style."
         },
         {
             "key": "scale",
@@ -163,7 +170,7 @@
             "label": "Glowing diffusion (Card art)",
             "type": "bool",
             "default": 1,
-            "description": "A soft, pulsing, additively-blended glow diffusing outward from each cutout. Only in the Card art style."
+            "description": "A soft, pulsing, additively-blended glow diffusing outward from each cutout: the Card art style's, and in 3D models the one a monster without a model stands as (Card art for a monster without a model)."
         },
         {
             "key": "glow_r",

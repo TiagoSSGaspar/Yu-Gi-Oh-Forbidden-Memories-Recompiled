@@ -172,7 +172,8 @@ def describe(lay: card_text.Layout) -> list:
            f"{card_text.SHOWN_ROWS}th row is drawn over the frame (the brown row), and the rows past it "
            "(dimmed, grey) are never shown."]
     if lay.rows > card_text.SHOWN_ROWS:
-        out.append(f"{lay.hidden} row{'s' if lay.hidden != 1 else ''} of this text will not show in the game.")
+        out.append("The text is longer than the card view: the game shows it a page at a time, L1 and R1 turning "
+                   "the pages (the rows past the ninth are on the next pages).")
     elif lay.rows == card_text.SHOWN_ROWS:
         out.append("The last row is over the frame.")
     if lay.cut_rows:
