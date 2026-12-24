@@ -1,9 +1,9 @@
 {
   "id": "fan-cards",
   "name": "Fan Cards",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "author": "DecompRecomp",
-  "description": "Six cards made by fans of the game (fan cards), as Normal Monsters, with no effects and no 3D model. Each keeps its fan's own text, effects included, shown a page at a time (L1/R1). Won from duelists in place of a magic card, dealt to opponents' decks in its place, and sold on the Password screen.",
+  "description": "Seven cards made by fans of the game (fan cards), as Normal Monsters, with no effects and no 3D model. Each keeps its fan's own text, effects included, shown a page at a time (L1/R1). Won from duelists in place of a magic card, dealt to opponents' decks in its place, and sold on the Password screen.",
   "enabled": false,
   "min_api": 37,
   "cards": [
@@ -120,6 +120,25 @@
       "drops": true,
       "opponents": true,
       "art": "art/centelha.png"
+    },
+    {
+      "id": "cavaleiro-eclipse",
+      "copy": "Tremendous Fire",
+      "name": "Cavaleiro do Eclipse Abissal",
+      "description": "Não pode ser Invocado por Invocação-Normal / Baixar. Deve ser Invocado por Invocação-Especial (da sua mão, do Cemitério ou do Deck) ao banir 3 monstros \"Eclipse\" ou \"Abissal\" do seu Cemitério.\nUma vez por turno (Efeito Rápido): você pode negar a ativação de uma Carta de Magia, Armadilha ou o efeito de um monstro e destruí-la. Se um monstro do oponente for destruído por este efeito, cause dano ao seu oponente igual ao ATK original desse monstro. Enquanto este card estiver no campo, nenhum jogador pode Invocar monstros por Invocação-Especial, exceto monstros \"Eclipse\".",
+      "type": "Warrior",
+      "attribute": "Dark",
+      "level": 10,
+      "stars": [
+        "Moon",
+        "Sun"
+      ],
+      "attack": 4000,
+      "defense": 3500,
+      "password": "24122607",
+      "drops": true,
+      "opponents": true,
+      "art": "art/cavaleiro-eclipse.png"
     }
   ],
   "decks": {
@@ -127,16 +146,21 @@
       "Ookazi": 0
     },
     "Heishin": {
-      "Dian Keto the Cure Master": 0
+      "Dian Keto the Cure Master": 0,
+      "Tremendous Fire": 0
     },
     "Isis": {
       "Eternal Draught": 0
+    },
+    "Jono 2nd": {
+      "Tremendous Fire": 0
     }
   },
   "drops": {
     "Heishin": {
       "tec": {
-        "Dian Keto the Cure Master": 0
+        "Dian Keto the Cure Master": 0,
+        "Tremendous Fire": 0
       }
     },
     "Shadi": {
@@ -169,6 +193,9 @@
     },
     "fan-cards:centelha:1": {
       "starchips": 810
+    },
+    "fan-cards:cavaleiro-eclipse:1": {
+      "starchips": 1200
     }
   }
 }

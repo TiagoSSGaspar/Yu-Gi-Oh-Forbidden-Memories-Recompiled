@@ -1,6 +1,6 @@
 # Fan cards
 
-A data-only mod that adds six cards made by fans of the game ("carta de
+A data-only mod that adds seven cards made by fans of the game ("carta de
 fã"), as Normal Monsters, each with its own picture and its own text.
 
 The mod is **off by default**. Turn it on in Game > Mods. The cards are made
@@ -14,6 +14,7 @@ when the game starts, so they appear after a restart.
 | Morgana, Feiticeira das Águas | Spellcaster | 700 / 3200 | 24122604 | 960 |
 | Giltia o Cavaleiro das Chamas | Warrior | 2250 / 1800 | 24122605 | 680 |
 | Centelha o Sábio das Mil Línguas | Spellcaster | 2100 / 2700 | 24122606 | 810 |
+| Cavaleiro do Eclipse Abissal | Warrior | 4000 / 3500 | 24122607 | 1200 |
 
 The passwords are made up (they are not any official card's) and are free on
 the disc and in every shipped mod. Prices are in starchips, on the Password
@@ -48,16 +49,21 @@ chosen for a theme and for who holds it:
   Bakura, Kaiba, Secmeton, Kepura and Seto (2nd and 3rd).
 - Centelha, base Breath of Light: a light card. Deck of Desert Mage; dropped
   by Nitemare.
+- Cavaleiro do Eclipse Abissal, base Tremendous Fire: the strongest, kept for
+  the last duels. Deck of DarkNite; dropped, with TEC only, by Guardian Sebek,
+  DarkNite and Nitemare, and rarely by Heishin (2nd).
 
-The four strong cards (João 3050, Azura 3000, Centelha 2700 DEF and Mike
-Lucco Kraken 2500) are kept from the opponents before Mage Soldier, the first of the late game, so a
-new game does not meet them with a starter deck. No magic card of the disc is
-held only by late opponents, so the mod takes their bases out of the pools of
-the early ones that hold them: Seto (deck, Ookazi), Heishin (deck and TEC
-drops, Dian Keto the Cure Master), Isis (deck and TEC drops, Eternal Draught;
-TEC drops, Breath of Light) and Shadi (TEC drops, Eternal Draught). While the
-mod is on, those four opponents do not deal or drop those four magic cards at
-all; the rest of their pools share the weight.
+The five strong cards (Cavaleiro do Eclipse Abissal 4000, João 3050, Azura
+3000, Centelha 2700 DEF and Mike Lucco Kraken 2500) are kept from the
+opponents before Mage Soldier, the first of the late game, so a new game does
+not meet them with a starter deck. No magic card of the disc is held only by
+late opponents, so the mod takes their bases out of the pools of the early
+ones that hold them: Seto (deck, Ookazi), Heishin (deck and TEC drops, Dian
+Keto the Cure Master and Tremendous Fire), Isis (deck and TEC drops, Eternal
+Draught; TEC drops, Breath of Light) and Shadi (TEC drops, Eternal Draught).
+Jono (2nd) does not deal Tremendous Fire either, so the 4000 ATK waits for
+DarkNite. While the mod is on, those opponents do not deal or drop those magic
+cards at all; the rest of their pools share the weight.
 
 ## Long texts
 
