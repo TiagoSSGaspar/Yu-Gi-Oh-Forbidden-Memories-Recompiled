@@ -329,6 +329,16 @@ void Mods_RefuseApplying(const char *id, const char *why);
 void Mods_SetRestart(int (*restart)(void), unsigned build);
 void Mods_Applied(void);
 int Mods_Refused(int mod); /* off for this run for lack of memory; its status says why */
+/* Code from outside the release (notes/modding.md, "Code the release did not ship"). A code mod is native code in
+ * the game's process, and the mods folder can be filled by someone else: a pack that comes with the game. Where the
+ * platform asks for it (Mods_SetCodeConsent; the Android app), a code mod that is not one of the release's own
+ * ("shipped") stays off until the player allows it, once, for the object it has now: `store` lists the objects
+ * allowed, a line each (their SHA-256 and the mod's id), and must be a file only the game writes (not the player's
+ * folder, which a pack fills too). A rebuilt or replaced object is asked about again. `sha256` is the platform's
+ * (pc/guest/sha256.h), so the tests that build mods.c alone link without it. With no store nothing is asked. */
+void Mods_SetCodeConsent(const char *store, void (*sha256)(const void *data, size_t length, uint8_t digest[32]));
+int Mods_CodeNeedsConsent(int mod);   /* 1: it has code the player has not allowed; it does not load */
+int Mods_AllowCode(int mod);          /* the player's yes, written to the store: 1, or 0 when it could not be */
 /* How many Mods_RefuseApplying went on without the mod (no restart) in this process: what
  * they added before the refusal (a mod's cards, when its fusions are refused) stays. */
 int Mods_RefusedInPlace(void);
