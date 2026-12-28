@@ -973,7 +973,7 @@ static void draw_modsdir(MenuCanvas *c, const Layout *l)
 }
 static const char *apply_label(void)
 {
-    return pending == 7 ? "Allow" : pending == 6 ? "Choose folder..." : pending == 5 ? "Remove" : pending == 4 ? "Download" : pending == 3 ? (import_plain ? "Import" : "Replace") : pending == 2 ? "Discard changes" : pending == 1 ? "Apply & restart" : "Apply changes";
+    return pending == 8 ? "Allow code" : pending == 7 ? "Allow" : pending == 6 ? "Choose folder..." : pending == 5 ? "Remove" : pending == 4 ? "Download" : pending == 3 ? (import_plain ? "Import" : "Replace") : pending == 2 ? "Discard changes" : pending == 1 ? "Apply & restart" : "Apply changes";
 }
 /* With a finger: the fields and the list, the details (side by side or the
  * page shown), and the footer: the message (or the counts) beside Close and
@@ -3157,10 +3157,59 @@ static int pictures_ready(void)
     }
     return 1;
 }
+/* Code the release did not ship (mods.h, Mods_SetCodeConsent): the mods turned on here whose code the player has
+ * not allowed yet are asked about, all in one question (pending 8), before anything is applied. */
+static int code_waits(void)
+{
+    for (int i = 0; i < Mods_Count(); i++)
+        if (wanted[i] && Mods_CodeNeedsConsent(i))
+            return 1;
+    return 0;
+}
+static int code_ask(void)
+{
+    char names[240] = "";
+    int count = 0;
+    for (int i = 0; i < Mods_Count(); i++)
+        if (wanted[i] && Mods_CodeNeedsConsent(i)) {
+            size_t used = strlen(names);
+            if (used < sizeof(names) - 1)
+                snprintf(names + used, sizeof(names) - used, "%s%s", count ? ", " : "", Mods_Name(i));
+            count++;
+        }
+    if (!count)
+        return 0;
+    if (Mods_CodeConsentHeld()) {   /* the button would be a script's to press as well */
+        put(status, sizeof(status), "%s", UI("environment.txt in the game's folder works the controls. To allow code, "
+            "delete it and open the game again."));
+        return 1;
+    }
+    pending = 8;
+    /* Short: the phone's message line holds a few lines and no more. */
+    put(status, sizeof(status), UI("%s: code from outside this release. It can read this device's files. Allow it "
+        "only if you trust its source."), names);
+    return 1;
+}
+/* The answer was yes. A mod the settings had on already (a pack's own settings) is staged as a change, so that
+ * Apply puts it in place. 0 when the answer could not be written down. */
+static int code_allow(void)
+{
+    for (int i = 0; i < Mods_Count(); i++)
+        if (wanted[i] && Mods_CodeNeedsConsent(i)) {
+            if (!Mods_AllowCode(i)) {
+                put(status, sizeof(status), UI("Could not write down that %s is allowed. Nothing was changed."),
+                    Mods_Name(i));
+                return 0;
+            }
+            if (Mods_Enabled(i) && !Mods_Active(i))
+                Mods_SetEnabled(i, 0);
+        }
+    return 1;
+}
 static void apply(void)
 {
     int restart = needs_restart(), old_ranks[MODS_MAX], *old_values[MODS_MAX] = {0}, was_on[MODS_MAX] = {0};
-    if (!changed() && !folder_restart()) {
+    if (!changed() && !folder_restart() && !code_waits()) {
         snprintf(status, sizeof(status), "%s", UI("No pending changes"));
         return;
     }
@@ -3173,6 +3222,14 @@ static void apply(void)
         pending = 0;
         return;
     }
+    if (pending == 8) {
+        if (!code_allow()) {
+            pending = 0;
+            return;
+        }
+        restart = needs_restart();
+    } else if (pending != 1 && code_ask())
+        return;
     if (restart && (import_job.running || export_job.running || prep.running)) {
         pending = 0; /* the Modpack tab's job would be cut off (pack_restart_press) */
         put(status, sizeof(status), "Wait for the modpack %s to finish, or stop it, before applying changes.",
@@ -4561,7 +4618,7 @@ int ModsWindow_Redraws(const MenuEvent *e)
 }
 int ModsWindow_RequestClose(void)
 {
-    if (pending == 3 || pending == 4 || pending == 5 || pending == 6 || pending == 7)
+    if (pending == 3 || pending == 4 || pending == 5 || pending == 6 || pending == 7 || pending == 8)
         cancel_pending();
     focus = 0;
     slider_drag = -1;

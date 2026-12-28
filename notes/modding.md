@@ -3368,6 +3368,44 @@ author, as with any plugin. A data-only mod carries no code and is safe to
 install on that ground alone. The Mods window shows every mod it found, and
 the reason beside any that failed to load.
 
+### Code the release did not ship
+
+On Android the player's folder is on the shared storage, and a pack can come
+with it already filled: mods, saves, settings. So the app does not load a
+code mod on the say-so of what it finds there
+([`mods.h`](../src/pc/mods/mods.h), `Mods_SetCodeConsent`):
+
+* A code mod that is not one of the release's own (its origin is not
+  "shipped"; those are unpacked from the APK into the app's internal folder)
+  stays off until the player allows it. It shows off in the Mods window with
+  "has code of its own that is not part of this release" beside it, whatever
+  the settings in the folder say. Turning it on and choosing Apply changes
+  asks once, naming the mods, and the button reads Allow code.
+* The answer is kept for the object the mod has now, by its SHA-256, in
+  `allowed-code-mods.txt` in the app's internal files folder, which only the
+  app writes. A rebuilt or replaced object is asked about again. A mod's
+  author rebuilding it answers once per build.
+* Data-only mods and script mods are not asked about.
+* `environment.txt` in the player's folder cannot set `MEMORIES_PROGRAM_DIR`
+  (a pack's mods would pass for the release's); the one in the internal
+  folder still can.
+* Nor can it answer for the player: while it sets `MEMORIES_SDL_SCRIPT`,
+  `MEMORIES_INPUT`, `MEMORIES_INPUT2` or `MEMORIES_CONTROL`, which work the
+  game's controls, no code can be allowed and the Mods window says to delete
+  the file (`Mods_HoldCodeConsent`). They work as before otherwise, and in
+  the internal folder's file they hold nothing.
+
+The first start on a phone (nothing unpacked in the internal folder yet) that
+finds a disc image, mods or saves already in the player's folder says so
+once, in a box before the game: the release is free, never comes with a disc
+image or saves, and code mods wait for the player's yes. Someone who copied
+their own files in first reads the same box and carries on.
+`MEMORIES_NO_PACK_NOTICE=1` in the
+internal `environment.txt` skips it for a scripted run.
+
+The desktop games ask nothing: there the mods folder is the player's own, and
+whoever can fill it can replace the game as well.
+
 ## The mods the release ships
 
 | Mod | What it is |

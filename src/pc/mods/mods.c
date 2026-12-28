@@ -158,6 +158,8 @@ typedef struct {
     char script[PATH_MAX_];      /* "script": a Lua script, relative to the mod's directory (lua_runtime.h) */
     unsigned script_hash;        /* its bytes */
     MemoriesLua *lua;            /* its state, while the mod is applied and it had no error */
+    int consent;                 /* code_needs_consent's last answer (1 asked for, 2 given), for the object below */
+    long long consent_size, consent_time;
     int sounds;                  /* its code added sounds of its own (host->sound_add) */
     unsigned hud_hidden;         /* MEMORIES_HUD_* parts it hides (host->hide_hud) */
 } Mod;
@@ -3895,6 +3897,84 @@ static void *load_object(Mod *mod, const char *path)
 #endif
 }
 
+/* --- code the release did not ship (mods.h, Mods_SetCodeConsent) ---------- */
+
+static const char CODE_CONSENT_NOTE[] = "has code of its own that is not part of this release: it stays off until "
+                                        "you allow it (turn it on in Mods and choose Apply changes)";
+static char consent_store[PATH_MAX_];
+static void (*consent_sha256)(const void *data, size_t length, uint8_t digest[32]);
+static int consent_held;
+
+void Mods_HoldCodeConsent(int held) { consent_held = held != 0; }
+int Mods_CodeConsentHeld(void) { return consent_held; }
+
+void Mods_SetCodeConsent(const char *store, void (*sha256)(const void *data, size_t length, uint8_t digest[32]))
+{
+    consent_store[0] = '\0';
+    consent_sha256 = sha256;
+    if (store && *store && sha256 && strlen(store) < sizeof(consent_store)) strcpy(consent_store, store);
+    for (int i = 0; i < mod_count; i++) mods[i].consent = 0;
+}
+
+/* The SHA-256 of the mod's object for this game, as 64 hex digits. 0 when there is none to read: the loader says
+ * what is wrong with it then. */
+static int code_digest(const Mod *mod, char hex[65])
+{
+    char path[PATH_MAX_];
+    unsigned char *data = NULL;
+    uint8_t digest[32];
+    FILE *file;
+    long size;
+    int ok;
+    if (snprintf(path, sizeof(path), "%s/%s", mod->directory, mod->library) >= (int)sizeof(path)) return 0;
+    if (!(file = fopen(path, "rb"))) return 0;
+    ok = !fseek(file, 0, SEEK_END) && (size = ftell(file)) >= 0 && (unsigned long)size <= OBJECT_MAX &&
+         !fseek(file, 0, SEEK_SET) && (data = malloc(size ? (size_t)size : 1)) != NULL &&
+         fread(data, 1, (size_t)size, file) == (size_t)size;
+    fclose(file);
+    if (ok) {
+        consent_sha256(data, (size_t)size, digest);
+        for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", digest[i]);
+    }
+    free(data);
+    return ok;
+}
+
+/* Whether the store has this object of this mod: "<sha256> <id>" a line. */
+static int code_allowed(const Mod *mod, const char *hex)
+{
+    char line[80 + ID_MAX];
+    FILE *file = fopen(consent_store, "r");
+    int found = 0;
+    if (!file) return 0;
+    while (!found && fgets(line, sizeof(line), file)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        found = strlen(line) > 65 && line[64] == ' ' && !strncmp(line, hex, 64) && !strcmp(line + 65, mod->id);
+    }
+    fclose(file);
+    return found;
+}
+
+/* The answer is kept for the object as it is on disk (its size and time), so the window can ask every frame and
+ * a replaced object is read again. Code already loaded in this process was allowed when it was. */
+static int code_needs_consent(Mod *mod)
+{
+    char path[PATH_MAX_], hex[65];
+    struct stat info;
+    if (!consent_store[0] || !mod->library[0] || !mod->origin || !strcmp(mod->origin, "shipped")) return 0;
+    if (mod->object.image || mod->object.native_handle) return 0;
+    if (snprintf(path, sizeof(path), "%s/%s", mod->directory, mod->library) >= (int)sizeof(path) ||
+        stat(path, &info))
+        return 0;
+    if (mod->consent && mod->consent_size == (long long)info.st_size && mod->consent_time == (long long)info.st_mtime)
+        return mod->consent == 1;
+    if (!code_digest(mod, hex)) return 0;
+    mod->consent = code_allowed(mod, hex) ? 2 : 1;
+    mod->consent_size = (long long)info.st_size;
+    mod->consent_time = (long long)info.st_mtime;
+    return mod->consent == 1;
+}
+
 #if !defined(MEMORIES_NO_CODE_MODS) && !(defined(__APPLE__) && defined(__aarch64__) && defined(MEMORIES_TRANSLATED))
 /* Whether the mod's object for this game is there to load. */
 static int library_present(const Mod *mod)
@@ -5195,6 +5275,14 @@ static void activate_once(int index, int on)
         }
 #endif
 #endif
+        /* Code the release did not ship, not allowed yet (mods.h): off with the reason beside it, and not a
+         * broken mod. Whatever asked for it (a setting a pack came with, a replay, a variable) is not the
+         * player's yes. */
+        if (!mod->broken && code_needs_consent(mod)) {
+            note(mod, "%s", CODE_CONSENT_NOTE);
+            drop_overrides(index);
+            return;
+        }
         /* A mod that cannot load keeps the player's choice and its reason:
          * the window shows both, and removing it still works. */
         if (mod->broken || !load_library(mod)) {
@@ -6409,6 +6497,31 @@ void Mods_Applied(void)
 }
 
 int Mods_Refused(int index) { return at(index) && mods[index].refused; }
+
+int Mods_CodeNeedsConsent(int index) { return at(index) && !mods[index].removed && code_needs_consent(&mods[index]); }
+
+int Mods_AllowCode(int index)
+{
+    char hex[65];
+    FILE *file;
+    Mod *mod;
+    int ok;
+    if (!at(index)) return 0;
+    mod = &mods[index];
+    if (!code_needs_consent(mod)) return 1;
+    if (consent_held) return 0;
+    if (!code_digest(mod, hex) || !(file = fopen(consent_store, "a"))) return 0;
+    ok = fprintf(file, "%s %s\n", hex, mod->id) > 0;
+    ok = !fclose(file) && ok;
+    mod->consent = 0;   /* read again from the store: what it holds is the answer */
+    if (ok && !code_needs_consent(mod)) {
+        fprintf(stderr, "memories-pc: mod %s: its code (%s, sha256 %s) was allowed by the player\n", mod->id,
+                mod->library, hex);
+        if (!strcmp(mod->status, CODE_CONSENT_NOTE)) copy_text(mod->status, sizeof(mod->status), mod->warnings);
+        return 1;
+    }
+    return 0;
+}
 int Mods_RefusedInPlace(void) { return refused_in_place; }
 
 void Mods_Load(void)
@@ -6475,6 +6588,12 @@ void Mods_Load(void)
         want = environment_choice(mods[i].id, want) != 0;
         if (all && (!strcmp(all, "0") || !strcmp(all, "off"))) want = 0;
         if (mods[i].refused) want = 0;
+        /* Code the release did not ship is off until the player allows it, whatever the settings found in the
+         * player's folder say: the Mods window shows it off, and turning it on there asks (mods.h). */
+        if (want && !mods[i].broken && code_needs_consent(&mods[i])) {
+            want = 0;
+            note(&mods[i], "%s", CODE_CONSENT_NOTE);
+        }
         if (replay_held && want && !Mods_LookOnly(i)) {
             /* Whatever turned it on (the replay's list, a file that called it look-only, a variable): while a replay
              * is held its options are the replay's and what it writes stays there, never the player's stored ones.

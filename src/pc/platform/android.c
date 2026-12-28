@@ -50,6 +50,7 @@
 #include "mods_window.h"
 #include "pc/saves/save_transfer.h"
 #include "pc/guest/image.h"
+#include "pc/guest/sha256.h"
 #include <SDL3/SDL.h>
 #include <android/log.h>
 #include <dirent.h>
@@ -2644,6 +2645,116 @@ static const char *user_folder(char *why, size_t why_size)
     return NULL;
 }
 
+/* --- a folder someone else filled (notes/modding.md, "Code the release did not ship") ---
+ *
+ * The player's folder is on the shared storage, so a pack can come with it filled: mods, saves, settings, an
+ * environment.txt. The internal files folder is the app's alone, and the release's own files are unpacked there
+ * (unpack_program): no buildid in it means the app never started on this phone. A disc image, mods or saves in the
+ * player's folder then were put there by someone before the first start, and the player is told once what the release
+ * is and is not. Someone who copied their own files in first reads the same notice, which says to carry on. */
+
+/* The release's page, as update_check.c names it (RELEASES_PAGE). */
+#define PACK_RELEASES "github.com/TiagoSSGaspar/Yu-Gi-Oh-Forbidden-Memories-Recompiled/releases"
+
+/* Whether the environment names something that works the game's controls: the player's environment.txt is asked about,
+ * before the internal one is read, since a pack's could press Allow code (mods.h, Mods_HoldCodeConsent). */
+static int controls_scripted(void)
+{
+    static const char *const names[] = {"MEMORIES_SDL_SCRIPT", "MEMORIES_INPUT", "MEMORIES_INPUT2", "MEMORIES_CONTROL"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        const char *value = getenv(names[i]);
+        if (value && *value) return 1;
+    }
+    return 0;
+}
+
+static int never_started(void)
+{
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    char path[1100];
+    if (!internal || !*internal) return 0;
+    snprintf(path, sizeof(path), "%s/program/buildid", internal);
+    return access(path, F_OK) != 0;
+}
+
+/* The names in <files>/<folder>, ", " apart, as many as fit (then "..."); how many there are. */
+static int folder_names(const char *files, const char *folder, int folders_only, char *out, size_t size)
+{
+    char path[1100];
+    DIR *directory;
+    struct dirent *entry;
+    int count = 0, cut = 0;
+    if (size) out[0] = '\0';
+    snprintf(path, sizeof(path), "%s/%s", files, folder);
+    if (!(directory = opendir(path))) return 0;
+    while ((entry = readdir(directory)) != NULL) {
+        char item[1400];
+        struct stat info;
+        size_t used = strlen(out), length = strlen(entry->d_name);
+        if (entry->d_name[0] == '.') continue;
+        snprintf(item, sizeof(item), "%s/%s", path, entry->d_name);
+        if (folders_only && (stat(item, &info) || !S_ISDIR(info.st_mode))) continue;
+        count++;
+        if (cut) continue;
+        if (used + length + 6 < size) snprintf(out + used, size - used, "%s%s", used ? ", " : "", entry->d_name);
+        else if (used + 4 < size) { snprintf(out + used, size - used, "..."); cut = 1; }
+    }
+    closedir(directory);
+    return count;
+}
+
+static void pack_notice(const char *files)
+{
+    /* The button's word is looked up below, once the language is known. */
+    SDL_MessageBoxButtonData buttons[] = {
+        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, NULL}
+    };
+    char mods[400], unnamed[8], message[2000];
+    SDL_MessageBoxData box = {SDL_MESSAGEBOX_WARNING, NULL, NULL, NULL, 1, buttons, NULL};
+    int count = 0, button = 0, disc_count, mod_count, save_count;
+    SDL_Locale **locales;
+    mod_count = folder_names(files, "mods", 1, mods, sizeof(mods));
+    save_count = folder_names(files, "saves", 0, unnamed, sizeof(unnamed));
+    disc_count = folder_names(files, "game", 0, unnamed, sizeof(unnamed));   /* the disc image's folder */
+    if (!disc_count && !mod_count && !save_count) return;
+    fprintf(stderr, "memories-pc: the player's folder had %d files in game/, %d mods (%s) and %d saves before the "
+                    "first start: the notice about packs\n", disc_count, mod_count, mods, save_count);
+    /* Before Platform_Open reads the system's language (sdl.c, set_language), as the welcome is. */
+    locales = SDL_GetPreferredLocales(&count);
+    if (locales && count > 0 && locales[0]->language) {
+        char tag[16];
+        snprintf(tag, sizeof(tag), "%s%s%s", locales[0]->language, locales[0]->country ? "-" : "",
+                 locales[0]->country ? locales[0]->country : "");
+        UiText_SetLanguage(tag);
+    }
+    SDL_free(locales);
+    snprintf(message, sizeof(message),
+             UI("This game's folder already had a disc image, mods or saves in it before the game's first start.\n\n"
+                "If you put them there yourself, carry on. If they came in a pack together with the game, that pack "
+                "is not the author's, and:\n\n"
+                "- the game is free: its author asks no payment or donation for it;\n"
+                "- the release never comes with a disc image or with saves;\n"
+                "- a mod with code of its own stays off until you allow it in Mods.\n\n"
+                "Mods found: %s\n\nThe release: %s"),
+             mod_count ? mods : UI("none"), PACK_RELEASES);
+    buttons[0].text = UI("Continue");
+    box.title = UI("Files from outside the release");
+    box.message = message;
+    if (!Android_ShowMessageBox(&box, &button))
+        fprintf(stderr, "memories-pc: the notice about packs could not be shown: %s\n", SDL_GetError());
+}
+
+/* Code mods the release did not ship ask the player first (mods.h): what was allowed is kept in the internal
+ * files folder, which no pack can fill. */
+static void code_consent(void)
+{
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    char path[1100];
+    if (!internal || !*internal) return;
+    snprintf(path, sizeof(path), "%s/allowed-code-mods.txt", internal);
+    Mods_SetCodeConsent(path, Sha256);
+}
+
 /* Called by the loader (android_loader.c) in place of SDL_main. */
 int Memories_AndroidMain(int argc, char **argv)
 {
@@ -2651,6 +2762,7 @@ int Memories_AndroidMain(int argc, char **argv)
     char *args[] = {name, NULL};
     char why[1000], message[2000];
     const char *files;
+    int first_start;
     (void)argc;
     (void)argv;
     app_process = 1;
@@ -2666,6 +2778,12 @@ int Memories_AndroidMain(int argc, char **argv)
     if ((files = user_folder(why, sizeof(why))) != NULL) {
         setenv("MEMORIES_USER_DIR", files, 0);
         read_environment(files);
+        /* The player's folder is one a pack can fill: its environment.txt does not say where the release's own
+         * files are, or its mods would pass for the release's (mods.h, Mods_SetCodeConsent). The internal one,
+         * read next, still may. */
+        unsetenv("MEMORIES_PROGRAM_DIR");
+        unsetenv("MEMORIES_NO_PACK_NOTICE");   /* nor that the notice below is not wanted (a scripted run's) */
+        Mods_HoldCodeConsent(controls_scripted());
     }
     if (SDL_GetAndroidInternalStoragePath()) read_environment(SDL_GetAndroidInternalStoragePath());
     if (!files) {
@@ -2689,7 +2807,10 @@ int Memories_AndroidMain(int argc, char **argv)
         }
         fprintf(stderr, "memories-pc: environment.txt names the user folder: %s\n", named);
     }
+    first_start = never_started();
     unpack_program();
+    code_consent();
+    if (first_start && files && !getenv("MEMORIES_NO_PACK_NOTICE")) pack_notice(files);
     if (files) forget_old_pick(files);
 #ifndef MEMORIES_TRANSLATED
     check_load_bias();
