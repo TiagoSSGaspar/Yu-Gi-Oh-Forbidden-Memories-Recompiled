@@ -3180,8 +3180,8 @@ static int code_ask(void)
     if (!count)
         return 0;
     if (Mods_CodeConsentHeld()) {   /* the button would be a script's to press as well */
-        put(status, sizeof(status), "%s", UI("environment.txt in the game's folder works this game's controls, so code "
-            "cannot be allowed. Delete that file and open the game again."));
+        put(status, sizeof(status), "%s", UI("environment.txt in the game's folder works the controls. To allow code, "
+            "delete it and open the game again."));
         return 1;
     }
     pending = 8;

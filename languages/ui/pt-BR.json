@@ -788,7 +788,7 @@
  "another button": "outro botão",
  "cards missing": "faltam cartas",
  "curl is not installed.": "O curl não está instalado.",
- "environment.txt in the game's folder works this game's controls, so code cannot be allowed. Delete that file and open the game again.": "O environment.txt da pasta do jogo comanda os controles, então não dá para permitir código. Apague esse arquivo e abra o jogo de novo.",
+ "environment.txt in the game's folder works the controls. To allow code, delete it and open the game again.": "O environment.txt da pasta do jogo comanda os controles. Para permitir código, apague-o e reabra o jogo.",
  "from boot": "desde o início",
  "from here": "daqui",
  "from your mods folder": "da sua pasta de mods",
