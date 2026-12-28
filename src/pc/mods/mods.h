@@ -339,6 +339,10 @@ int Mods_Refused(int mod); /* off for this run for lack of memory; its status sa
 void Mods_SetCodeConsent(const char *store, void (*sha256)(const void *data, size_t length, uint8_t digest[32]));
 int Mods_CodeNeedsConsent(int mod);   /* 1: it has code the player has not allowed; it does not load */
 int Mods_AllowCode(int mod);          /* the player's yes, written to the store: 1, or 0 when it could not be */
+/* While a file of the player's folder works the game's controls (a script of taps, the control channel), a yes would
+ * not be the player's: held, Mods_AllowCode answers 0 and writes nothing. What was allowed before still loads. */
+void Mods_HoldCodeConsent(int held);
+int Mods_CodeConsentHeld(void);
 /* How many Mods_RefuseApplying went on without the mod (no restart) in this process: what
  * they added before the refusal (a mod's cards, when its fusions are refused) stays. */
 int Mods_RefusedInPlace(void);

@@ -3903,6 +3903,10 @@ static const char CODE_CONSENT_NOTE[] = "has code of its own that is not part of
                                         "you allow it (turn it on in Mods and choose Apply changes)";
 static char consent_store[PATH_MAX_];
 static void (*consent_sha256)(const void *data, size_t length, uint8_t digest[32]);
+static int consent_held;
+
+void Mods_HoldCodeConsent(int held) { consent_held = held != 0; }
+int Mods_CodeConsentHeld(void) { return consent_held; }
 
 void Mods_SetCodeConsent(const char *store, void (*sha256)(const void *data, size_t length, uint8_t digest[32]))
 {
@@ -6505,6 +6509,7 @@ int Mods_AllowCode(int index)
     if (!at(index)) return 0;
     mod = &mods[index];
     if (!code_needs_consent(mod)) return 1;
+    if (consent_held) return 0;
     if (!code_digest(mod, hex) || !(file = fopen(consent_store, "a"))) return 0;
     ok = fprintf(file, "%s %s\n", hex, mod->id) > 0;
     ok = !fclose(file) && ok;
