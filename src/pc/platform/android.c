@@ -2732,7 +2732,8 @@ static void pack_notice(const char *files)
              UI("This game's folder already had a disc image, mods or saves in it before the game's first start.\n\n"
                 "If you put them there yourself, carry on. If they came in a pack together with the game, that pack "
                 "is not the author's, and:\n\n"
-                "- the game is free: its author asks no payment or donation for it;\n"
+                "- the game is free: nobody may charge for it. Supporting its author is optional, and only on "
+                "gasparjs.com.br;\n"
                 "- the release never comes with a disc image or with saves;\n"
                 "- a mod with code of its own stays off until you allow it in Mods.\n\n"
                 "Mods found: %s\n\nThe release: %s"),
